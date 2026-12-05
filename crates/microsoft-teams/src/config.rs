@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use laravel::config::Env;
+use laravel::time::ExactDuration;
 
 use crate::message::is_web_url;
 use crate::{Error, Webhook};
@@ -19,25 +21,46 @@ use crate::{Error, Webhook};
 ///
 /// assert!(config.has("sales"));
 /// ```
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct TeamsConfig {
     /// The webhook that [`Webhook::Default`] posts to.
     pub webhook_url: Option<String>,
 
     /// Webhooks that [`Webhook::Named`] posts to, by name.
     pub webhooks: BTreeMap<String, String>,
+
+    /// How long to wait for Teams to answer one message. Zero means no limit.
+    pub timeout: ExactDuration,
+}
+
+impl Default for TeamsConfig {
+    fn default() -> Self {
+        Self {
+            webhook_url: None,
+            webhooks: BTreeMap::new(),
+            timeout: Duration::from_secs(Self::DEFAULT_TIMEOUT_SECONDS).into(),
+        }
+    }
 }
 
 impl TeamsConfig {
-    /// Read the default webhook from `TEAMS_WEBHOOK_URL`.
+    /// The timeout, in seconds, when `TEAMS_TIMEOUT` isn't set.
+    pub const DEFAULT_TIMEOUT_SECONDS: u64 = 10;
+
+    /// Read the default webhook from `TEAMS_WEBHOOK_URL` and the timeout from `TEAMS_TIMEOUT`.
     #[must_use]
     pub fn from_env(env: &Env) -> Self {
+        let seconds = env
+            .get::<u64>("TEAMS_TIMEOUT")
+            .unwrap_or(Self::DEFAULT_TIMEOUT_SECONDS);
+
         Self {
             webhook_url: env
                 .get::<String>("TEAMS_WEBHOOK_URL")
                 .map(|url| url.trim().to_owned())
                 .filter(|url| !url.is_empty()),
             webhooks: BTreeMap::new(),
+            timeout: Duration::from_secs(seconds).into(),
         }
     }
 
@@ -111,6 +134,7 @@ impl fmt::Debug for TeamsConfig {
                 &self.webhook_url.as_ref().map(|_| "[redacted]"),
             )
             .field("webhooks", &self.webhooks.keys().collect::<Vec<_>>())
+            .field("timeout", &Duration::from(self.timeout))
             .finish()
     }
 }
@@ -165,6 +189,30 @@ mod tests {
                 .to_string()
                 .contains("secret-token")
         );
+    }
+
+    #[test]
+    fn the_environment_sets_the_default_webhook_and_the_timeout() {
+        let mut env = Env::default();
+        let config = TeamsConfig::from_env(&env);
+
+        assert_eq!(config.webhook_url, None);
+        assert_eq!(config.timeout, Duration::from_secs(10));
+
+        env.set(vec![
+            (
+                "TEAMS_WEBHOOK_URL".into(),
+                "  https://example.com/default  ".into(),
+            ),
+            ("TEAMS_TIMEOUT".into(), "3".into()),
+        ]);
+        let config = TeamsConfig::from_env(&env);
+
+        assert_eq!(
+            config.webhook_url.as_deref(),
+            Some("https://example.com/default")
+        );
+        assert_eq!(config.timeout, Duration::from_secs(3));
     }
 
     #[test]

@@ -48,12 +48,21 @@ pub async fn send(
 
     message.validate()?;
 
-    let url = resolve(&webhook)?;
+    let (url, timeout) = {
+        let config = laravel::config();
+        let teams = config.get::<TeamsConfig>();
+
+        (
+            resolve(teams, &webhook)?,
+            teams.map_or_else(|| TeamsConfig::default().timeout, |teams| teams.timeout),
+        )
+    };
 
     // A webhook's URL is its secret, and the HTTP client's errors name the URL they called.
     // So none of them leaves this function: each becomes an error that says what happened
     // without saying where.
     let response = client::post(url)
+        .timeout(timeout)
         .json(message.to_payload())
         .await
         .map_err(|error| {
@@ -91,14 +100,12 @@ fn reason(body: &str) -> String {
     }
 }
 
-/// The URL a route posts to, read from the application's configuration when the route needs it.
-fn resolve(webhook: &Webhook) -> Result<String, Error> {
-    match laravel::config().get::<TeamsConfig>() {
-        Some(config) => config.resolve(webhook),
-        None => match webhook {
-            Webhook::Url(_) => TeamsConfig::default().resolve(webhook),
-            Webhook::Default | Webhook::Named(_) => Err(Error::ProviderNotRegistered),
-        },
+/// The URL a route posts to. Only a literal URL resolves without the configuration.
+fn resolve(config: Option<&TeamsConfig>, webhook: &Webhook) -> Result<String, Error> {
+    match (config, webhook) {
+        (Some(config), _) => config.resolve(webhook),
+        (None, Webhook::Url(_)) => TeamsConfig::default().resolve(webhook),
+        (None, Webhook::Default | Webhook::Named(_)) => Err(Error::ProviderNotRegistered),
     }
 }
 

@@ -1,5 +1,9 @@
 # Microsoft Teams notifications for Laravel Rust
 
+[![Crates.io](https://img.shields.io/crates/v/laravel-microsoft-teams.svg)](https://crates.io/crates/laravel-microsoft-teams)
+[![Documentation](https://docs.rs/laravel-microsoft-teams/badge.svg)](https://docs.rs/laravel-microsoft-teams)
+[![CI](https://github.com/laravel-rust/crates/actions/workflows/ci.yml/badge.svg)](https://github.com/laravel-rust/crates/actions/workflows/ci.yml)
+
 Send [Laravel Rust](https://laravel.com/rust) notifications to Microsoft Teams channels and chats. You build a message with a few chained methods, and the channel delivers it as an Adaptive Card through a Teams Workflows webhook.
 
 ```rust,ignore
@@ -18,8 +22,12 @@ It is the Laravel Rust counterpart of [laravel-notification-channels/microsoft-t
 
 - [Requirements](#requirements)
 - [Installation](#installation)
-- [Creating a Teams webhook](#creating-a-teams-webhook)
 - [Configuration](#configuration)
+    - [Creating a Teams webhook](#creating-a-teams-webhook)
+    - [Webhook URL](#webhook-url)
+    - [Request timeout](#request-timeout)
+    - [Named webhooks](#named-webhooks)
+    - [Changing the configuration in code](#changing-the-configuration-in-code)
 - [Usage](#usage)
     - [Writing a notification](#writing-a-notification)
     - [Routing](#routing)
@@ -29,13 +37,15 @@ It is the Laravel Rust counterpart of [laravel-notification-channels/microsoft-t
     - [Mentions](#mentions)
     - [Your own Adaptive Card](#your-own-adaptive-card)
 - [Errors and retries](#errors-and-retries)
-- [Testing](#testing)
+- [Testing your application](#testing-your-application)
 - [Coming from the PHP package](#coming-from-the-php-package)
+- [Development](#development)
 
 ## Requirements
 
 - Laravel Rust 0.2
 - Rust 1.99 or later
+- A Teams webhook made with the Workflows app
 
 ## Installation
 
@@ -49,42 +59,99 @@ Then register the service provider in `src/app.rs`:
 
 ```rust,ignore
 use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
 use laravel_microsoft_teams::TeamsServiceProvider;
 
-Application::configure()
-    .with_providers(|providers| {
-        providers.add(TeamsServiceProvider);
-    })
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(TeamsServiceProvider);
+        })
+}
 ```
 
-The provider loads the configuration below and checks it when your application boots, so a malformed webhook URL stops a deploy instead of failing on the first message.
+The provider reads the package's settings from the environment and checks them when your application boots, so a malformed webhook URL stops a deploy instead of failing on the first message.
 
-## Creating a Teams webhook
+## Configuration
+
+### Creating a Teams webhook
 
 In Teams, open the **Workflows** app and create a workflow from the template that posts to a channel or chat when a webhook request is received. Teams gives you a URL when you save it. Microsoft's guide to [incoming webhooks with Workflows](https://learn.microsoft.com/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook) walks through each step.
 
 Treat the URL as a secret: anyone who has it can post to the channel. This package keeps webhook URLs out of its errors and its `Debug` output.
 
-## Configuration
+### Webhook URL
 
-Put the webhook URL in your `.env` file:
+Put the URL in your `.env` file:
 
 ```ini
+# Where messages go when a route doesn't say otherwise
 TEAMS_WEBHOOK_URL=https://...
 ```
 
-That is the default webhook. Applications that post to several channels can add named webhooks in `with_config`, each from an environment variable of its own:
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `TEAMS_WEBHOOK_URL` | None | The default webhook, which `Webhook::Default` posts to |
+| `TEAMS_TIMEOUT` | `10` | Seconds to wait for Teams to answer one message |
+
+The default webhook is optional. Your application boots without it, and a message routed to the default webhook then fails with an error that names the missing variable. A value that isn't an `http` or `https` URL stops the application from booting.
+
+### Request timeout
+
+Each message waits up to 10 seconds for Teams to answer. Change that with `TEAMS_TIMEOUT`, in seconds:
+
+```ini
+TEAMS_TIMEOUT=5
+```
+
+Setting it to `0` removes the limit.
+
+### Named webhooks
+
+Applications that post to several channels can give each webhook a name. Choose a variable for each one:
+
+```ini
+TEAMS_SALES_WEBHOOK_URL=https://...
+TEAMS_OPS_WEBHOOK_URL=https://...
+```
+
+Then add them in `with_config`. The package reads only `TEAMS_WEBHOOK_URL` and `TEAMS_TIMEOUT` itself, so these names are yours to pick:
 
 ```rust,ignore
 use laravel_microsoft_teams::TeamsConfig;
 
 Application::configure()
     .with_config(|config, env| {
+        let teams = config.section_mut::<TeamsConfig>();
+
         if let Some(url) = env.get::<String>("TEAMS_SALES_WEBHOOK_URL") {
-            config.section_mut::<TeamsConfig>().webhook("sales", url);
+            teams.webhook("sales", url);
+        }
+
+        if let Some(url) = env.get::<String>("TEAMS_OPS_WEBHOOK_URL") {
+            teams.webhook("ops", url);
         }
     })
 ```
+
+Route to one with `Webhook::named("sales")`.
+
+### Changing the configuration in code
+
+`TeamsConfig` is an ordinary [configuration section](https://laravel.com/rust/docs/configuration), so you can set any of it in `with_config`. Your application's `with_config` runs after the provider, so what you set there wins over the environment:
+
+```rust,ignore
+use std::time::Duration;
+
+use laravel_microsoft_teams::TeamsConfig;
+
+Application::configure()
+    .with_config(|config, _| {
+        config.section_mut::<TeamsConfig>().timeout = Duration::from_secs(5).into();
+    })
+```
+
+In a test, set the same variables with `with_env("TEAMS_WEBHOOK_URL", "https://...")` on the application builder.
 
 ## Usage
 
@@ -236,7 +303,7 @@ A mention that no title or text refers to wouldn't be shown, so the message fail
 
 ### Your own Adaptive Card
 
-If you designed a card in the [Adaptive Cards Designer](https://adaptivecards.io/designer/), send it as it is:
+If you designed a card in the [Adaptive Cards Designer](https://adaptivecards.microsoft.com/designer), send it as it is:
 
 ```rust,ignore
 use serde_json::json;
@@ -256,7 +323,7 @@ When Teams can't be reached or answers with an error status, the send returns an
 
 Laravel's HTTP client names the URL it called in its errors. A webhook URL is a secret, so this package replaces those errors with its own, and the URL never appears in a failure, a log line written from one, or a failed boot check.
 
-## Testing
+## Testing your application
 
 `notification::fake()` records notifications instead of sending them. Read the built message with `message::<Teams>()`:
 
@@ -316,9 +383,22 @@ http.assert_sent(|request| {
 | `->action()`, `->options()` | `action(json)` and `element(json)` |
 | `->activity()`, `->addStartGroupToSection()` | No equivalent. Adaptive Cards have no sections. Lay the card out with `element(json)` |
 
+## Development
+
+The crate lives in the [laravel-rust/crates](https://github.com/laravel-rust/crates) workspace. Its tests run inside a booted Laravel Rust application with the HTTP client faked, so they need no network and no Teams account:
+
+```shell
+cargo test -p laravel-microsoft-teams
+cargo clippy -p laravel-microsoft-teams --all-targets -- -D warnings
+```
+
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md).
+
+## Security vulnerabilities
+
+Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
 
 ## Credits
 

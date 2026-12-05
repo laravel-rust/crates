@@ -122,7 +122,7 @@ impl TeamsMessage {
     }
 
     /// Send an Adaptive Card you built yourself, such as one exported from the
-    /// [Adaptive Cards Designer](https://adaptivecards.io/designer/).
+    /// [Adaptive Cards Designer](https://adaptivecards.microsoft.com/designer).
     ///
     /// `card` is the card object itself, the one whose `type` is `AdaptiveCard`. The other
     /// builder methods have no effect on a message made this way.

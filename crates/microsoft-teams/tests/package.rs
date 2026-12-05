@@ -369,6 +369,33 @@ async fn literal_urls_work_without_the_service_provider() {
 }
 
 #[laravel::test]
+async fn the_timeout_comes_from_the_environment_and_can_be_changed_in_code() {
+    use std::time::Duration;
+
+    let app = configure().create();
+    assert_eq!(
+        app.config().section::<TeamsConfig>().timeout,
+        Duration::from_secs(10)
+    );
+
+    let app = configure().with_env("TEAMS_TIMEOUT", "3").create();
+    assert_eq!(
+        app.config().section::<TeamsConfig>().timeout,
+        Duration::from_secs(3)
+    );
+
+    let app = configure()
+        .with_config(|config, _| {
+            config.section_mut::<TeamsConfig>().timeout = Duration::from_secs(5).into();
+        })
+        .create();
+    assert_eq!(
+        app.config().section::<TeamsConfig>().timeout,
+        Duration::from_secs(5)
+    );
+}
+
+#[laravel::test]
 async fn the_default_webhook_is_optional() -> laravel::Result<()> {
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
