@@ -1,0 +1,52 @@
+# Laravel Rust packages
+
+Community packages for [Laravel Rust](https://laravel.com/rust). Each crate lives in [`crates/`](crates) and is published on crates.io on its own, so you install only the ones you need.
+
+> [!NOTE]
+> These packages are maintained by the community. They are not affiliated with, or endorsed by, Laravel.
+
+| Crate | What it does | Counterpart in Laravel for PHP |
+| --- | --- | --- |
+| [`qasr-laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks | [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) |
+
+## Compatibility
+
+| Packages | Laravel Rust | Rust |
+| --- | --- | --- |
+| 0.1 | 0.2 | 1.99 or later |
+
+Laravel Rust is in beta, and a new minor version may change its API. Each package says which version it was built and tested against.
+
+## Installing a package
+
+Every package is a normal crate with a service provider. Add the crate, then register its provider in `src/app.rs`:
+
+```shell
+cargo add qasr-laravel-microsoft-teams
+```
+
+```rust
+use laravel::Application;
+use qasr_laravel_microsoft_teams::TeamsServiceProvider;
+
+Application::configure()
+    .with_providers(|providers| {
+        providers.add(TeamsServiceProvider);
+    })
+```
+
+Each crate's README covers its configuration and usage.
+
+## Development
+
+```shell
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+Tests run inside a booted Laravel Rust application, with the HTTP client and the notification system faked, so they need no network and no services.
+
+## License
+
+MIT. See [LICENSE.md](LICENSE.md).

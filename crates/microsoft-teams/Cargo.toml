@@ -1,0 +1,22 @@
+[package]
+name = "qasr-laravel-microsoft-teams"
+version = "0.1.0"
+description = "Microsoft Teams notification channel for Laravel Rust: Adaptive Cards through Workflows webhooks"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "microsoft-teams", "notifications", "adaptive-cards"]
+categories = ["web-programming", "api-bindings"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
