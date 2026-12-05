@@ -64,11 +64,37 @@ jobs:
           fi
 
           packages=""
+          unverified=""
           for crate in $CRATES; do
             cargo test -p "$crate"
-            packages="$packages -p $crate"
+
+            # A crate says `verify = false` under `[package.metadata.release]` when it
+            # can't be compiled on its own, which is how `cargo publish` checks a crate.
+            verify=$(cargo metadata --no-deps --format-version 1 \
+              | jq -r --arg name "$crate" \
+                '.packages[] | select(.name == $name) | .metadata.release.verify | if . == false then "false" else "true" end')
+
+            if [ "$verify" = "false" ]; then
+              unverified="$unverified $crate"
+            else
+              packages="$packages -p $crate"
+            fi
           done
 
           # One call for all of them, so that cargo publishes crates that depend on
           # each other in the right order.
-          cargo publish $packages
+          if [ -n "$packages" ]; then
+            cargo publish $packages
+          fi
+
+          # The others are checked more closely instead: the files that would be
+          # uploaded are unpacked and their own tests run, and only then is the crate
+          # published without cargo's build.
+          for crate in $unverified; do
+            cargo package --no-verify -p "$crate"
+            archive=$(ls target/package/"$crate"-*.crate | head -n 1)
+            unpacked=$(mktemp -d)
+            tar -xzf "$archive" -C "$unpacked" --strip-components 1
+            CARGO_TARGET_DIR="$PWD/target" cargo test --manifest-path "$unpacked/Cargo.toml"
+            cargo publish --no-verify -p "$crate"
+          done

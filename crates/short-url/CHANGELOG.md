@@ -1,0 +1,12 @@
+# Changelog
+
+All notable changes to `laravel-short-url` are documented here.
+
+## 0.1.0
+
+- `shorten`, which makes a short URL with a random or a custom key, and its options: single use, activation and deactivation times, query parameter forwarding, the redirect status and HTTPS.
+- The `ShortUrl` and `ShortUrlVisit` models, with migrations for their tables.
+- The `GET {prefix}/{key}` route and its `redirect` handler, and `ShortUrl::visit` for handlers of your own.
+- Visit tracking: IP address, browser, operating system, their versions, device type and referrer, each of which can be turned off.
+- The `ShortUrlVisited` event.
+- `ShortUrlServiceProvider`, which reads the `SHORT_URL_*` variables and checks them when the application starts.

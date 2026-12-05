@@ -12,6 +12,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded | [blade-ui-kit/blade-heroicons](https://github.com/blade-ui-kit/blade-heroicons) |
 | [`laravel-apn`](crates/apn) | Apple Push Notification service channel: push to iPhone, iPad, Mac and Apple Watch over HTTP/2, with VoIP and Live Activities | [laravel-notification-channels/apn](https://github.com/laravel-notification-channels/apn) |
 | [`laravel-onesignal-channel`](crates/onesignal) | OneSignal notification channel: push to users, devices, segments and tags | [laravel-notification-channels/onesignal](https://github.com/laravel-notification-channels/onesignal) |
+| [`laravel-short-url`](crates/short-url) | Short URLs: custom keys, single-use and scheduled links, query forwarding and visit tracking | [ashallendesign/short-url](https://github.com/ash-jc-allen/short-url) |
 | [`laravel-zipstream`](crates/zipstream) | Streaming zip downloads built from files, storage disks, URLs and raw data | [stechstudio/laravel-zipstream](https://github.com/stechstudio/laravel-zipstream) |
 
 ## Compatibility
