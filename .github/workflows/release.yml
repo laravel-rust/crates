@@ -63,7 +63,12 @@ jobs:
             exit 1
           fi
 
+          packages=""
           for crate in $CRATES; do
             cargo test -p "$crate"
-            cargo publish -p "$crate"
+            packages="$packages -p $crate"
           done
+
+          # One call for all of them, so that cargo publishes crates that depend on
+          # each other in the right order.
+          cargo publish $packages
