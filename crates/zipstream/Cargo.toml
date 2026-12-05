@@ -1,0 +1,28 @@
+[package]
+name = "laravel-zipstream"
+version = "0.1.0"
+description = "Streaming zip downloads for Laravel Rust: build a zip from files, storage disks, URLs and raw data without buffering it"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "zip", "streaming", "download"]
+categories = ["web-programming", "compression"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+bytes = "1"
+crc32fast = "1"
+flate2 = "1"
+thiserror = { workspace = true }
+tokio = { version = "1", features = ["fs", "io-util", "rt"] }
+
+[dev-dependencies]
+tracing = "0.1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true

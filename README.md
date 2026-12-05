@@ -8,6 +8,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | Crate | What it does | Counterpart in Laravel for PHP |
 | --- | --- | --- |
 | [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks | [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) |
+| [`laravel-zipstream`](crates/zipstream) | Streaming zip downloads built from files, storage disks, URLs and raw data | [stechstudio/laravel-zipstream](https://github.com/stechstudio/laravel-zipstream) |
 
 ## Compatibility
 
