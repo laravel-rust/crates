@@ -1,0 +1,33 @@
+[package]
+name = "laravel-apn"
+version = "0.1.0"
+description = "Apple Push Notification service (APNs) channel for Laravel Rust: push notifications to iOS, macOS and watchOS devices"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "apns", "notifications", "push"]
+categories = ["web-programming", "api-bindings"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+base64 = "0.23"
+# APNs speaks only HTTP/2, and Laravel's HTTP client is built on reqwest without it. Cargo
+# builds one copy of reqwest with every feature anyone asked for, so asking for `http2` here
+# turns it on in the copy Laravel uses. The code reaches reqwest through Laravel's re-export
+# and calls a method that only exists with the feature, so if the two ever stopped being the
+# same copy, this crate would fail to compile rather than fail to connect.
+reqwest = { version = "0.13", default-features = false, features = ["http2"] }
+ring = "0.17"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tracing = "0.1"
+
+[lints]
+workspace = true
