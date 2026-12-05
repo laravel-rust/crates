@@ -1,0 +1,22 @@
+[package]
+name = "laravel-onesignal-channel"
+version = "0.1.0"
+description = "OneSignal notification channel for Laravel Rust: push notifications to users, subscriptions, segments and tags"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "onesignal", "notifications", "push"]
+categories = ["web-programming", "api-bindings"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

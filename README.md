@@ -10,6 +10,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks | [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) |
 | [`laravel-icons`](crates/icons) | SVG icons in views: icon sets, default classes and attributes, and an `svg()` template function | [blade-ui-kit/blade-icons](https://github.com/blade-ui-kit/blade-icons) |
 | [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded | [blade-ui-kit/blade-heroicons](https://github.com/blade-ui-kit/blade-heroicons) |
+| [`laravel-onesignal-channel`](crates/onesignal) | OneSignal notification channel: push to users, devices, segments and tags | [laravel-notification-channels/onesignal](https://github.com/laravel-notification-channels/onesignal) |
 | [`laravel-zipstream`](crates/zipstream) | Streaming zip downloads built from files, storage disks, URLs and raw data | [stechstudio/laravel-zipstream](https://github.com/stechstudio/laravel-zipstream) |
 
 ## Compatibility

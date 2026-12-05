@@ -1491,6 +1491,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-onesignal-channel"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "laravel-rust"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
