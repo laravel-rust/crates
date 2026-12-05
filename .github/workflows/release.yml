@@ -1,15 +1,24 @@
 name: Release
 
-# Publishes one crate to crates.io when a tag named `<crate>-v<version>` is pushed,
-# for example `laravel-microsoft-teams-v0.1.0`.
+# Publishes every crate in the workspace whose current version isn't on crates.io yet.
+# A crate is released by merging it, or a version bump, into main. Crates with
+# `publish = false` in their Cargo.toml are left alone.
 #
 # Needs a repository secret named CARGO_REGISTRY_TOKEN: a crates.io API token
 # allowed to publish new crates and update existing ones.
 
 on:
   push:
-    tags:
-      - "*-v[0-9]+.[0-9]+.[0-9]+"
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,50 +34,36 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Read the crate and version from the tag
-        id: tag
-        env:
-          TAG: ${{ github.ref_name }}
+      - name: Find crates whose version isn't published
+        id: find
         run: |
-          echo "crate=${TAG%-v*}" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG##*-v}" >> "$GITHUB_OUTPUT"
+          unpublished=""
 
-      - name: Check the tag matches the crate's version
+          while read -r name version; do
+            if curl --silent --fail --user-agent "laravel-rust-crates-release" \
+              "https://crates.io/api/v1/crates/$name/$version" > /dev/null; then
+              echo "$name $version is already on crates.io."
+            else
+              echo "$name $version needs publishing."
+              unpublished="$unpublished $name"
+            fi
+          done < <(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.publish == null or (.publish | length) > 0) | "\(.name) \(.version)"')
+
+          echo "crates=$unpublished" >> "$GITHUB_OUTPUT"
+
+      - name: Test and publish
+        if: steps.find.outputs.crates != ''
         env:
-          CRATE: ${{ steps.tag.outputs.crate }}
-          VERSION: ${{ steps.tag.outputs.version }}
+          CRATES: ${{ steps.find.outputs.crates }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
-          actual=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r --arg name "$CRATE" '.packages[] | select(.name == $name) | .version')
-
-          if [ "$actual" != "$VERSION" ]; then
-            echo "Tag says $VERSION, but $CRATE is at '$actual' in Cargo.toml." >&2
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::Add a repository secret named CARGO_REGISTRY_TOKEN to publish:$CRATES"
             exit 1
           fi
 
-      - name: Test
-        env:
-          CRATE: ${{ steps.tag.outputs.crate }}
-        run: cargo test -p "$CRATE"
-
-      # A version that was published by hand is tagged afterwards, so the tag has nothing to do.
-      - name: Check whether this version is already on crates.io
-        id: published
-        env:
-          CRATE: ${{ steps.tag.outputs.crate }}
-          VERSION: ${{ steps.tag.outputs.version }}
-        run: |
-          if curl --silent --fail --user-agent "laravel-rust-crates-release" \
-            "https://crates.io/api/v1/crates/$CRATE/$VERSION" > /dev/null; then
-            echo "already=true" >> "$GITHUB_OUTPUT"
-            echo "$CRATE $VERSION is already published. Nothing to do."
-          else
-            echo "already=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish
-        if: steps.published.outputs.already == 'false'
-        env:
-          CRATE: ${{ steps.tag.outputs.crate }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish -p "$CRATE"
+          for crate in $CRATES; do
+            cargo test -p "$crate"
+            cargo publish -p "$crate"
+          done
