@@ -1,0 +1,58 @@
+name: Release
+
+# Publishes one crate to crates.io when a tag named `<crate>-v<version>` is pushed,
+# for example `qasr-laravel-microsoft-teams-v0.1.0`.
+#
+# Needs a repository secret named CARGO_REGISTRY_TOKEN: a crates.io API token
+# allowed to publish new crates and update existing ones.
+
+on:
+  push:
+    tags:
+      - "*-v[0-9]+.[0-9]+.[0-9]+"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    name: Publish to crates.io
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Read the crate and version from the tag
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          echo "crate=${TAG%-v*}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG##*-v}" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tag matches the crate's version
+        env:
+          CRATE: ${{ steps.tag.outputs.crate }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          actual=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r --arg name "$CRATE" '.packages[] | select(.name == $name) | .version')
+
+          if [ "$actual" != "$VERSION" ]; then
+            echo "Tag says $VERSION, but $CRATE is at '$actual' in Cargo.toml." >&2
+            exit 1
+          fi
+
+      - name: Test
+        env:
+          CRATE: ${{ steps.tag.outputs.crate }}
+        run: cargo test -p "$CRATE"
+
+      - name: Publish
+        env:
+          CRATE: ${{ steps.tag.outputs.crate }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish -p "$CRATE"
