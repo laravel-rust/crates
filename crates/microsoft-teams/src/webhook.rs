@@ -9,7 +9,7 @@ use crate::message::is_web_url;
 /// Return it from [`Receives<Teams>`](laravel::notification::Receives):
 ///
 /// ```
-/// use qasr_laravel_microsoft_teams::Webhook;
+/// use laravel_microsoft_teams::Webhook;
 ///
 /// // The webhook in `TEAMS_WEBHOOK_URL`.
 /// let default = Webhook::Default;

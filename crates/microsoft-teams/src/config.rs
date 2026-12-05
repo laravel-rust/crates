@@ -12,7 +12,7 @@ use crate::{Error, Webhook};
 /// `TEAMS_WEBHOOK_URL`. Add named webhooks in your application's `with_config` callback:
 ///
 /// ```
-/// use qasr_laravel_microsoft_teams::TeamsConfig;
+/// use laravel_microsoft_teams::TeamsConfig;
 ///
 /// let mut config = TeamsConfig::default();
 /// config.webhook("sales", "https://example.com/workflows/sales");

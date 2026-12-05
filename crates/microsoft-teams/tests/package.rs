@@ -6,7 +6,7 @@ use laravel::http::client;
 use laravel::notification;
 use laravel::notification::Receives;
 use laravel::testing::prelude::*;
-use qasr_laravel_microsoft_teams::{
+use laravel_microsoft_teams::{
     Error, Teams, TeamsConfig, TeamsMessage, TeamsServiceProvider, Tone, Webhook, send,
 };
 use serde_json::json;

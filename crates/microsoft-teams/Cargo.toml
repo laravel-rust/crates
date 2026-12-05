@@ -1,5 +1,5 @@
 [package]
-name = "qasr-laravel-microsoft-teams"
+name = "laravel-microsoft-teams"
 version = "0.1.0"
 description = "Microsoft Teams notification channel for Laravel Rust: Adaptive Cards through Workflows webhooks"
 readme = "README.md"

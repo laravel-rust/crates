@@ -12,7 +12,9 @@ TeamsMessage::new()
     .button("View invoice", "https://example.com/invoices/1042")
 ```
 
-This is the Laravel Rust counterpart of [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) for PHP. It isn't a line-by-line port: the PHP package builds the legacy MessageCard format for Office 365 connectors, which Microsoft has [retired in Teams](https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/). This package builds Adaptive Cards for the Workflows webhooks that replaced them. [Coming from the PHP package](#coming-from-the-php-package) maps the old methods to the new ones.
+This is a community package. It isn't affiliated with, or endorsed by, Laravel or Microsoft.
+
+It is the Laravel Rust counterpart of [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) for PHP, but it isn't a line-by-line port: the PHP package builds the legacy MessageCard format for Office 365 connectors, which Microsoft has [retired in Teams](https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/). This package builds Adaptive Cards for the Workflows webhooks that replaced them. [Coming from the PHP package](#coming-from-the-php-package) maps the old methods to the new ones.
 
 - [Requirements](#requirements)
 - [Installation](#installation)
@@ -40,14 +42,14 @@ This is the Laravel Rust counterpart of [laravel-notification-channels/microsoft
 Add the crate to your application:
 
 ```shell
-cargo add qasr-laravel-microsoft-teams
+cargo add laravel-microsoft-teams
 ```
 
 Then register the service provider in `src/app.rs`:
 
 ```rust,ignore
 use laravel::Application;
-use qasr_laravel_microsoft_teams::TeamsServiceProvider;
+use laravel_microsoft_teams::TeamsServiceProvider;
 
 Application::configure()
     .with_providers(|providers| {
@@ -74,7 +76,7 @@ TEAMS_WEBHOOK_URL=https://...
 That is the default webhook. Applications that post to several channels can add named webhooks in `with_config`, each from an environment variable of its own:
 
 ```rust,ignore
-use qasr_laravel_microsoft_teams::TeamsConfig;
+use laravel_microsoft_teams::TeamsConfig;
 
 Application::configure()
     .with_config(|config, env| {
@@ -92,7 +94,7 @@ In a `#[notification]` impl, mark a method with `#[via(Teams)]` and return the m
 
 ```rust,ignore
 use laravel::notification;
-use qasr_laravel_microsoft_teams::{Teams, TeamsMessage, Tone};
+use laravel_microsoft_teams::{Teams, TeamsMessage, Tone};
 
 pub struct InvoicePaid {
     pub invoice: Invoice,
@@ -129,7 +131,7 @@ The notifiable says where its messages go by implementing `Receives<Teams>`. Ret
 
 ```rust,ignore
 use laravel::notification::Receives;
-use qasr_laravel_microsoft_teams::{Teams, Webhook};
+use laravel_microsoft_teams::{Teams, Webhook};
 
 impl Receives<Teams> for Team {
     fn route(&self) -> Option<Webhook> {
@@ -173,7 +175,7 @@ notification::to(&team).queue(InvoicePaid { invoice }).await?;
 For an alert that has no notifiable, such as a message from a scheduled command, call `send` with a route and a message:
 
 ```rust,ignore
-use qasr_laravel_microsoft_teams::{TeamsMessage, Webhook, send};
+use laravel_microsoft_teams::{TeamsMessage, Webhook, send};
 
 send(Webhook::Default, "The nightly import finished.").await?;
 
@@ -261,7 +263,7 @@ Laravel's HTTP client names the URL it called in its errors. A webhook URL is a 
 ```rust,ignore
 use laravel::notification;
 use laravel::testing::prelude::*;
-use qasr_laravel_microsoft_teams::Teams;
+use laravel_microsoft_teams::Teams;
 
 #[laravel::test]
 async fn paying_an_invoice_tells_the_team(app: Application) -> laravel::Result<()> {

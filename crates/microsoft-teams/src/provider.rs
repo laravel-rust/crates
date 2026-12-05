@@ -10,7 +10,7 @@ use crate::TeamsConfig;
 ///
 /// ```no_run
 /// use laravel::Application;
-/// use qasr_laravel_microsoft_teams::TeamsServiceProvider;
+/// use laravel_microsoft_teams::TeamsServiceProvider;
 ///
 /// let app = Application::configure().with_providers(|providers| {
 ///     providers.add(TeamsServiceProvider);

@@ -7,7 +7,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 
 | Crate | What it does | Counterpart in Laravel for PHP |
 | --- | --- | --- |
-| [`qasr-laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks | [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) |
+| [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks | [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) |
 
 ## Compatibility
 
@@ -22,12 +22,12 @@ Laravel Rust is in beta, and a new minor version may change its API. Each packag
 Every package is a normal crate with a service provider. Add the crate, then register its provider in `src/app.rs`:
 
 ```shell
-cargo add qasr-laravel-microsoft-teams
+cargo add laravel-microsoft-teams
 ```
 
 ```rust
 use laravel::Application;
-use qasr_laravel_microsoft_teams::TeamsServiceProvider;
+use laravel_microsoft_teams::TeamsServiceProvider;
 
 Application::configure()
     .with_providers(|providers| {

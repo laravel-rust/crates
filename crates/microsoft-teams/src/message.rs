@@ -69,7 +69,7 @@ struct Mention {
 /// Build one with the chained methods, in the order the parts should appear:
 ///
 /// ```
-/// use qasr_laravel_microsoft_teams::{TeamsMessage, Tone};
+/// use laravel_microsoft_teams::{TeamsMessage, Tone};
 ///
 /// let message = TeamsMessage::new()
 ///     .tone(Tone::Success)
@@ -223,7 +223,7 @@ impl TeamsMessage {
     /// `<at>name</at>`, which [`TeamsMessage::at`] writes for you:
     ///
     /// ```
-    /// use qasr_laravel_microsoft_teams::TeamsMessage;
+    /// use laravel_microsoft_teams::TeamsMessage;
     ///
     /// let message = TeamsMessage::new()
     ///     .text(format!("{} the deploy failed.", TeamsMessage::at("Taylor")))

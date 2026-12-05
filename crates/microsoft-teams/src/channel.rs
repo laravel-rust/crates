@@ -25,7 +25,7 @@ impl Teams {
 /// Post a message to a webhook now, without a notification.
 ///
 /// ```no_run
-/// use qasr_laravel_microsoft_teams::{TeamsMessage, Webhook, send};
+/// use laravel_microsoft_teams::{TeamsMessage, Webhook, send};
 ///
 /// # async fn example() -> laravel::Result<()> {
 /// send(Webhook::Default, "The nightly import finished.").await?;
