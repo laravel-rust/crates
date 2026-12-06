@@ -1,0 +1,253 @@
+dn: dc=example,dc=com
+objectClass: top
+objectClass: dcObject
+objectClass: organization
+o: Example
+dc: example
+
+dn: ou=People,dc=example,dc=com
+objectClass: organizationalUnit
+ou: People
+
+dn: ou=Groups,dc=example,dc=com
+objectClass: organizationalUnit
+ou: Groups
+
+dn: ou=Services,dc=example,dc=com
+objectClass: organizationalUnit
+ou: Services
+
+dn: cn=reader,ou=Services,dc=example,dc=com
+objectClass: organizationalRole
+objectClass: simpleSecurityObject
+cn: reader
+userPassword: {SSHA}5t0cFsGNeO8wg/0Aj0rTYpRoEyRPJ3Kj
+
+dn: uid=jdoe,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: jdoe
+cn: John Doe
+givenName: John
+sn: Doe
+mail: jdoe@example.com
+employeeType: staff
+departmentNumber: Engineering
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=asmith,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: asmith
+cn: Anna Smith
+givenName: Anna
+sn: Smith
+mail: asmith@example.com
+employeeType: staff
+departmentNumber: Sales
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=cjones,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: cjones
+cn: Carl Jones
+givenName: Carl
+sn: Jones
+mail: cjones@example.com
+employeeType: contractor
+departmentNumber: Engineering
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user01,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user01
+cn: Test User 01
+sn: User01
+mail: user01@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user02,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user02
+cn: Test User 02
+sn: User02
+mail: user02@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user03,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user03
+cn: Test User 03
+sn: User03
+mail: user03@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user04,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user04
+cn: Test User 04
+sn: User04
+mail: user04@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user05,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user05
+cn: Test User 05
+sn: User05
+mail: user05@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user06,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user06
+cn: Test User 06
+sn: User06
+mail: user06@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user07,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user07
+cn: Test User 07
+sn: User07
+mail: user07@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user08,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user08
+cn: Test User 08
+sn: User08
+mail: user08@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user09,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user09
+cn: Test User 09
+sn: User09
+mail: user09@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user10,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user10
+cn: Test User 10
+sn: User10
+mail: user10@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user11,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user11
+cn: Test User 11
+sn: User11
+mail: user11@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user12,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user12
+cn: Test User 12
+sn: User12
+mail: user12@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user13,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user13
+cn: Test User 13
+sn: User13
+mail: user13@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user14,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user14
+cn: Test User 14
+sn: User14
+mail: user14@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user15,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user15
+cn: Test User 15
+sn: User15
+mail: user15@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user16,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user16
+cn: Test User 16
+sn: User16
+mail: user16@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user17,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user17
+cn: Test User 17
+sn: User17
+mail: user17@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user18,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user18
+cn: Test User 18
+sn: User18
+mail: user18@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user19,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user19
+cn: Test User 19
+sn: User19
+mail: user19@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: uid=user20,ou=People,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: user20
+cn: Test User 20
+sn: User20
+mail: user20@example.com
+departmentNumber: Load
+userPassword: {SSHA}+OspMJn5gBbj1LU6EAp5yYyOrc47EAMW
+
+dn: cn=devs,ou=Groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: devs
+member: uid=jdoe,ou=People,dc=example,dc=com
+
+dn: cn=staff,ou=Groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: staff
+member: cn=devs,ou=Groups,dc=example,dc=com
+member: uid=asmith,ou=People,dc=example,dc=com
+
+dn: cn=admins,ou=Groups,dc=example,dc=com
+objectClass: groupOfUniqueNames
+cn: admins
+uniqueMember: uid=asmith,ou=People,dc=example,dc=com

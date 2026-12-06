@@ -1,0 +1,32 @@
+[package]
+name = "laravel-ldap"
+version = "0.1.0"
+description = "LDAP for Laravel Rust: named connections, a query builder, entries, users and groups, and signing users in against OpenLDAP or Active Directory"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "ldap", "active-directory", "openldap"]
+categories = ["web-programming", "authentication", "network-programming"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+ldap3 = { version = "0.12", default-features = false, features = ["tls-rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1", default-features = false, features = ["sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+# The README's example of keeping signed-in LDAP users in a database table needs a database.
+laravel-rust = { workspace = true, features = ["database-sqlite"] }
+
+[lints]
+workspace = true
