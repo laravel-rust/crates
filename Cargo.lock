@@ -1904,6 +1904,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-postgresql-enhanced"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "thiserror",
+]
+
+[[package]]
 name = "laravel-rollbar"
 version = "0.1.0"
 dependencies = [
@@ -2138,6 +2146,7 @@ dependencies = [
  "sqlx-core",
  "tempfile",
  "thiserror",
+ "time",
  "tokio",
  "tracing",
  "ulid",

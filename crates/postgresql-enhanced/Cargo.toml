@@ -1,0 +1,24 @@
+[package]
+name = "laravel-postgresql-enhanced"
+version = "0.1.0"
+description = "PostgreSQL features for Laravel Rust: extensions, views, functions, triggers, domains, partial and covering indexes, PostgreSQL column types, row level security, zero-downtime migrations, explain, lateral joins and CTEs"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "postgresql", "postgres", "migrations"]
+categories = ["database", "web-programming"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true, features = ["database-postgres"] }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# The tests check that every helper refuses to run on SQLite.
+laravel-rust = { workspace = true, features = ["database-postgres", "database-sqlite"] }
+
+[lints]
+workspace = true
