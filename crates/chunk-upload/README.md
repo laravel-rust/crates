@@ -135,6 +135,8 @@ Storing the finished file on the same disk as the chunks renames it into place, 
 
 Two people may upload `video.mp4` at the same moment, and each has to get their own file back. By default a visitor's chunks are kept under their session, so the browser library has to send cookies, which every library does for requests to your own site.
 
+The session has to be there before the first chunk leaves. It is when the page with the uploader comes from one of your `web` routes, because loading the page starts it. A page that doesn't, such as a static file in `public`, starts its session with the upload itself, and a library that sends several chunks at once can then start several, one for each of its first requests. Every chunk is accepted and the file never comes together. Serve the page from a `web` route, or tell visitors apart another way.
+
 A route without a session, such as one in the `api` group, falls back to the visitor's IP address and browser. Two people behind one office address with the same browser version would share chunks, so on those routes pass [a key of your own](#a-key-of-your-own). Set `CHUNK_UPLOAD_USE_SESSION=false` and `CHUNK_UPLOAD_USE_BROWSER=true` to use the address and browser everywhere, for a client that keeps no cookies.
 
 ### Limits
@@ -245,6 +247,8 @@ The `GET` route is for libraries that ask which chunks have arrived before they 
 The answer is yours to write. The libraries only look at the status: `200` means the chunk arrived. The examples here answer `{"done": 40}` while chunks are coming and the stored file's details at the end, and the [library snippets](#browser-libraries) below read exactly that.
 
 When a library uploads several chunks at once, the request that completes the file may not be the last one the browser sent. So read the final answer from whichever response has it, as the snippets do, rather than from the last response.
+
+A chunk that is [skipped because the server already has it](#carrying-on-an-upload-that-was-cut-off) is never uploaded, so the library has no answer for it, only the empty reply to its question. Code that reads every chunk's answer has to expect that, as the snippets do.
 
 ### Keeping the finished file
 
@@ -449,8 +453,9 @@ resumable.on('fileAdded', () => resumable.upload());
 resumable.on('fileProgress', (file) => console.log(Math.floor(file.progress() * 100) + '%'));
 resumable.on('fileSuccess', (file) => {
     // Any chunk may be the one that completed the file. Find the answer that says so.
+    // A chunk the server already had was never uploaded, so it has no answer to read.
     for (const chunk of file.chunks) {
-        const answer = JSON.parse(chunk.message());
+        const answer = JSON.parse(chunk.message() || '{}');
         if (answer.path) console.log('Stored at ' + answer.path);
     }
 });
@@ -472,8 +477,9 @@ const flow = new Flow({
 flow.assignBrowse(document.getElementById('picker'));
 flow.on('fileAdded', () => setTimeout(() => flow.upload(), 0));
 flow.on('fileSuccess', (file) => {
+    // A chunk the server already had was never uploaded, so it has no answer to read.
     for (const chunk of file.chunks) {
-        const answer = JSON.parse(chunk.message());
+        const answer = JSON.parse(chunk.message() || '{}');
         if (answer.path) console.log('Stored at ' + answer.path);
     }
 });
@@ -557,8 +563,9 @@ const uploader = new Uploader({
 uploader.assignBrowse(document.getElementById('picker'));
 uploader.on('fileAdded', () => setTimeout(() => uploader.upload(), 0));
 uploader.on('fileSuccess', (rootFile, file) => {
+    // A chunk the server already had was never uploaded, so it has no answer to read.
     for (const chunk of file.chunks) {
-        const answer = JSON.parse(chunk.message());
+        const answer = JSON.parse(chunk.message() || '{}');
         if (answer.path) console.log('Stored at ' + answer.path);
     }
 });
@@ -702,7 +709,7 @@ The rest is yours:
 
 ## Testing your application
 
-Send chunks with the test client as a library would. A chunk is a form with a file and the library's fields. Dropzone's are the shortest to write. The chunks are kept under the session, so start one and carry its cookie:
+Send chunks with the test client as a library would. A chunk is a form with a file and the library's fields. Dropzone's are the shortest to write. The chunks are kept under the session, which the first chunk starts, so the chunks after it have to carry its cookie:
 
 ```rust,ignore
 use laravel::http::client::Attachment;
@@ -712,19 +719,17 @@ use laravel::testing::prelude::*;
 #[laravel::test]
 async fn a_file_arrives_in_chunks(app: Application) -> laravel::Result<()> {
     let disk = storage::fake("local")?;
-    let page = app.get("/").await;
 
-    app.post("/upload")
-        .with_cookies_from(&page)
+    let first = app
+        .post("/upload")
         .attach("file", Attachment::from_data("hello ", "greeting.txt"))
         .form([("dzuuid", "abc"), ("dzchunkindex", "0"), ("dztotalchunkcount", "2")])
-        .await
-        .assert_ok()
-        .assert_json_path("done", 50);
+        .await;
+    first.assert_ok().assert_json_path("done", 50);
 
     let last = app
         .post("/upload")
-        .with_cookies_from(&page)
+        .with_cookies_from(&first)
         .attach("file", Attachment::from_data("world", "greeting.txt"))
         .form([("dzuuid", "abc"), ("dzchunkindex", "1"), ("dztotalchunkcount", "2")])
         .await;
@@ -737,9 +742,11 @@ async fn a_file_arrives_in_chunks(app: Application) -> laravel::Result<()> {
 }
 ```
 
+Leave `with_cookies_from` out and each request is a new visitor, whose chunks never meet the first one's.
+
 A file without the chunk fields is a whole file, which is the shortest test of what your handler does with a finished one.
 
-[`storage::fake`](https://laravel.com/rust/docs/filesystem#testing) replaces the disk your handler stores on, as in any other test. The chunks themselves are written to the real chunk folder while the upload lasts, and are gone when it completes. To keep tests away from it altogether, give them a chunk disk of their own in `src/testing.rs`:
+[`storage::fake`](https://laravel.com/rust/docs/filesystem#testing) replaces the disk your handler stores on, as in any other test. The chunks themselves are written to the real chunk folder while the upload lasts, and are gone when it completes. A test that stops before the last chunk leaves its chunks there until `uploads:clear` takes them. To keep tests away from the folder altogether, give them a chunk disk of their own in `src/testing.rs`:
 
 ```rust,no_run
 use laravel::Application;

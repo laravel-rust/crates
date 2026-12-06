@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-chunk-upload` are documented here.
 
+## 0.1.1
+
+README changes only. The code is the same as 0.1.0.
+
+- The Resumable.js, Flow.js and simple-uploader.js examples no longer stop with a `SyntaxError` on an upload that carries on where it was cut off. A chunk the server already had has no answer to read, and the examples now expect that.
+- The test example works in an application without a page at `/`: the first chunk starts the session, and the second carries its cookie.
+- A note that the visitor's session has to exist before the first chunk, which it doesn't on a static page.
+
 ## 0.1.0
 
 - `receive`, which takes the chunk a request carries, keeps it, and puts the file together when the last chunk arrives, without holding the file in memory. A request that isn't a chunk is a whole file.
