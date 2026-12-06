@@ -20,6 +20,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-onesignal-channel`](crates/onesignal) | OneSignal notification channel: push to users, devices, segments and tags |
 | [`laravel-pail`](crates/pail) | Tail the application's logs in the terminal, live, with filters, whatever channel they are written to |
 | [`laravel-rollbar`](crates/rollbar) | Rollbar error reporting: errors, panics, failed jobs and logged errors, with the person, the request, telemetry and deploy notifications |
+| [`laravel-scout-algolia`](crates/scout-algolia) | Algolia engine for Laravel Rust's search: models indexed and searched through Algolia, with filters, replicas for ordering, index settings kept in code and secured search keys |
 | [`laravel-short-url`](crates/short-url) | Short URLs: custom keys, single-use and scheduled links, query forwarding and visit tracking |
 | [`laravel-zipstream`](crates/zipstream) | Streaming zip downloads built from files, storage disks, URLs and raw data |
 
