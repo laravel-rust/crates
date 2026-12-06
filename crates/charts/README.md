@@ -91,6 +91,12 @@ Add the crate to your application:
 cargo add laravel-charts
 ```
 
+The options of a chart are JSON, written with the `json!` macro of `serde_json`. The examples below use it, so add `serde_json` as well if your application doesn't depend on it yet:
+
+```shell
+cargo add serde_json
+```
+
 Then register the service provider in `src/app.rs`:
 
 ```rust,no_run
@@ -210,12 +216,16 @@ That prints the chart's element and the script that draws into it, inside a `<di
 
 An underscore in the name of an argument is written as a dash, so `aria_label` is `aria-label`. `attrs` takes names as they are. `true` writes an attribute without a value, and `false` or `none` leaves it out.
 
-To print the two parts in different places, with the scripts at the end of the page for instance, use `chart_container` and `chart_script`:
+To print the two parts in different places, with the scripts at the end of the page for instance, use `chart_container` and `chart_script`. Here the layout has a `scripts` block before its `</body>`:
 
 ```html
-<div class="grid">
-    {{ chart_container(chart) }}
-</div>
+{% extends "layout" %}
+
+{% block content %}
+    <div class="grid">
+        {{ chart_container(chart) }}
+    </div>
+{% endblock %}
 
 {% block scripts %}
     {{ chart_script(chart) }}
@@ -262,14 +272,16 @@ The same HTML is available in Rust. `render()` returns the element and the scrip
 use laravel::view::{View, data, view};
 use laravel_charts::chartjs::{Chart, Dataset};
 
-pub async fn dashboard() -> laravel::Result<View> {
+pub async fn report() -> laravel::Result<View> {
     let chart = Chart::new()
         .labels(["Jan", "Feb", "Mar"])
         .dataset(Dataset::new("Users", "line", [10, 20, 30]));
 
-    Ok(view("dashboard", data! { title => "Dashboard" }).with_html("chart", chart.render()?))
+    Ok(view("report", data! { title => "Report" }).with_html("chart", chart.render()?))
 }
 ```
+
+The view, `resources/views/report.html` here, prints it as it is. There is no `render_chart`, because what the view was given is HTML and not a chart:
 
 ```html
 {{ chart }}
@@ -281,6 +293,7 @@ The package prints the script that draws a chart. It doesn't ship the library th
 
 ```shell
 npm install chart.js
+mkdir -p public/js
 cp node_modules/chart.js/dist/chart.umd.min.js public/js/
 ```
 
@@ -646,13 +659,16 @@ The license of the library asks for a visible attribution to TradingView. The lo
 `options` takes the options of the library, in the library's own naming, so whatever the library can do is within reach:
 
 ```rust
-use laravel_charts::echarts::Chart;
+use laravel_charts::echarts::{Chart, Dataset};
 use serde_json::json;
 
-let chart = Chart::new().options(json!({
-    "tooltip": { "trigger": "axis" },
-    "grid": { "left": 48, "right": 16 },
-}));
+let chart = Chart::new()
+    .labels(["Mon", "Tue", "Wed"])
+    .dataset(Dataset::new("Visits", "line", [320, 410, 380]))
+    .options(json!({
+        "tooltip": { "trigger": "axis" },
+        "grid": { "left": 48, "right": 16 },
+    }));
 ```
 
 Options merge into the ones the chart already has. Objects merge key by key at any depth, so the defaults and what earlier calls set stay unless you name them. Everything else replaces what was there, lists included. `replace_options(..)` replaces every option, `reset()` removes them all, and both take the defaults of the library with them. A `Dataset` has the same `options`, `replace_options` and `option` for the options of its series.
@@ -685,7 +701,7 @@ Three more things about raw values:
 
 ### Loading data from an endpoint
 
-For a slow query, or for data that changes while the page is open, let the browser fetch the data. The page is sent at once with the spinner, and the chart is drawn when the answer arrives:
+For a slow query, or for data that changes while the page is open, let the browser fetch the data. The page is sent at once with the spinner, and the chart is drawn when the answer arrives. Here the dashboard from the top of this page gets a chart that loads its data, and a second handler answers with that data:
 
 ```rust,no_run
 use laravel::view::{View, data, view};
@@ -872,7 +888,10 @@ laravel make:chart SalesChart highcharts
 ```text
 [Charts] Creating chart...
 [Charts] Chart created! - Location: src/charts/sales_chart.rs
+Add `pub mod charts;` to src/lib.rs to use it.
 ```
+
+The last line is printed until `src/lib.rs` declares the module.
 
 The file holds a function that returns a chart of the library. Put there what every use of the chart shares: its title, size and colors. The labels and the datasets usually come from the handler that shows the chart:
 
@@ -891,7 +910,7 @@ let chart = sales_chart()
     .dataset(Dataset::new("Users", "column", [10, 20, 30]));
 ```
 
-The command also adds `pub mod sales_chart;` to `src/charts/mod.rs`, or to `src/charts.rs` when your application has that file. Add `pub mod charts;` to `src/lib.rs` yourself the first time. The library is optional and defaults to [`CHARTS_DEFAULT_LIBRARY`](#configuration). An existing file is kept unless you pass `--force`.
+The command also adds `pub mod sales_chart;` to `src/charts/mod.rs`, or to `src/charts.rs` when your application has that file. `pub mod charts;` in `src/lib.rs` is yours to add, once. The library is optional and defaults to [`CHARTS_DEFAULT_LIBRARY`](#configuration). An existing file is kept unless you pass `--force`.
 
 ## What is escaped
 
@@ -912,7 +931,9 @@ Before this release, every library was given labels, names and titles made of sc
 
 ## Testing your application
 
-A page with a chart holds the chart's element and its script, so a test can look for the id and for what the script was given:
+The examples here test the two routes of [Loading data from an endpoint](#loading-data-from-an-endpoint).
+
+A page with a chart holds the chart's element and its script, so a test can look for the library, the id and what the script was given. For a chart that loads its data, that is the URL:
 
 ```rust,ignore
 use laravel::testing::prelude::*;
@@ -922,10 +943,12 @@ async fn the_dashboard_shows_the_sales_chart(app: Application) {
     app.get("/dashboard")
         .await
         .assert_ok()
-        .assert_see_html(r#"data-chart="chartjs""#)
-        .assert_see_html(r#""labels":["Jan","Feb","Mar"]"#);
+        .assert_see_html(r#"<div id="sales" class="laravel-chart" data-chart="chartjs""#)
+        .assert_see_html(r#""url":"/charts/sales""#);
 }
 ```
+
+A chart with datasets of its own has them in the page instead, so look for those: `assert_see_html(r#""labels":["Jan","Feb","Mar"]"#)`.
 
 An endpoint that answers with `data()` is JSON:
 

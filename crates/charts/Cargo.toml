@@ -1,6 +1,6 @@
 [package]
 name = "laravel-charts"
-version = "0.1.0"
+version = "0.1.1"
 description = "Charts for Laravel Rust: build a chart in Rust and render it with Chart.js, ECharts, Highcharts, ApexCharts, Billboard.js, Frappe Charts, FusionCharts or Lightweight Charts"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "charts", "chartjs", "echarts"]

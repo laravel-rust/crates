@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>{{ title }}</title>
+    <title>{{ title | default("Charts") }}</title>
     <script src="/js/chart.umd.min.js"{% if csp_nonce() %} nonce="{{ csp_nonce() }}"{% endif %}></script>
 </head>
 <body>

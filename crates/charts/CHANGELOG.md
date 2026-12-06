@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-charts` are documented here.
 
+## 0.1.1
+
+- README corrections, found by installing 0.1.0 from crates.io into a new application and following the README alone. The code is the same as 0.1.0.
+- Installation now says that the examples need `serde_json`. A new application doesn't depend on it, and the examples didn't compile there.
+- The first test under "Testing your application" looked for labels on a page that loads its data, and failed. It now looks for what that page holds.
+- The example of rendering in Rust has a view of its own, the view that prints the element and the script apart is shown whole, the options example can be drawn as it is printed, and the output of `make:chart` shows the line it prints the first time.
+- Tests that hold the README's examples, its JSON and the output of `make:chart` against the package.
+
 ## 0.1.0
 
 - Charts built in Rust for eight JavaScript libraries, each with a `Chart` and a `Dataset` of its own: Chart.js 4, ECharts 6, Highcharts 13, ApexCharts 8, Billboard.js 4, Frappe Charts 2, FusionCharts 4 and Lightweight Charts 5.
