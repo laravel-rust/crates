@@ -20,6 +20,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-observe`](crates/observe) | Self-hosted observability: requests, jobs, commands, queries, errors, traces and logs, recorded with no code changes and shown in a dashboard your application serves. Points at slow queries with the indexes they need, and at slow functions and blocked threads |
 | [`laravel-onesignal-channel`](crates/onesignal) | OneSignal notification channel: push to users, devices, segments and tags |
 | [`laravel-pail`](crates/pail) | Tail the application's logs in the terminal, live, with filters, whatever channel they are written to |
+| [`laravel-postgresql-enhanced`](crates/postgresql-enhanced) | PostgreSQL in migrations and queries: extensions, views and materialized views, functions, triggers, domains, index options, extra column types, zero-downtime migrations, full-text search and CTEs |
 | [`laravel-rollbar`](crates/rollbar) | Rollbar error reporting: errors, panics, failed jobs and logged errors, with the person, the request, telemetry and deploy notifications |
 | [`laravel-scout-algolia`](crates/scout-algolia) | Algolia engine for Laravel Rust's search: models indexed and searched through Algolia, with filters, replicas for ordering, index settings kept in code and secured search keys |
 | [`laravel-short-url`](crates/short-url) | Short URLs: custom keys, single-use and scheduled links, query forwarding and visit tracking |
