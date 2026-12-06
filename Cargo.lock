@@ -1671,6 +1671,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-chunk-upload"
+version = "0.1.0"
+dependencies = [
+ "form_urlencoded",
+ "infer",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "laravel-cookie-consent"
 version = "0.1.1"
 dependencies = [

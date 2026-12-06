@@ -8,6 +8,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | Crate | What it does | Counterpart in Laravel for PHP |
 | --- | --- | --- |
 | [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks | [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) |
+| [`laravel-chunk-upload`](crates/chunk-upload) | Chunked and resumable uploads from Resumable.js, Dropzone, Flow.js, Plupload, jQuery File Upload and others, assembled without holding the file in memory | [pion/laravel-chunk-upload](https://github.com/pionl/laravel-chunk-upload) |
 | [`laravel-cookie-consent`](crates/cookie-consent) | Cookie banner: one include in your layout, the answer stored in an encrypted cookie and available to views and handlers | [spatie/laravel-cookie-consent](https://github.com/spatie/laravel-cookie-consent) |
 | [`laravel-icons`](crates/icons) | SVG icons in views: icon sets, default classes and attributes, and an `svg()` template function | [blade-ui-kit/blade-icons](https://github.com/blade-ui-kit/blade-icons) |
 | [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded | [blade-ui-kit/blade-heroicons](https://github.com/blade-ui-kit/blade-heroicons) |
