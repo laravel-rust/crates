@@ -1,6 +1,6 @@
 [package]
 name = "laravel-cookie-consent"
-version = "0.1.0"
+version = "0.1.1"
 description = "A cookie consent banner for Laravel Rust: one include in your layout, with the visitor's answer available on the server"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "cookie-consent", "cookies", "gdpr"]

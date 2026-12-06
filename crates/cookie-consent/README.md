@@ -455,10 +455,6 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
 
-## Credits
-
-The idea and the names follow [spatie/laravel-cookie-consent](https://github.com/spatie/laravel-cookie-consent) by Spatie.
-
 ## License
 
 MIT. See [LICENSE.md](LICENSE.md).

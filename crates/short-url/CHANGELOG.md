@@ -2,6 +2,10 @@
 
 All notable changes to `laravel-short-url` are documented here.
 
+## 0.1.1
+
+- README changes only. The code is the same as 0.1.0.
+
 ## 0.1.0
 
 - `shorten`, which makes a short URL with a random or a custom key, and its options: single use, activation and deactivation times, query parameter forwarding, the redirect status and HTTPS.

@@ -707,10 +707,6 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
 
-## Credits
-
-The API follows [laravel-notification-channels/apn](https://github.com/laravel-notification-channels/apn).
-
 ## License
 
 MIT. See [LICENSE.md](LICENSE.md).

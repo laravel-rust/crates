@@ -2,6 +2,10 @@
 
 All notable changes to `laravel-icons` are documented here.
 
+## 0.1.1
+
+- README changes only. The code is the same as 0.1.0.
+
 ## 0.1.0
 
 - The `svg(...)` template function, which writes an icon into a page as inline SVG with classes and attributes.

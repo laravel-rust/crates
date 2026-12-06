@@ -2,6 +2,10 @@
 
 All notable changes to `laravel-cookie-consent` are documented here.
 
+## 0.1.1
+
+- README changes only. The code is the same as 0.1.0.
+
 ## 0.1.0
 
 - The `cookie-consent::index` view: a cookie banner with its own styles and script, which also works without JavaScript.

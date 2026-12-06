@@ -1,6 +1,6 @@
 [package]
 name = "laravel-onesignal-channel"
-version = "0.1.0"
+version = "0.1.1"
 description = "OneSignal notification channel for Laravel Rust: push notifications to users, subscriptions, segments and tags"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "onesignal", "notifications", "push"]

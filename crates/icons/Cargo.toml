@@ -1,6 +1,6 @@
 [package]
 name = "laravel-icons"
-version = "0.1.0"
+version = "0.1.1"
 description = "SVG icons for Laravel Rust views: icon sets, default classes and attributes, and an svg() template function"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "svg", "icons", "templates"]

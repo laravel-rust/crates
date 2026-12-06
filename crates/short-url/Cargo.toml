@@ -1,6 +1,6 @@
 [package]
 name = "laravel-short-url"
-version = "0.1.0"
+version = "0.1.1"
 description = "Short URLs for Laravel Rust: custom keys, single-use and scheduled links, and visit tracking"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "short-url", "url-shortener", "redirect"]

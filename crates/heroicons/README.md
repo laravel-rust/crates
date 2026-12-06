@@ -223,10 +223,6 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
 
-## Credits
-
-[Heroicons](https://heroicons.com) are made by Tailwind Labs. The icon names follow [Blade Heroicons](https://github.com/blade-ui-kit/blade-heroicons) by Blade UI Kit.
-
 ## License
 
 The package is MIT licensed. See [LICENSE.md](LICENSE.md). The icons are MIT licensed by Tailwind Labs. See [LICENSE-HEROICONS.md](LICENSE-HEROICONS.md).

@@ -2,6 +2,10 @@
 
 All notable changes to `laravel-onesignal-channel` are documented here.
 
+## 0.1.1
+
+- README changes only. The code is the same as 0.1.0.
+
 ## 0.1.0
 
 - The `OneSignal` notification channel, which posts to OneSignal's current push API with an App API key.

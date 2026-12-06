@@ -2,6 +2,10 @@
 
 All notable changes to `laravel-zipstream` are documented here.
 
+## 0.1.1
+
+- README changes only. The code is the same as 0.1.0.
+
 ## 0.1.0
 
 - `Zip`, a response that builds a zip while it is sent, from local files, storage disks, URLs and raw data.

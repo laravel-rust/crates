@@ -400,10 +400,6 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
 
-## Credits
-
-The message API follows [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) where Adaptive Cards allow it.
-
 ## License
 
 MIT. See [LICENSE.md](LICENSE.md).

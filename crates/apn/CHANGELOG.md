@@ -2,6 +2,10 @@
 
 All notable changes to `laravel-apn` are documented here.
 
+## 0.1.1
+
+- README changes only. The code is the same as 0.1.0.
+
 ## 0.1.0
 
 - The `Apn` notification channel, which sends to the Apple Push Notification service over HTTP/2 with a key (`.p8`) and one request per device.

@@ -1,6 +1,6 @@
 [package]
 name = "laravel-zipstream"
-version = "0.1.0"
+version = "0.1.1"
 description = "Streaming zip downloads for Laravel Rust: build a zip from files, storage disks, URLs and raw data without buffering it"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "zip", "streaming", "download"]

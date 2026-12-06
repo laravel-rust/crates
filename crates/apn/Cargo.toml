@@ -1,6 +1,6 @@
 [package]
 name = "laravel-apn"
-version = "0.1.0"
+version = "0.1.1"
 description = "Apple Push Notification service (APNs) channel for Laravel Rust: push notifications to iOS, macOS and watchOS devices"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "apns", "notifications", "push"]

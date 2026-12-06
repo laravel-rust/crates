@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-apn"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "laravel-rust",
@@ -1672,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-cookie-consent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "laravel-rust",
  "serde",
@@ -1682,7 +1682,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-heroicons"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "laravel-icons",
  "laravel-rust",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-icons"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "laravel-rust",
  "serde_json",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-microsoft-teams"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "laravel-rust",
  "serde",
@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-onesignal-channel"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "laravel-rust",
  "serde",
@@ -2290,7 +2290,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-short-url"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "laravel-rust",
  "serde",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-zipstream"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "crc32fast",

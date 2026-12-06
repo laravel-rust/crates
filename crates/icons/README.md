@@ -391,10 +391,6 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
 
-## Credits
-
-The API follows [Blade Icons](https://github.com/blade-ui-kit/blade-icons) by Blade UI Kit.
-
 ## License
 
 MIT. See [LICENSE.md](LICENSE.md).

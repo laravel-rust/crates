@@ -1,6 +1,6 @@
 [package]
 name = "laravel-heroicons"
-version = "0.1.0"
+version = "0.1.1"
 description = "Heroicons for Laravel Rust views: all 1,288 icons embedded, rendered with the svg() template function"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "heroicons", "svg", "icons"]

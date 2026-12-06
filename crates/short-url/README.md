@@ -584,10 +584,6 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
 
-## Credits
-
-The API follows [ashallendesign/short-url](https://github.com/ash-jc-allen/short-url) by Ash Allen.
-
 ## License
 
 MIT. See [LICENSE.md](LICENSE.md).

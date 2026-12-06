@@ -2,6 +2,10 @@
 
 All notable changes to `laravel-microsoft-teams` are documented here.
 
+## 0.1.1
+
+- README changes only. The code is the same as 0.1.0.
+
 ## 0.1.0
 
 - The `Teams` notification channel, with `Webhook` routes: the default webhook, named webhooks, and literal URLs.
