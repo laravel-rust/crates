@@ -135,6 +135,8 @@ pub fn configure() -> ApplicationBuilder {
 
 ## Usage
 
+The examples build on the `users` table above. Tables and columns they use without creating, such as `orders`, stand for your own.
+
 ### Changes on a transaction or a connection
 
 A migration takes a transaction, and `tx.schema()` changes its tables. Import `TransactionExt`, and `tx.postgres()` makes PostgreSQL's own changes in the same transaction. A connection has `postgres()` too, through `ConnectionExt`, and its changes commit as they run. `laravel_postgresql_enhanced::prelude::*` imports both, and [`QueryExt`](#query-plans).
@@ -144,7 +146,7 @@ Each method of `postgres()` returns a change that runs when you `.await` it. `to
 `postgres().create(..)` and `postgres().alter(..)` take a closure, as `tx.schema().create(..)` does. Its table has every method of Laravel Rust's blueprint, which it dereferences to, and adds PostgreSQL's column types, index options, triggers, policies and table options:
 
 ```rust,no_run
-use laravel::db::{AnyTransaction, col};
+use laravel::db::{self, AnyTransaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
@@ -153,6 +155,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.id();
             table.foreign_id("room_id").constrained();
             table.timestamp_tz_range("during");
+            table.integer_array("tags").default(db::raw!("'{{}}'"));
+            table.inet("client").nullable();
             table.boolean("cancelled").default(false);
             table.timestamps();
 
@@ -217,7 +221,7 @@ use laravel_postgresql_enhanced::TransactionExt as _;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.postgres().create_extension("tablefunc").await?;
-    tx.postgres().create_extension_if_not_exists("hstore").schema("extensions").await?;
+    tx.postgres().create_extension_if_not_exists("hstore").await?;
 
     tx.postgres().drop_extension("tablefunc").await?;
     tx.postgres().drop_extension_if_exists(["tablefunc", "fuzzystrmatch"]).cascade().await
@@ -225,6 +229,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 ```
 
 Since PostgreSQL 13, the owner of a database may install trusted extensions, such as `citext`, `hstore`, `ltree`, `isn`, `intarray`, `pg_trgm` and `btree_gist`, without being a superuser. `migrate:fresh` leaves extensions alone, so use `create_extension_if_not_exists`.
+
+An extension's types and functions go into the first schema of the `search_path`, usually `public`. `.schema("extensions")` puts them into another schema, which must exist already. A connection then finds them only when that schema is on its `search_path` too, and the [column types](#column-types) below, such as `hstore`, name their types without a schema.
 
 ### Functions
 
@@ -268,11 +274,13 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .create_function("search_user")
         .parameter("pattern", "text")
         .returns_table([("id", "bigint"), ("email", "text")])
-        .language("plpgsql")
-        .body("begin return query select id, email from users where name ilike '%' || pattern || '%'; end;")
+        .language("sql")
+        .body("select id, email from users where name ilike '%' || pattern || '%'")
         .await
 }
 ```
+
+Write a function that returns rows in `sql` where you can. In `plpgsql`, the names of `returns_table` columns are variables too, so `select id ..` is ambiguous and needs `users.id`, and the rows must have exactly the declared types, so `email` of type `citext` needs `::text`.
 
 | Option | What it declares |
 | --- | --- |
@@ -288,13 +296,26 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
 ### Triggers
 
-A trigger calls a function, such as one created above, when rows change. Give it a name, the function and when it fires:
+When rows change, a trigger calls a function, one that returns `trigger`. Give the trigger a name, the function and when it fires:
 
 ```rust,no_run
 use laravel::db::{AnyTransaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.postgres()
+        .create_function("update_quota_by_projects")
+        .returns("trigger")
+        .language("plpgsql")
+        .body("begin update quotas set projects = (select count(*) from projects); return null; end;")
+        .await?;
+    tx.postgres()
+        .create_function("touch_updated_at")
+        .returns("trigger")
+        .language("plpgsql")
+        .body("begin NEW.updated_at = now(); return NEW; end;")
+        .await?;
+
     tx.postgres()
         .alter("projects", |table| {
             table.trigger("rollup_quota", "update_quota_by_projects()", "after insert or delete");
@@ -409,6 +430,8 @@ db.postgres().refresh_materialized_view("monthly_sales").with_no_data().await?;
 # Ok(()) }
 ```
 
+A concurrent refresh needs a view that has rows already, so refresh one created `with_no_data` once without `concurrently`, such as with `laravel postgres:refresh monthly_sales` when you deploy it. Until then, a concurrent refresh fails with PostgreSQL's `CONCURRENTLY cannot be used when the materialized view is not populated`.
+
 `drop_materialized_view(..)` and `drop_materialized_view_if_exists(..)` drop them. `migrate:fresh` drops a materialized view along with the tables it reads.
 
 ### Indexes
@@ -422,26 +445,30 @@ use laravel_postgresql_enhanced::TransactionExt as _;
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .alter("users", |table| {
-            // Partial: unique among the rows that aren't deleted.
-            table.unique_index("email").filter(col("deleted_at").is_null());
-
             // Covering: `select first_name, last_name .. where email = ..` reads only the index.
             table.index("email").include(["first_name", "last_name"]);
 
-            // One active subscription per user: NULLs count as equal. Needs PostgreSQL 15.
-            table.unique_index(["user_id", "cancelled_at"]).nulls_not_distinct();
-
             // Expressions, operator classes, collations and sort orders.
-            table.unique_index(["(lower(email))"]).name("users_email_lower_unique");
+            table.index(["(lower(last_name))"]).name("users_last_name_lower_index");
             table.index(["last_name asc nulls first", "first_name"]);
             table.index("attributes jsonb_path_ops").algorithm("gin");
 
             // Index methods and storage parameters.
             table.index("settings").algorithm("gin").with("fastupdate", false);
             table.index("created_at").algorithm("brin");
+        })
+        .await?;
+
+    tx.postgres()
+        .alter("subscriptions", |table| {
+            // Partial: only the subscriptions that still renew.
+            table.index("renews_at").filter(col("cancelled_at").is_null());
+
+            // One active subscription per user: NULLs count as equal. Needs PostgreSQL 15.
+            table.unique_index(["user_id", "cancelled_at"]).nulls_not_distinct();
 
             // Skip it when an index of the same name exists.
-            table.index(["target", "division", "date"]).if_not_exists();
+            table.index(["plan", "renews_at"]).if_not_exists();
         })
         .await
 }
@@ -572,13 +599,29 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table
                 .policy("invoices_of_tenant")
                 .to("app")
-                .using(db::raw!("tenant_id = current_setting('app.tenant_id', true)::bigint"));
+                .using(db::raw!("tenant_id = nullif(current_setting('app.tenant_id', true), '')::bigint"));
         })
         .await
 }
 ```
 
-Set the tenant at the start of each request, for its transaction, with `db::query!("select set_config('app.tenant_id', {tenant}, true)")`.
+Set the tenant in each request's transaction, before its queries. `set_config` takes the tenant as text, and an integer in its place fails with `invalid byte sequence for encoding "UTF8"`:
+
+```rust,no_run
+use laravel::db;
+
+# async fn example(tenant_id: i64) -> laravel::Result<()> {
+let tenant = tenant_id.to_string();
+
+let totals: Vec<i32> = db::transaction(async |_tx| {
+    db::query!("select set_config('app.tenant_id', {tenant}, true)").statement().await?;
+    db::table("invoices").order_by("id").pluck("total").await
+})
+.await?;
+# Ok(()) }
+```
+
+The setting lasts until the transaction ends. Outside a transaction it ends with its own statement, and the policy then shows no rows. Once a connection has set it, PostgreSQL puts it back to an empty string rather than removing it, which is why the policy reads it with `nullif(.., '')`: `''::bigint` fails.
 
 A policy without `for_select()`, `for_insert()`, `for_update()` or `for_delete()` covers every command. `using(..)` says which rows a role sees, updates and deletes, and `with_check(..)` which rows it may write. Policies that allow are combined with `or`; a `restrictive()` one must hold as well. `alter_policy(name)` changes a policy's roles and conditions, and `drop_policy(..)` and `drop_policy_if_exists(..)` remove one.
 
@@ -635,14 +678,18 @@ use laravel_postgresql_enhanced::TransactionExt as _;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.postgres()
-        .alter("users", |table| {
-            // Existing users aren't admins, and new users must say whether they are.
-            table.column("acl_admin", "boolean").initial(false);
-            // Existing users can't read, and new users can.
-            table.column("acl_read", "boolean").initial(false).default(true);
+        .alter("projects", |table| {
+            // Existing projects stay public, and new projects must say whether they are.
+            table.column("public", "boolean").initial(true);
+            // Existing projects count as reviewed, and new projects start unreviewed.
+            table.column("reviewed", "boolean").initial(true).default(false);
+        })
+        .await?;
 
+    tx.postgres()
+        .alter("books", |table| {
             // Large values of a column compressed with lz4. Needs PostgreSQL 14.
-            table.case_insensitive_text("summary").nullable().compression("lz4");
+            table.xml("contents").nullable().compression("lz4");
             table.compression("description", "lz4");
         })
         .await
@@ -655,15 +702,23 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
 ```rust,no_run
 use laravel::db::{self, AnyTransaction};
+use laravel_postgresql_enhanced::TransactionExt as _;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.schema()
-        .alter("users", |table| {
-            table.jsonb("email").using(db::raw!("jsonb_build_array(email)")).change();
+    tx.postgres()
+        .alter("products", |table| {
+            // Tags were text such as `3,4,7`.
+            table
+                .integer_array("tags")
+                .nullable()
+                .using(db::raw!("string_to_array(tags, ',')::integer[]"))
+                .change();
         })
         .await
 }
 ```
+
+PostgreSQL can't change the type of a column that a view reads, so drop the view first and create it again after.
 
 ### Grants
 
@@ -681,6 +736,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 ```
 
 `include_future()` also covers the tables, and for read-write the sequences, that the role running the migration creates later.
+
+The roles must exist. They belong to the whole server rather than to one database, so create them once, outside your migrations, as a user that may create roles: `create role reporting login password '..'`.
 
 ### Query plans
 
@@ -714,7 +771,7 @@ use laravel_postgresql_enhanced::full_text_search;
 
 # async fn example() -> laravel::Result<()> {
 let search = full_text_search(["title", "description"], "postgresql")
-    .language("english")
+    .language("spanish")
     .weight(["A", "B"]);
 
 let titles: Vec<String> = db::table("books")
@@ -809,11 +866,11 @@ use laravel::db::{self, col};
 use laravel_postgresql_enhanced::{all_values, any_value, between_symmetric, integer_array_matches};
 
 # fn example(min: i64, max: i64) {
-// invoice like 'RV-%' or invoice like 'RZ-%'
-let invoices = db::table("invoices").filter(any_value("invoice", "like", ["RV-%", "RZ-%"]));
+// reference like 'RV-%' or reference like 'RZ-%'
+let orders = db::table("orders").filter(any_value("reference", "like", ["RV-%", "RZ-%"]));
 
-// The JSON document has both keys.
-let events = db::table("events").filter(all_values("payload", "?", ["user", "action"]));
+// The settings have both keys.
+let users = db::table("users").filter(all_values("settings", "?", ["theme", "locale"]));
 
 // Between the bounds a visitor entered, whichever way round.
 let products = db::table("products").filter(between_symmetric("price", min, max));
@@ -838,11 +895,12 @@ use laravel::db::{self, Direction};
 use laravel_postgresql_enhanced::nulls_last;
 
 # fn example() {
-let users = db::table("users").order_by(nulls_last("age", Direction::Desc));
+// The latest first, and the users who never signed in last.
+let users = db::table("users").order_by(nulls_last("last_login_at", Direction::Desc));
 # }
 ```
 
-An index serves such an order only with the same placement, such as `table.index(["age desc nulls last"])`.
+An index serves such an order only with the same placement, such as `table.index(["last_login_at desc nulls last"])`.
 
 ### Reading and writing PostgreSQL types
 
@@ -852,10 +910,10 @@ Laravel Rust binds a string as `text`, and PostgreSQL turns `text` into an `inet
 use laravel::db::{self, col, values};
 use laravel_postgresql_enhanced::cast;
 
-# async fn example() -> laravel::Result<()> {
+# async fn example(room_id: i64) -> laravel::Result<()> {
 db::table("bookings")
     .insert(values! {
-        room: "Blue",
+        room_id: room_id,
         during: cast("[2026-01-05 09:00, 2026-01-05 10:00)", "tstzrange"),
         tags: cast("{1,2,3}", "integer[]"),
         client: cast("192.168.0.1", "inet"),
@@ -955,7 +1013,7 @@ laravel postgres:refresh monthly_sales --concurrently
 | --- | --- |
 | `postgres:vacuum [tables..]` | Makes the space of deleted and updated rows reusable. `--analyze` also updates the planner's statistics, `--freeze` freezes the rows, and `--full` rewrites each table to give its space back, locking it while it runs. Without tables, every table and materialized view outside PostgreSQL's catalogs |
 | `postgres:analyze [tables..]` | Updates the planner's statistics, as after loading a large part of a table. Without tables, the same tables as `postgres:vacuum` |
-| `postgres:refresh views..` | Refreshes materialized views in order. `--concurrently` keeps them readable, and needs a unique index on each |
+| `postgres:refresh views..` | Refreshes materialized views in order. `--concurrently` keeps them readable, and needs a unique index on each and a view that [has rows already](#materialized-views) |
 
 Each takes `--database=name` for another connection, which must be PostgreSQL. Autovacuum usually takes care of vacuuming and statistics; these are for after large changes, and for refreshing materialized views on a schedule:
 
@@ -972,32 +1030,35 @@ pub fn configure() -> ApplicationBuilder {
 
 ## Testing your application
 
-`to_sql()` returns what a change would run, without a server, which a unit test can check:
+`to_sql()` returns what a change would run, without a server, which a test can check, such as in `tests/schema.rs`:
 
-```rust
+```rust,test_harness
 use laravel::config::database::{ConnectionConfig, Database};
 use laravel::db::{DatabaseManager, col};
 use laravel_postgresql_enhanced::ConnectionExt as _;
 
-// A PostgreSQL connection that never connects, which is all `to_sql` needs.
-let db = DatabaseManager::new(&Database::default(), std::env::temp_dir())
-    .connect(ConnectionConfig::new("postgres://localhost/app"))?;
+#[test]
+fn deleted_users_free_their_email() -> laravel::Result<()> {
+    // A PostgreSQL connection that never connects, which is all `to_sql` needs.
+    let db = DatabaseManager::new(&Database::default(), std::env::temp_dir())
+        .connect(ConnectionConfig::new("postgres://localhost/app"))?;
 
-let statements = db
-    .postgres()
-    .alter("users", |table| {
-        table.unique_index("email").filter(col("deleted_at").is_null());
-    })
-    .to_sql()?;
+    let statements = db
+        .postgres()
+        .alter("users", |table| {
+            table.unique_index("email").filter(col("deleted_at").is_null());
+        })
+        .to_sql()?;
 
-assert_eq!(
-    statements,
-    [r#"create unique index "users_email_unique" on "users" ("email") where "deleted_at" is null"#]
-);
-# Ok::<(), laravel::Error>(())
+    assert_eq!(
+        statements,
+        [r#"create unique index "users_email_unique" on "users" ("email") where "deleted_at" is null"#]
+    );
+    Ok(())
+}
 ```
 
-Tests that use `refresh_database()` run their migrations in a database of their own, on your PostgreSQL server, and each test in a transaction that rolls back. What can't run inside a transaction, such as a `concurrently` index or `postgres:vacuum`, fails there, so test it against a database without `refresh_database()` and clean up after it.
+Tests that use `refresh_database()` run your migrations in a database of their own on your PostgreSQL server, those that build indexes `concurrently` included, and then each test in a transaction that rolls back. What can't run inside a transaction, such as a `concurrently` change or `postgres:vacuum`, fails inside such a test, so test it against a database without `refresh_database()` and clean up after it.
 
 ## Coming from the PHP package
 

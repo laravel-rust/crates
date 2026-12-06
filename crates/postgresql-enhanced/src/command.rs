@@ -149,7 +149,8 @@ pub async fn refresh(
     /// The materialized views to refresh
     #[arg(required = true)]
     views: Vec<String>,
-    /// Keep the views readable while they refresh. Each view needs a unique index on plain columns
+    /// Keep the views readable while they refresh. Each view needs a unique index on plain columns,
+    /// and rows from an earlier refresh
     #[arg(long)]
     concurrently: bool,
     /// The database connection to use instead of the default

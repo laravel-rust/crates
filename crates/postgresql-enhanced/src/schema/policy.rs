@@ -36,16 +36,19 @@ enum Command {
 ///         table
 ///             .policy("invoices_of_tenant")
 ///             .to("app")
-///             .using(db::raw!("tenant_id = current_setting('app.tenant_id', true)::bigint"));
+///             .using(db::raw!("tenant_id = nullif(current_setting('app.tenant_id', true), '')::bigint"));
 ///         table
 ///             .policy("invoices_insert_of_tenant")
 ///             .for_insert()
 ///             .to("app")
-///             .with_check(db::raw!("tenant_id = current_setting('app.tenant_id', true)::bigint"));
+///             .with_check(db::raw!("tenant_id = nullif(current_setting('app.tenant_id', true), '')::bigint"));
 ///     })
 ///     .await?;
 /// # Ok(()) }
 /// ```
+///
+/// A setting that a connection has set once reads as an empty string after its transaction, so
+/// `nullif(.., '')` turns it into NULL, which matches no rows, before the cast.
 #[derive(Clone, Debug)]
 pub struct PolicyDefinition {
     name: String,

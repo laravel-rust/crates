@@ -1,6 +1,6 @@
 [package]
 name = "laravel-postgresql-enhanced"
-version = "0.1.0"
+version = "0.1.1"
 description = "PostgreSQL features for Laravel Rust: extensions, views, functions, triggers, domains, partial and covering indexes, PostgreSQL column types, row level security, zero-downtime migrations, explain, lateral joins and CTEs"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "postgresql", "postgres", "migrations"]

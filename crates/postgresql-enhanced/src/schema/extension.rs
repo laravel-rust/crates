@@ -10,7 +10,7 @@ use crate::sql::{quote, quote_list};
 /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///
-/// tx.postgres().create_extension_if_not_exists("hstore").schema("extensions").await?;
+/// tx.postgres().create_extension_if_not_exists("hstore").await?;
 /// # Ok(()) }
 /// ```
 #[must_use = "a change runs only when you `.await` it"]
@@ -33,7 +33,9 @@ impl<'a> CreateExtension<'a> {
         }
     }
 
-    /// Install the extension's objects in this schema instead of the first one on the search path.
+    /// Install the extension's objects in this schema, which must exist already, instead of the first
+    /// one on the search path. A connection then finds its types and functions only when the schema
+    /// is on its search path too.
     pub fn schema(mut self, schema: impl Into<String>) -> Self {
         self.schema = Some(schema.into());
         self

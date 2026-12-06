@@ -126,6 +126,9 @@ impl<'a> CreateFunction<'a> {
     }
 
     /// Return rows of these columns, such as `[("id", "bigint"), ("email", "text")]`.
+    ///
+    /// In a `plpgsql` body, these names are variables too, so qualify the table's columns of the
+    /// same names, and return exactly these types. A `sql` body needs neither.
     pub fn returns_table<N: Into<String>, T: Into<String>>(
         mut self,
         columns: impl IntoIterator<Item = (N, T)>,
