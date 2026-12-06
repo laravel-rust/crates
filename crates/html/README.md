@@ -682,7 +682,26 @@ assert_eq!(
 );
 ```
 
-Give `None` as the action to send the form to the address it's shown at. For the address of a named route, pass what [`route!`](https://laravel.com/rust/docs/urls#urls-for-routes) returns. `open()` and `close()` give the two halves of a form, for a view that writes the fields itself.
+Give `None` as the action to send the form to the address it's shown at. The action may also be text you own, so what `format!` and [`route!`](https://laravel.com/rust/docs/urls#urls-for-routes) return goes in as it is:
+
+```rust,no_run
+use laravel::prelude::*;
+use laravel_html::{Form, HtmlBuilder};
+
+pub async fn destroy(Params(post): Params<u64>) -> String {
+    format!("Deleted post {post}")
+}
+
+pub fn delete_button(request: &Request, post: u64) -> laravel::Result<Form> {
+    let html = HtmlBuilder::for_request(request);
+
+    Ok(html
+        .form("DELETE", route!(destroy, post)?)?
+        .child(html.submit("Delete")))
+}
+```
+
+`open()` and `close()` give the two halves of a form, for a view that writes the fields itself.
 
 ### Old input and the model
 

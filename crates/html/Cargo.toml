@@ -1,6 +1,6 @@
 [package]
 name = "laravel-html"
-version = "0.1.0"
+version = "0.1.1"
 description = "Painless HTML for Laravel Rust: a fluent element builder, and form fields that fill themselves in from old input, a model or a starting value"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "html", "forms", "templates"]

@@ -6,5 +6,6 @@
     {{ html().radio("visibility", false, "private") }}
     {{ html().multiselect("tags", ["rust", "php"], ["rust"]) }}
     {{ html().select("category", ["news", "guides"], "guides", placeholder="Choose") }}
+    {{ html().number("copies", 1, 0, 10, 1) }}
     <output>{{ html().value("title", "fallback") }}</output>
 {{ html().form_close() }}

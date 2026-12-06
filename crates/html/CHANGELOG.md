@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-html` are documented here.
 
+## 0.1.1
+
+- `form(..)` takes text you own as its address, so what `route!` and `format!` return goes in as it is, which is what the README said. In 0.1.0 it took a `&str` alone, and `html.form("DELETE", route!(posts::destroy, post)?)` didn't build. The new `IntoAction` trait names what it takes: `&str`, `String`, `&String`, `Cow<str>` and `Option<&str>`.
+- In templates, `number(..)` and `range(..)` write a starting value before `min`, `max` and `step`, where the value also is when the form comes back. In 0.1.0 the `value` attribute changed places between the first view and the form that came back.
+- The README shows a form that takes its address from `route!`.
+
 ## 0.1.0
 
 - `html()` in templates: a method for every element and form field, with keyword arguments as attributes, which returns finished markup.

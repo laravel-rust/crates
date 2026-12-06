@@ -907,13 +907,14 @@ fn dispatch(
         "number" | "range" => {
             call.at_most(5)?;
 
-            let input = builder
-                .input(&method, &name(&call))
+            // The value goes first, where it also is when it comes from what was sent, so that
+            // the field reads the same the first time and when its form comes back.
+            let input = builder.input(&method, &name(&call));
+            let initial = call.arg_or_option(1, "initial");
+            let input = field(input, initial, &mut call)
                 .attribute_if_some("min", call.text(2))
                 .attribute_if_some("max", call.text(3))
                 .attribute_if_some("step", call.text(4));
-            let initial = call.arg_or_option(1, "initial");
-            let input = field(input, initial, &mut call);
 
             finish(input, call)
         }

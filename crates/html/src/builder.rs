@@ -13,7 +13,7 @@ use crate::elements::{
 };
 use crate::source::{FORM, Snapshot, Source};
 use crate::values::Sent;
-use crate::{Attributes, Element, IntoChildren, IntoClasses, values};
+use crate::{Attributes, Element, IntoAction, IntoChildren, IntoClasses, values};
 
 /// The builder a handler uses: a [`Builder`] with a copy of the request's old input and CSRF
 /// token.
@@ -399,17 +399,32 @@ impl<S: Source> Builder<S> {
     /// # Ok::<(), laravel::Error>(())
     /// ```
     ///
-    /// Give `None` for the action to send the form to the address it's shown at.
+    /// Give `None` for the action to send the form to the address it's shown at. The action
+    /// may be text you own, so what `format!` and
+    /// [`route!`](https://laravel.com/rust/docs/urls#urls-for-routes) return goes in as it is:
+    ///
+    /// ```no_run
+    /// use laravel::prelude::*;
+    /// use laravel_html::{Form, HtmlBuilder};
+    ///
+    /// pub async fn destroy(Params(post): Params<u64>) -> String {
+    ///     format!("Deleted post {post}")
+    /// }
+    ///
+    /// pub fn delete_button(request: &Request, post: u64) -> laravel::Result<Form> {
+    ///     let html = HtmlBuilder::for_request(request);
+    ///
+    ///     Ok(html
+    ///         .form("DELETE", route!(destroy, post)?)?
+    ///         .child(html.submit("Delete")))
+    /// }
+    /// ```
     ///
     /// # Errors
     ///
     /// Fails when the form needs a CSRF token and there's no session to take it from, as on a
     /// route outside the `web` group. A `GET` form never fails.
-    pub fn form<'a>(
-        &self,
-        method: &str,
-        action: impl Into<Option<&'a str>>,
-    ) -> laravel::Result<Form> {
+    pub fn form(&self, method: &str, action: impl IntoAction) -> laravel::Result<Form> {
         let method = method.trim().to_ascii_uppercase();
         let mut form = Form::new();
 
@@ -429,7 +444,7 @@ impl<S: Source> Builder<S> {
 
         let form = form.method(if method == "GET" { "GET" } else { "POST" });
 
-        Ok(match action.into() {
+        Ok(match action.into_action() {
             Some(action) if !action.is_empty() => form.action(action),
             _ => form,
         })
@@ -1623,6 +1638,40 @@ mod tests {
             html.form("POST", "").unwrap().open().as_str(),
             r#"<form method="POST"><input type="hidden" name="_token" value="abc" autocomplete="off">"#
         );
+    }
+
+    #[test]
+    fn a_form_takes_its_action_borrowed_or_owned() {
+        use std::borrow::Cow;
+
+        let html = html();
+        let owned = String::from("/posts/7");
+        let with_action = r#"<form method="GET" action="/posts/7"></form>"#;
+        let without = r#"<form method="GET"></form>"#;
+
+        for form in [
+            html.form("GET", "/posts/7"),
+            html.form("GET", owned.as_str()),
+            html.form("GET", &owned),
+            html.form("GET", Some("/posts/7")),
+            html.form("GET", Some(owned.as_str())),
+            html.form("GET", Cow::Borrowed("/posts/7")),
+            // What `format!` and `route!` return.
+            html.form("GET", format!("/posts/{}", 7)),
+            html.form("GET", owned.clone()),
+        ] {
+            assert_eq!(form.unwrap().to_string(), with_action);
+        }
+
+        for form in [
+            html.form("GET", None),
+            html.form("GET", None::<&str>),
+            html.form("GET", ""),
+            html.form("GET", String::new()),
+            html.form("GET", Some("")),
+        ] {
+            assert_eq!(form.unwrap().to_string(), without);
+        }
     }
 
     #[test]

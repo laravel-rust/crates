@@ -3,6 +3,7 @@
 #[macro_use]
 mod macros;
 
+mod action;
 mod attributes;
 mod builder;
 mod child;
@@ -15,6 +16,7 @@ mod source;
 mod template;
 mod values;
 
+pub use self::action::IntoAction;
 pub use self::attributes::{Attributes, IntoClasses, IntoStyle};
 pub use self::builder::{Builder, HtmlBuilder, html};
 pub use self::child::{Child, IntoChildren, raw};

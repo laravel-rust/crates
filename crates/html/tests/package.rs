@@ -162,6 +162,19 @@ async fn again(request: Request) -> laravel::Result<Response> {
         .into_response())
 }
 
+/// A form whose address is what `route!` returns, as it is.
+async fn remover(request: Request) -> laravel::Result<Form> {
+    let html = HtmlBuilder::for_request(&request);
+
+    Ok(html
+        .form("DELETE", route!(remove, 7)?)?
+        .child(html.submit("Remove")))
+}
+
+async fn remove(Params(post): Params<u64>) -> String {
+    format!("removed post {post}")
+}
+
 async fn stateless_get(request: Request) -> laravel::Result<Form> {
     let html = HtmlBuilder::for_request(&request);
 
@@ -226,6 +239,8 @@ fn configure_in(directory: &str) -> ApplicationBuilder {
                 route.get("/context", context);
                 route.post("/attached", attached);
                 route.post("/again", again);
+                route.get("/remover", remover);
+                route.delete("/posts/{post}", remove);
             });
             // Routes of the `api` group are under `/api`, and have no session.
             routing.api(|route| {
@@ -505,11 +520,19 @@ async fn fields_are_written_from_templates() {
             ),
             (
                 r#"{{ html().number("n", 0, 0, 100) }}"#,
-                r#"<input type="number" name="n" id="n" min="0" max="100" value="0">"#,
+                r#"<input type="number" name="n" id="n" value="0" min="0" max="100">"#,
             ),
             (
                 r#"{{ html().number("n", 30, none, 100, 10) }}"#,
-                r#"<input type="number" name="n" id="n" max="100" step="10" value="30">"#,
+                r#"<input type="number" name="n" id="n" value="30" max="100" step="10">"#,
+            ),
+            (
+                r#"{{ html().number("n", none, 0, 10, 1) }}"#,
+                r#"<input type="number" name="n" id="n" min="0" max="10" step="1">"#,
+            ),
+            (
+                r#"{{ html().range("n", 5, 0, 11, 1, value=7) }}"#,
+                r#"<input type="range" name="n" id="n" value="7" min="0" max="11" step="1">"#,
             ),
             (
                 r#"{{ html().range("n", 5, min=1, max=9) }}"#,
@@ -1362,6 +1385,7 @@ async fn starting_values_give_way_to_what_was_sent(app: Application) {
         r#"<input type="radio" name="visibility" id="visibility_private" value="private">"#,
         r#"<option value="rust" selected="selected">rust</option><option value="php">php</option>"#,
         r#"<option value>Choose</option><option value="news">news</option><option value="guides" selected="selected">guides</option>"#,
+        r#"<input type="number" name="copies" id="copies" value="1" min="0" max="10" step="1">"#,
         "<output>fallback</output>",
     ] {
         assert!(html.contains(field), "{field}\n\n{html}");
@@ -1377,6 +1401,7 @@ async fn starting_values_give_way_to_what_was_sent(app: Application) {
             ("body", ""),
             ("visibility", "private"),
             ("category", ""),
+            ("copies", "3"),
         ])
         .follow_redirects()
         .await;
@@ -1393,6 +1418,8 @@ async fn starting_values_give_way_to_what_was_sent(app: Application) {
         r#"<input type="radio" name="visibility" id="visibility_private" value="private" checked="checked">"#,
         r#"<option value="rust">rust</option><option value="php">php</option>"#,
         r#"<option value selected="selected">Choose</option><option value="news">news</option><option value="guides">guides</option>"#,
+        // The number reads as it did the first time, with what was sent as its value.
+        r#"<input type="number" name="copies" id="copies" value="3" min="0" max="10" step="1">"#,
         "<output>Too long a title</output>",
     ] {
         assert!(html.contains(field), "{field}\n\n{html}");
@@ -1412,6 +1439,28 @@ async fn starting_values_give_way_to_what_was_sent(app: Application) {
         "{html}"
     );
     assert!(html.contains("<output></output>"), "{html}");
+}
+
+#[laravel::test(app = create)]
+async fn a_form_takes_what_route_returns_as_its_address(app: Application) {
+    let page = app.get("/remover").await;
+    page.assert_ok();
+
+    let html = page.text();
+    let action = after(&html, r#"<form method="POST" action=""#);
+
+    assert!(action.ends_with("/posts/7"), "{action}");
+    assert!(
+        html.contains(r#"<input type="hidden" name="_method" value="DELETE">"#),
+        "{html}"
+    );
+
+    // The form posts, and its hidden field makes the request the `DELETE` the route takes.
+    app.post("/posts/7")
+        .form([("_method", "DELETE")])
+        .await
+        .assert_ok()
+        .assert_see("removed post 7");
 }
 
 #[laravel::test(app = create)]
