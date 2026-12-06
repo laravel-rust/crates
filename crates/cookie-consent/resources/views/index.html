@@ -1,0 +1,94 @@
+{#-
+    The cookie banner. Include it once, at the end of your layout's <body>:
+
+        {% include "cookie-consent::index" %}
+
+    To change it, copy this file to resources/views/vendor/cookie-consent/index.html in
+    your application. Keep the form, its `answer` buttons and `csrf_field()`.
+-#}
+{%- if cookie_consent is defined and cookie_consent.show -%}
+{%- set nonce = csp_nonce() -%}
+<div class="js-cookie-consent cookie-consent" role="region" aria-label="Cookies" data-cookie-name="{{ cookie_consent.cookie_name }}">
+    <style{% if nonce %} nonce="{{ nonce }}"{% endif %}>
+        .cookie-consent{position:fixed;left:0;right:0;bottom:0;z-index:2147483000;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:.75rem 1.25rem;padding:.875rem 1.25rem;background:#1f2937;color:#f9fafb;font:400 .9375rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-shadow:0 -2px 12px rgba(0,0,0,.18)}
+        .cookie-consent[hidden]{display:none}
+        .cookie-consent__message{margin:0;flex:1 1 20rem;max-width:48rem}
+        .cookie-consent__policy{color:inherit;text-decoration:underline}
+        .cookie-consent__actions{display:flex;gap:.5rem;margin:0}
+        .cookie-consent__agree,.cookie-consent__refuse{font:inherit;font-weight:600;padding:.5rem 1rem;border-radius:.375rem;border:1px solid transparent;cursor:pointer}
+        .cookie-consent__agree{background:#f9fafb;color:#111827}
+        .cookie-consent__refuse{background:transparent;color:inherit;border-color:#9ca3af}
+        .cookie-consent__agree:focus-visible,.cookie-consent__refuse:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
+    </style>
+    <p class="cookie-consent__message">
+        {{ cookie_consent.message }}
+        {%- if cookie_consent.policy_url %}
+        <a class="cookie-consent__policy" href="{{ cookie_consent.policy_url }}">{{ cookie_consent.policy_label }}</a>
+        {%- endif %}
+    </p>
+    <form class="js-cookie-consent-form cookie-consent__actions" method="post" action="{{ cookie_consent.action }}">
+        {{ csrf_field() }}
+        {%- if cookie_consent.refuse_button %}
+        <button type="submit" name="answer" value="refuse" class="js-cookie-consent-refuse cookie-consent__refuse">{{ cookie_consent.refuse }}</button>
+        {%- endif %}
+        <button type="submit" name="answer" value="agree" class="js-cookie-consent-agree cookie-consent__agree">{{ cookie_consent.agree }}</button>
+    </form>
+    <script{% if nonce %} nonce="{{ nonce }}"{% endif %}>
+        (function () {
+            var root = document.currentScript.parentNode;
+            var form = root.querySelector('.js-cookie-consent-form');
+            var name = root.getAttribute('data-cookie-name');
+
+            function hide() {
+                root.hidden = true;
+            }
+
+            // A page from a cache can still hold the banner after the visitor has answered.
+            var answered = document.cookie.split('; ').some(function (pair) {
+                return pair.indexOf(name + '=') === 0;
+            });
+
+            if (answered) {
+                hide();
+                return;
+            }
+
+            if (!form || !window.fetch || !window.FormData) {
+                return;
+            }
+
+            form.addEventListener('submit', function (event) {
+                event.preventDefault();
+
+                var answer = (event.submitter && event.submitter.value) || 'agree';
+                var data = new FormData(form);
+                data.set('answer', answer);
+
+                fetch(form.action, {
+                    method: 'POST',
+                    body: data,
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json' }
+                })
+                    .then(function (response) {
+                        if (!response.ok) {
+                            throw new Error('cookie consent: ' + response.status);
+                        }
+
+                        hide();
+                        document.dispatchEvent(new CustomEvent('cookie-consent', { detail: { answer: answer } }));
+                    })
+                    .catch(function () {
+                        // Send the form the ordinary way instead.
+                        var field = document.createElement('input');
+                        field.type = 'hidden';
+                        field.name = 'answer';
+                        field.value = answer;
+                        form.appendChild(field);
+                        form.submit();
+                    });
+            });
+        })();
+    </script>
+</div>
+{%- endif -%}

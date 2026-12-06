@@ -1,0 +1,9 @@
+{% if cookie_consent.show %}
+<aside id="our-own-banner">
+    <p>We use cookies. {{ cookie_consent.message }}</p>
+    <form method="post" action="{{ cookie_consent.action }}">
+        {{ csrf_field() }}
+        <button type="submit" name="answer" value="agree">Fine</button>
+    </form>
+</aside>
+{% endif %}

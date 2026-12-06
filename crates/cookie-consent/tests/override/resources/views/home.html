@@ -1,0 +1,6 @@
+{% extends "layout" %}
+{% block content %}
+<h1>Home</h1>
+<p id="analytics">{% if cookie_consent.agreed %}analytics on{% else %}analytics off{% endif %}</p>
+<p id="state">answer={{ cookie_consent.answer }} answered={{ cookie_consent.answered }} refused={{ cookie_consent.refused }} enabled={{ cookie_consent.enabled }}</p>
+{% endblock %}
