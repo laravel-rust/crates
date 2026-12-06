@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-scout-algolia` are documented here.
 
+## 0.1.1
+
+- `algolia:sync` fails with an error that says so when `SEARCH_ENGINE` chooses another engine, such as one registered for a second Algolia application, instead of comparing the indexes of the application in `AlgoliaConfig`.
+- The warning `search:index` logs when it replaces settings changed outside your code now names every one of them, including a setting put back to Algolia's default. When both the dashboard and your code changed since the last sync, it says so.
+- `search:index` and `algolia:sync` warn about settings that name attributes the records don't have, such as a field without a `#[search(..)]` mark, which Algolia accepts and ignores.
+- The errors for a missing application ID or admin key also name the `AlgoliaConfig` field to set, for an engine made with `AlgoliaEngine::new`.
+- README: add `serde_json`, which the examples use; mark the fields that settings name, as `likes` in the ranking example; and say which commands and keys work with a second Algolia application.
+
 ## 0.1.0
 
 - `AlgoliaServiceProvider`, which registers the `algolia` search engine that `SEARCH_ENGINE=algolia` chooses, reads `ALGOLIA_APP_ID`, `ALGOLIA_SECRET`, `ALGOLIA_SEARCH_KEY` and the other `ALGOLIA_*` variables into `AlgoliaConfig`, and adds the `algolia:sync` command.

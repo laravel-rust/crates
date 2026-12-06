@@ -5,11 +5,15 @@
 #[non_exhaustive]
 pub enum Error {
     /// No application ID is configured.
-    #[error("No Algolia application is configured. Set `ALGOLIA_APP_ID`.")]
+    #[error(
+        "No Algolia application is configured. Set `ALGOLIA_APP_ID`, or `app_id` in the `AlgoliaConfig` you give `AlgoliaEngine::new`."
+    )]
     MissingAppId,
 
     /// No admin API key is configured.
-    #[error("No Algolia admin API key is configured. Set `ALGOLIA_SECRET`.")]
+    #[error(
+        "No Algolia admin API key is configured. Set `ALGOLIA_SECRET`, or `admin_key` in the `AlgoliaConfig` you give `AlgoliaEngine::new`."
+    )]
     MissingAdminKey,
 
     /// No search-only API key is configured, which secured search keys are made from.
@@ -23,6 +27,13 @@ pub enum Error {
         "The Algolia configuration isn't loaded. Add `AlgoliaServiceProvider` in `with_providers`."
     )]
     ProviderNotRegistered,
+
+    /// `algolia:sync` was run while the search configuration chooses another engine, such as one
+    /// registered for a second Algolia application. The value is that engine's driver name.
+    #[error(
+        "`algolia:sync` works on the `algolia` search engine, but `SEARCH_ENGINE` chooses `{0}`. Run it with `SEARCH_ENGINE=algolia`. For an Algolia engine you registered yourself, `search:index` sends the settings."
+    )]
+    OtherEngine(String),
 
     /// The engine was given settings through `EngineConfig::custom(..).settings(..)`.
     #[error(

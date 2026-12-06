@@ -6,6 +6,9 @@ use laravel::foundation::ServiceProvider;
 use crate::fake::Fakes;
 use crate::{AlgoliaConfig, AlgoliaEngine, Error};
 
+/// The driver name the provider registers the engine under, which `SEARCH_ENGINE` chooses.
+pub(crate) const DRIVER: &str = "algolia";
+
 /// Adds the `algolia` search engine to your application.
 ///
 /// Register it in `src/app.rs`:
@@ -35,21 +38,20 @@ impl ServiceProvider for AlgoliaServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.discover(env!("CARGO_CRATE_NAME"));
 
-        app.search()
-            .extend("algolia", |app, definition| async move {
-                if let EngineConfig::Custom(engine) = definition.config()
-                    && engine.settings.is_some()
-                {
-                    return Err(Error::SettingsInEngineConfig.into());
-                }
-                let config = app
-                    .config()
-                    .get::<AlgoliaConfig>()
-                    .cloned()
-                    .ok_or(Error::ProviderNotRegistered)?;
+        app.search().extend(DRIVER, |app, definition| async move {
+            if let EngineConfig::Custom(engine) = definition.config()
+                && engine.settings.is_some()
+            {
+                return Err(Error::SettingsInEngineConfig.into());
+            }
+            let config = app
+                .config()
+                .get::<AlgoliaConfig>()
+                .cloned()
+                .ok_or(Error::ProviderNotRegistered)?;
 
-                Ok(AlgoliaEngine::new(config)?)
-            });
+            Ok(AlgoliaEngine::new(config)?)
+        });
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {

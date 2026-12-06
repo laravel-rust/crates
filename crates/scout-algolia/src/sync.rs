@@ -12,7 +12,7 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::Error;
 use crate::api::{Api, Call, Route, segment};
-use crate::plan::{Plan, differences, entry_name, hash, same};
+use crate::plan::{Plan, differences, entry_name, hash, same, unknown_attributes};
 
 /// The key of the engine's marker in an index's `userData`.
 const MARKER: &str = "laravel";
@@ -103,9 +103,21 @@ impl Inspection {
         }
     }
 
+    /// The settings that sending the code's replaces although someone set them outside the code.
+    /// When the index changed since the engine last sent its settings, that's every setting that
+    /// differs, including one put back to Algolia's default. When the engine never sent it any,
+    /// it's those the index had set. When only the code changed, it's none.
+    pub(crate) fn replaced(&self) -> Vec<String> {
+        match self.status() {
+            Status::DashboardChanged | Status::BothChanged => self.differences.clone(),
+            Status::Unsynced => self.overwritten(),
+            Status::Missing | Status::InSync | Status::CodeChanged => Vec::new(),
+        }
+    }
+
     /// The settings that differ and that the index had set, rather than left at Algolia's
-    /// defaults: what sending the code's settings replaces.
-    pub(crate) fn overwritten(&self) -> Vec<String> {
+    /// defaults.
+    fn overwritten(&self) -> Vec<String> {
         let current = self.current.clone().unwrap_or_default();
         self.differences
             .iter()
@@ -242,22 +254,43 @@ pub(crate) struct Sent {
 }
 
 /// Create the index of `index` when it's missing, and send it and its replicas the settings
-/// they need, as `search:index` does. Settings someone changed in the dashboard are replaced,
-/// with a warning in the log that names them.
+/// they need, as `search:index` does. Settings someone changed outside the code are replaced,
+/// with a warning in the log that names them, and so are settings that name attributes the
+/// records don't have.
 pub(crate) async fn sync_index(api: &Api, index: &Index) -> Result<Sent, Error> {
     let inspection = inspect(api, index).await?;
-    let overwritten = inspection.overwritten();
-    if !overwritten.is_empty()
-        && matches!(
-            inspection.status(),
-            Status::DashboardChanged | Status::BothChanged | Status::Unsynced
-        )
-    {
+    let replaced = inspection.replaced();
+    if !replaced.is_empty() {
+        let settings = replaced.join(", ");
+        match inspection.status() {
+            Status::Unsynced => tracing::warn!(
+                index = %index.name,
+                %settings,
+                "The Algolia index had settings that your code never sent, and search:index replaced them with your \
+                 code's; run algolia:sync to compare them first"
+            ),
+            Status::BothChanged => tracing::warn!(
+                index = %index.name,
+                %settings,
+                "Settings of the Algolia index were changed outside your code and in your code since they were last \
+                 sent, and search:index replaced them with your code's; run algolia:sync to compare them first"
+            ),
+            _ => tracing::warn!(
+                index = %index.name,
+                %settings,
+                "Settings of the Algolia index were changed outside your code since they were last sent, and \
+                 search:index replaced them with your code's; run algolia:sync to compare them first"
+            ),
+        }
+    }
+    let unknown = unknown_attributes(index, &inspection.plan.settings);
+    if !unknown.is_empty() {
         tracing::warn!(
             index = %index.name,
-            settings = %overwritten.join(", "),
-            "The settings of the Algolia index were changed outside your code, and search:index replaced them with \
-             your code's; run algolia:sync to compare them first"
+            attributes = %unknown.join(", "),
+            "The settings of the Algolia index name attributes that its records don't have, so Algolia can't use \
+             them; a record holds only the fields marked with #[search(..)], such as #[search(filterable)] on a \
+             number"
         );
     }
 
@@ -559,14 +592,34 @@ mod tests {
         let dashboard = compare("posts", before.clone(), Some(edited.clone()));
         assert_eq!(dashboard.status(), Status::DashboardChanged);
         assert_eq!(dashboard.differences, ["searchableAttributes"]);
-        assert_eq!(dashboard.overwritten(), ["searchableAttributes"]);
+        assert_eq!(dashboard.replaced(), ["searchableAttributes"]);
         assert_eq!(
             dashboard.current_value("searchableAttributes"),
             json!(["category", "title"])
         );
+        // Sending the code's settings only replaces settings someone else changed.
+        assert!(code.replaced().is_empty());
 
         let both = compare("posts", after, Some(edited));
         assert_eq!(both.status(), Status::BothChanged);
+        assert_eq!(both.replaced(), ["searchableAttributes", "customRanking"]);
+    }
+
+    #[test]
+    fn a_setting_put_back_to_its_default_in_the_dashboard_is_replaced_too() {
+        let code = IndexSettings::new()
+            .set("typoTolerance", "min")
+            .custom_ranking(["desc(views)"]);
+        let plan = plan(Some(&code));
+        let mut edited = sent(&plan);
+        edited.remove("typoTolerance");
+        edited.insert("customRanking".into(), json!(["asc(views)"]));
+
+        let inspection = compare("posts", plan, Some(edited));
+
+        assert_eq!(inspection.status(), Status::DashboardChanged);
+        assert_eq!(inspection.replaced(), ["typoTolerance", "customRanking"]);
+        assert_eq!(inspection.current_value("typoTolerance"), Json::Null);
     }
 
     #[test]
@@ -576,7 +629,7 @@ mod tests {
 
         assert_eq!(inspection.status(), Status::Unsynced);
         // Only what the index had set is replaced; the rest were Algolia's defaults.
-        assert_eq!(inspection.overwritten(), ["searchableAttributes"]);
+        assert_eq!(inspection.replaced(), ["searchableAttributes"]);
     }
 
     #[test]

@@ -1,18 +1,23 @@
 //! The `algolia:sync` command, Laravel Rust's `scout:sync`.
 
+use laravel::config::search::Search;
 use laravel::console::{Console, command};
 use serde_json::Value as Json;
 
 use crate::Error;
 use crate::api::Api;
 use crate::config::Registered;
+use crate::plan::unknown_attributes;
+use crate::provider::DRIVER;
 use crate::sync::{Inspection, Status, inspect, send};
 
 /// Compare the settings of each model's Algolia index with your code's, and send yours.
 ///
-/// It compares the models registered with `AlgoliaConfig::index`. Settings changed only in your
-/// code are sent. Settings someone changed in the Algolia dashboard since they were last sent
-/// are shown, with the code that keeps them, and replaced only when you say so.
+/// It compares the models registered with `AlgoliaConfig::index`, in the application that
+/// `AlgoliaConfig` describes, and fails unless `SEARCH_ENGINE` chooses the `algolia` engine.
+/// Settings changed only in your code are sent. Settings someone changed in the Algolia
+/// dashboard since they were last sent are shown, with the code that keeps them, and replaced
+/// only when you say so.
 #[command("algolia:sync")]
 pub async fn sync(
     /// A model's struct name, such as `Post`, or its index's name. Without it, every registered model
@@ -25,6 +30,16 @@ pub async fn sync(
     dry_run: bool,
     console: &mut Console,
 ) -> laravel::Result<u8> {
+    // Another engine, such as one registered for a second Algolia application, has settings and
+    // credentials of its own, which this command can't see.
+    let engine = laravel::config().get::<Search>().map_or_else(
+        || "database".to_owned(),
+        |search| search.engine.driver().to_owned(),
+    );
+    if !engine.eq_ignore_ascii_case(DRIVER) {
+        return Err(Error::OtherEngine(engine).into());
+    }
+
     let api = Api::current()?;
     let registered = api.config.registered().to_vec();
     let chosen: Vec<&Registered> = match &model {
@@ -54,6 +69,15 @@ pub async fn sync(
         let inspection = inspect(&api, &index).await?;
         let status = inspection.status();
         let name = &index.name;
+        let unknown = unknown_attributes(&index, &inspection.plan.settings);
+        if !unknown.is_empty() {
+            console.warn(format!(
+                "The settings of index `{name}` name attributes that its records don't have, so Algolia can't use \
+                 them: {}. A record holds only the fields marked with `#[search(..)]`, such as \
+                 `#[search(filterable)]` on a number.",
+                unknown.join(", ")
+            ));
+        }
         match status {
             Status::InSync => {
                 console.success(format!("Index `{name}` has your code's settings."));

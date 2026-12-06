@@ -1,6 +1,6 @@
 [package]
 name = "laravel-scout-algolia"
-version = "0.1.0"
+version = "0.1.1"
 description = "Algolia search engine for Laravel Rust: models indexed and searched through Algolia, with filters, replicas for ordering, index settings from code and secured search keys"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "algolia", "search", "scout"]

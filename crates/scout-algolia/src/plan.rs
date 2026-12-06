@@ -290,6 +290,55 @@ fn attribute(entry: &str) -> &str {
     attribute
 }
 
+/// The attributes that `settings` search, facet, rank or deduplicate by and that the records of
+/// `index` don't have, such as a field without a `#[search(..)]` mark. Algolia takes such
+/// settings and does nothing with them. A nested attribute counts by its first part.
+pub(crate) fn unknown_attributes(index: &Index, settings: &Map<String, Json>) -> Vec<String> {
+    let known = |name: &str| {
+        name == "objectID"
+            || name == index.key
+            || name == NULLS
+            || index.fields.iter().any(|field| field.name == name)
+    };
+    let strings = |value: &Json| -> Vec<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let mut unknown: Vec<String> = Vec::new();
+    for (setting, value) in settings {
+        let entries = match setting.as_str() {
+            "searchableAttributes" | "attributesForFaceting" | "customRanking" => strings(value),
+            // The ranking's own criteria, such as `typo`, aren't attributes.
+            "ranking" => strings(value)
+                .into_iter()
+                .filter(|entry| entry.contains('('))
+                .collect(),
+            "attributeForDistinct" => value.as_str().map(str::to_owned).into_iter().collect(),
+            _ => continue,
+        };
+        // A searchable entry may list attributes of the same importance, as `title,unordered(body)`
+        // or `unordered(title,body)`.
+        for name in entries
+            .iter()
+            .flat_map(|entry| attribute(entry).split(','))
+            .map(attribute)
+        {
+            let root = name.split('.').next().unwrap_or(name).trim();
+            if !root.is_empty() && !known(root) && !unknown.iter().any(|seen| seen == root) {
+                unknown.push(root.to_owned());
+            }
+        }
+    }
+
+    unknown
+}
+
 /// Whether an index whose setting `name` is `current` already has the value `wanted`. A setting
 /// that's missing, `null`, or an empty list is Algolia's default. Faceting attributes and
 /// replicas compare as sets, because their order means nothing.
@@ -628,5 +677,31 @@ mod tests {
         assert_eq!(attribute("brand"), "brand");
         assert_eq!(attribute("filterOnly(brand)"), "brand");
         assert_eq!(attribute("afterDistinct(searchable(brand))"), "brand");
+    }
+
+    #[test]
+    fn settings_that_name_attributes_the_records_lack_are_found() {
+        let code = IndexSettings::new()
+            .searchable_attributes([
+                "title",
+                "unordered(body),summary",
+                "unordered(author.name,tags)",
+            ])
+            .attributes_for_faceting(["searchable(category)", "filterOnly(brand)"])
+            .custom_ranking(["desc(likes)", "desc(views)", "asc(likes)"])
+            .set(
+                "ranking",
+                json!(["typo", "desc(published_at)", "asc(score)"]),
+            )
+            .set("attributeForDistinct", "id")
+            .set("attributesToSnippet", json!(["teaser:20"]));
+        let plan = Plan::of(&posts(), Some(&code), Replicas::Standard);
+
+        let mut unknown = unknown_attributes(&posts(), &plan.settings);
+        unknown.sort();
+        assert_eq!(unknown, ["author", "brand", "likes", "score", "tags"]);
+        // What the marks derive always names attributes the records have.
+        let derived = Plan::of(&posts(), None, Replicas::Standard);
+        assert!(unknown_attributes(&posts(), &derived.settings).is_empty());
     }
 }

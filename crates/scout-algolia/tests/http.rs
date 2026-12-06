@@ -302,7 +302,8 @@ async fn without_credentials_nothing_is_sent(app: Application) {
     let error = Post::search("rust").keys().await.unwrap_err().to_string();
     assert_eq!(
         error,
-        "No Algolia application is configured. Set `ALGOLIA_APP_ID`."
+        "No Algolia application is configured. Set `ALGOLIA_APP_ID`, or `app_id` in the `AlgoliaConfig` you give \
+         `AlgoliaEngine::new`."
     );
 
     app.command("search:index")

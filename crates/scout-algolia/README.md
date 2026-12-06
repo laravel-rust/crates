@@ -78,6 +78,12 @@ Add the crate to your application:
 cargo add laravel-scout-algolia
 ```
 
+The examples below write settings and search options with `serde_json`'s `json!`, so add `serde_json` too if your application doesn't have it:
+
+```shell
+cargo add serde_json
+```
+
 Laravel's search is a feature of `laravel-rust`, so enable it beside your database driver in `Cargo.toml`:
 
 ```toml
@@ -154,7 +160,7 @@ Without `ALGOLIA_HOSTS`, searches go to `{APP_ID}-dsn.algolia.net` and everythin
 # use laravel::model::model;
 # use laravel::search::Searchable;
 # #[model(searchable)]
-# pub struct Post { pub id: i64, #[search] pub title: String, pub likes: i64 }
+# pub struct Post { pub id: i64, #[search] pub title: String, #[search(filterable)] pub likes: i64 }
 # impl Searchable for Post {}
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
@@ -226,13 +232,15 @@ let settings = IndexSettings::new()
 
 A setting given here replaces the one the marks derive. Faceting attributes are the exception: yours are added to the ones your filters need, and an entry with a modifier, such as `searchable(category)`, replaces the plain one. Replicas you list with `set("replicas", ..)` are kept beside the ones the engine makes. Standard replicas get the same settings, with their sort first.
 
+Settings work only on attributes the records have, and a record holds only the fields you marked. So mark each field your settings name: `desc(likes)` ranks by `likes` once the model has `#[search(filterable)] pub likes: i64`, the mark that puts a number in the records without adding a setting. Algolia accepts a setting that names an attribute no record has, and ignores it, so `search:index` and `algolia:sync` warn about one.
+
 ### Changes made in the Algolia dashboard
 
 The Algolia dashboard is a good place to try relevance settings. To keep what you find, put it in your code, because your code is what `search:index` sends.
 
-Each time the engine sends an index its settings, it notes what it sent in the index's `userData`. When `search:index` finds that someone changed one of those settings since, it still sends your code's values, and logs a warning that names the settings it replaced.
+Each time the engine sends an index its settings, it notes what it sent in the index's `userData`. When `search:index` finds that someone changed one of those settings since, even back to Algolia's default, it still sends your code's values, and logs a warning that names the settings it replaced.
 
-`algolia:sync` is the careful way, as `scout:sync` is in Scout Extended. For each model registered with `AlgoliaConfig::index`, it compares the index with your code and with what was last sent:
+`algolia:sync` is the careful way, as `scout:sync` is in Scout Extended. For each model registered with `AlgoliaConfig::index`, it compares the index with your code and with what was last sent. It works on the `algolia` engine, and fails when `SEARCH_ENGINE` chooses another:
 
 ```shell
 laravel algolia:sync
@@ -428,6 +436,8 @@ Application::configure().with_services(|app| {
     });
 });
 ```
+
+`search:index` sends this engine its settings, from the `AlgoliaConfig` you make it from, so register a model's [settings](#settings-of-your-own) there with `config.index::<Post>(..)`. `algolia:sync` and [`search_key`] keep to the provider's `AlgoliaConfig`: `algolia:sync` fails while `SEARCH_ENGINE` chooses this engine, and keys are made for the application of the `ALGOLIA_*` variables.
 
 ## Testing your application
 

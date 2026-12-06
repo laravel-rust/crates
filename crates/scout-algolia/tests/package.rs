@@ -788,6 +788,56 @@ async fn algolia_sync_needs_a_registered_model(app: Application) {
         .assert_error_output_contains("No model is registered with `AlgoliaConfig::index`");
 }
 
+/// An application whose `Post` settings rank by a field it doesn't have and by one it doesn't
+/// mark, which its records leave out. It chooses the engine in capitals, which Laravel matches
+/// without regard to case.
+fn create_with_unknown_attributes() -> Application {
+    configure()
+        .with_env("SEARCH_ENGINE", "ALGOLIA")
+        .with_config(|config, _| {
+            config.section_mut::<AlgoliaConfig>().index::<Post>(
+                IndexSettings::new().custom_ranking([
+                    "desc(likes)",
+                    "desc(created_at)",
+                    "desc(views)",
+                ]),
+            );
+        })
+        .create()
+}
+
+#[laravel::test(app = create_with_unknown_attributes)]
+async fn algolia_sync_warns_about_settings_that_name_attributes_the_records_lack(app: Application) {
+    let algolia = laravel_scout_algolia::fake();
+
+    app.command("algolia:sync")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("name attributes that its records don't have")
+        .assert_error_output_contains("likes, created_at.")
+        .assert_error_output_contains("Index `posts` created with your code's settings.");
+    assert_eq!(
+        algolia.settings::<Post>().unwrap()["customRanking"],
+        json!(["desc(likes)", "desc(created_at)", "desc(views)"])
+    );
+}
+
+fn create_on_the_database_engine() -> Application {
+    configure().with_env("SEARCH_ENGINE", "database").create()
+}
+
+#[laravel::test(app = create_on_the_database_engine)]
+async fn algolia_sync_works_only_on_the_algolia_engine(app: Application) {
+    let algolia = laravel_scout_algolia::fake();
+
+    app.command("algolia:sync")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("`algolia:sync` works on the `algolia` search engine")
+        .assert_error_output_contains("`SEARCH_ENGINE` chooses `database`");
+    assert!(algolia.requests().is_empty());
+}
+
 #[laravel::test(app = create_with_keys)]
 async fn a_search_key_works_on_the_index_and_its_replicas_for_25_hours(
     _app: Application,
