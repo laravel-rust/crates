@@ -1,0 +1,150 @@
+// Shared state: what the server told us at page load, the time window every
+// view reads, and the time under the pointer.
+
+function readConfig() {
+  const node = document.getElementById('observe-config');
+  try {
+    return JSON.parse(node.textContent);
+  } catch {
+    return {};
+  }
+}
+
+/** Values the server wrote into the page: base path, application name, environment, version. */
+export const config = { base: '/observe', app: 'Application', env: '', version: '', ...readConfig() };
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export const PRESETS = [
+  { key: '15m', ms: 15 * MINUTE, label: '15 min', words: 'last 15 minutes' },
+  { key: '1h', ms: HOUR, label: '1 h', words: 'last hour' },
+  { key: '6h', ms: 6 * HOUR, label: '6 h', words: 'last 6 hours' },
+  { key: '24h', ms: DAY, label: '24 h', words: 'last 24 hours' },
+  { key: '7d', ms: 7 * DAY, label: '7 days', words: 'last 7 days' },
+  { key: '30d', ms: 30 * DAY, label: '30 days', words: 'last 30 days' },
+];
+
+const REFRESH_MS = 5000;
+
+const range = { preset: '1h', from: null, to: null, live: true };
+const rangeListeners = new Set();
+const refreshListeners = new Set();
+
+function readUrl() {
+  const query = new URLSearchParams(location.search);
+  const from = Number(query.get('from'));
+  const to = Number(query.get('to'));
+  if (from > 0 && to > from) {
+    Object.assign(range, { preset: null, from, to, live: false });
+    return;
+  }
+  const preset = query.get('range');
+  if (PRESETS.some((p) => p.key === preset)) range.preset = preset;
+  if (query.get('live') === '0') range.live = false;
+}
+
+/** The query string that carries the window from one view to the next. */
+export function rangeQuery() {
+  const query = new URLSearchParams();
+  if (range.preset) {
+    query.set('range', range.preset);
+    if (!range.live) query.set('live', '0');
+  } else {
+    query.set('from', String(range.from));
+    query.set('to', String(range.to));
+  }
+  return query.toString();
+}
+
+function writeUrl() {
+  const query = new URLSearchParams(location.search);
+  for (const key of ['range', 'from', 'to', 'live']) query.delete(key);
+  for (const [key, value] of new URLSearchParams(rangeQuery())) query.set(key, value);
+  history.replaceState(history.state, '', `${location.pathname}?${query}${location.hash}`);
+}
+
+function changed() {
+  writeUrl();
+  for (const listener of rangeListeners) listener(getRange());
+}
+
+export function getRange() {
+  return { ...range };
+}
+
+/** Parameters to send with every API call so all views agree on the window. */
+export function rangeParams() {
+  return range.preset ? { range: range.preset } : { from: range.from, to: range.to };
+}
+
+/** The window in plain words for sentences: "the last hour", or two timestamps. */
+export function rangeWords(format) {
+  if (range.preset) return `the ${PRESETS.find((p) => p.key === range.preset).words}`;
+  return `${format(range.from)} to ${format(range.to)}`;
+}
+
+export function setPreset(key) {
+  Object.assign(range, { preset: key, from: null, to: null });
+  changed();
+}
+
+/** Look at a fixed window. Live updates stop, because the window no longer ends at now. */
+export function setWindow(from, to) {
+  Object.assign(range, { preset: null, from: Math.round(from), to: Math.round(to), live: false });
+  changed();
+}
+
+export function setLive(live) {
+  if (!range.preset) Object.assign(range, { preset: '1h', from: null, to: null });
+  range.live = live;
+  changed();
+}
+
+export function onRange(listener) {
+  rangeListeners.add(listener);
+  return () => rangeListeners.delete(listener);
+}
+
+/** Called every few seconds while the window ends at now and the tab is visible. */
+export function onRefresh(listener) {
+  refreshListeners.add(listener);
+  return () => refreshListeners.delete(listener);
+}
+
+setInterval(() => {
+  if (!range.live || !range.preset || document.hidden) return;
+  for (const listener of refreshListeners) listener();
+}, REFRESH_MS);
+
+// The time under the pointer, shared so every chart can mark the same moment.
+let cursorTime = null;
+const cursorListeners = new Set();
+
+export const cursor = {
+  get: () => cursorTime,
+  set(time) {
+    if (time === cursorTime) return;
+    cursorTime = time;
+    for (const listener of cursorListeners) listener(time);
+  },
+  subscribe(listener) {
+    cursorListeners.add(listener);
+    return () => cursorListeners.delete(listener);
+  },
+};
+
+// Light and dark. The first paint is handled by theme.js in the document head.
+export function toggleTheme() {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem('observe-theme', next);
+  } catch {
+    // Storage can be unavailable; the choice then lasts for this page only.
+  }
+  return next;
+}
+
+readUrl();

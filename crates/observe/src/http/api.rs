@@ -1,0 +1,1024 @@
+//! The JSON the dashboard reads.
+
+use std::cmp::Ordering;
+
+use laravel::container::Inject;
+use laravel::http::{Json, Query, Request, Response};
+use laravel::routing::Params;
+use serde_json::{Map, Value, json};
+
+use super::gate;
+use crate::record::histogram::{BOUNDS, RANGES};
+use crate::record::ids::now_micros;
+use crate::record::model::{Breakdown, Kind, SpanRecord};
+use crate::store::Observe;
+use crate::store::read::{
+    self, EntryFilter, EntryRow, ErrorRow, LogFilter, OperationRow, Order, Scope, Series, Sums,
+    Window,
+};
+
+/// How many operations a page of the list shows.
+const PER_PAGE: usize = 50;
+
+/// What a view of the dashboard asks for. Every part is optional.
+#[laravel::query]
+pub struct View {
+    range: Option<String>,
+    from: Option<i64>,
+    to: Option<i64>,
+    kind: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+    search: Option<String>,
+    page: Option<usize>,
+    operation: Option<i64>,
+    order: Option<String>,
+    state: Option<String>,
+    level: Option<String>,
+    before: Option<i64>,
+    entry: Option<String>,
+    error: Option<i64>,
+    trace: Option<String>,
+    user: Option<String>,
+    failed: Option<bool>,
+    min: Option<i64>,
+}
+
+fn now() -> i64 {
+    now_micros() / 1_000
+}
+
+impl View {
+    fn window(&self) -> Window {
+        Window::resolve(self.range.as_deref(), self.from, self.to, now())
+    }
+
+    fn search(&self) -> Option<String> {
+        self.search
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    }
+}
+
+fn answer(value: Value) -> Response {
+    Response::new(Json(value))
+}
+
+fn problem(status: u16, message: &str) -> Response {
+    Response::new(Json(json!({ "message": message }))).with_status(status)
+}
+
+/// Stop a request that may not see the dashboard, or that comes before the tables exist.
+async fn refuse(observe: &Observe, request: Request) -> laravel::Result<Option<Response>> {
+    if !gate::admits(observe, request).await? {
+        return Ok(Some(gate::refused()));
+    }
+
+    if !observe.has_tables().await {
+        return Ok(Some(problem(
+            503,
+            "The dashboard's tables are missing. Run your application's `migrate` command, then reload this page.",
+        )));
+    }
+
+    Ok(None)
+}
+
+fn merge(into: &mut Value, more: Value) {
+    if let (Value::Object(into), Value::Object(more)) = (into, more) {
+        into.extend(more);
+    }
+}
+
+fn window_json(window: &Window) -> Value {
+    json!({ "from": window.from, "to": window.to, "slot": window.slot })
+}
+
+fn totals_json(sums: &Sums, longest: Option<u64>) -> Value {
+    json!({
+        "count": sums.count,
+        "failed": sums.failed,
+        "client": sums.client_errors,
+        "sum": sums.duration,
+        "avg": sums.average(),
+        "p50": sums.percentile(0.5),
+        "p95": sums.percentile(0.95),
+        "max": longest.or_else(|| sums.longest()),
+    })
+}
+
+fn series_json(window: &Window, series: &Series) -> Value {
+    let each =
+        |value: fn(&Sums) -> Value| -> Vec<Value> { series.slots.iter().map(value).collect() };
+
+    json!({
+        "t": window.slots(),
+        "ok": each(|slot| json!(slot.count.saturating_sub(slot.failed).saturating_sub(slot.client_errors))),
+        "client": each(|slot| json!(slot.client_errors)),
+        "failed": each(|slot| json!(slot.failed)),
+        "p50": each(|slot| json!(slot.percentile(0.5))),
+        "p95": each(|slot| json!(slot.percentile(0.95))),
+    })
+}
+
+/// Where the time of some executions went. What no span accounts for is the handler's
+/// and the framework's own.
+fn time_json(sums: &Sums) -> Value {
+    let Breakdown {
+        query,
+        outgoing,
+        cache,
+        mail,
+        spans,
+    } = sums.breakdown;
+    let accounted = query + outgoing + cache + mail + spans;
+
+    json!([
+        { "kind": "other", "total": sums.duration.saturating_sub(accounted) },
+        { "kind": "span", "total": spans },
+        { "kind": "query", "total": query },
+        { "kind": "outgoing", "total": outgoing },
+        { "kind": "cache", "total": cache },
+        { "kind": "mail", "total": mail },
+    ])
+}
+
+fn operation_json(operation: &OperationRow) -> Value {
+    json!({ "id": operation.id, "kind": operation.kind, "name": operation.name, "method": operation.method, "detail": operation.detail })
+}
+
+fn entry_json(row: &EntryRow) -> Value {
+    json!({
+        "id": row.uid,
+        "trace_id": row.trace_id,
+        "kind": row.kind,
+        "operation_id": row.operation_id,
+        "name": row.name,
+        "method": row.method,
+        "path": row.path,
+        "status": row.status,
+        "failed": row.failed,
+        "duration": row.duration,
+        "started_at": row.started_at.as_millisecond(),
+        "user": row.user_key,
+        "error": row.error,
+        "spans": row.span_count,
+        "logs": row.log_count,
+    })
+}
+
+fn level_name(level: i64) -> &'static str {
+    match level {
+        1 => "ERROR",
+        2 => "WARN",
+        3 => "INFO",
+        4 => "DEBUG",
+        _ => "TRACE",
+    }
+}
+
+fn level_number(name: &str) -> Option<i64> {
+    match name.to_ascii_lowercase().as_str() {
+        "error" => Some(1),
+        "warn" | "warning" => Some(2),
+        "info" => Some(3),
+        "debug" => Some(4),
+        "trace" => Some(5),
+        _ => None,
+    }
+}
+
+/// `GET {path}/api/meta`: what has been recorded so far.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn meta(observe: Inject<Observe>, request: Request) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let (kinds, first) = read::recorded(observe.application()).await?;
+
+    Ok(answer(json!({
+        "app": observe.application(),
+        "now": now(),
+        "kinds": kinds,
+        "since": first.map(|second| second * 1_000),
+        "keep_days": observe.config.keep_days,
+        "history_days": observe.config.history_days,
+    })))
+}
+
+/// `GET {path}/api/tape`: recent activity around the window, for the strip above every page.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn tape(
+    observe: Inject<Observe>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let window = view.window();
+    let around = window.tape(now());
+    let scope = |kind| Scope {
+        application: observe.application(),
+        kind,
+        operation: None,
+    };
+    let mut noun = "request";
+    let mut series = read::series(&scope(Kind::Request), &around).await?;
+
+    // An application that only runs jobs still has a pulse.
+    if series.totals.count == 0 {
+        let jobs = read::series(&scope(Kind::Job), &around).await?;
+
+        if jobs.totals.count > 0 {
+            noun = "job run";
+            series = jobs;
+        }
+    }
+
+    let mut body = window_json(&around);
+    merge(
+        &mut body,
+        json!({
+            "t": around.slots(),
+            "count": series.slots.iter().map(|slot| slot.count).collect::<Vec<_>>(),
+            "failed": series.slots.iter().map(|slot| slot.failed).collect::<Vec<_>>(),
+            "window": { "from": window.from, "to": window.to },
+            "noun": noun,
+        }),
+    );
+
+    Ok(answer(body))
+}
+
+fn row_json(operation: &OperationRow, sums: &Sums, last_second: i64) -> Value {
+    json!({
+        "id": operation.id,
+        "kind": operation.kind,
+        "name": operation.name,
+        "method": operation.method,
+        "detail": operation.detail,
+        "count": sums.count,
+        "failed": sums.failed,
+        "client": sums.client_errors,
+        "avg": sums.average(),
+        "p50": sums.percentile(0.5),
+        "p95": sums.percentile(0.95),
+        "max": sums.longest(),
+        "total": sums.duration,
+        "last_seen": last_second * 1_000 + 59_999,
+    })
+}
+
+/// `GET {path}/api/overview`: how the application is doing in the window.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn overview(
+    observe: Inject<Observe>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let application = observe.application();
+    let window = view.window();
+    let requests = Scope {
+        application,
+        kind: Kind::Request,
+        operation: None,
+    };
+    let series = read::series(&requests, &window).await?;
+    let previous = read::totals(&requests, &window.before()).await?;
+    let jobs = read::totals(
+        &Scope {
+            application,
+            kind: Kind::Job,
+            operation: None,
+        },
+        &window,
+    )
+    .await?;
+    let longest = read::longest_entry(application, &window, Kind::Request, None).await?;
+    let (open, fresh) = read::open_errors(application, &window).await?;
+
+    // The routes that stand out: the slowest and the busiest.
+    let routes = read::by_operation(&requests, &window).await?;
+    let mut slowest: Vec<&(i64, Sums, i64)> = routes.iter().collect();
+    slowest.sort_by_key(|(_, sums, _)| std::cmp::Reverse(sums.percentile(0.95)));
+    slowest.truncate(5);
+    let mut busiest: Vec<&(i64, Sums, i64)> = routes.iter().collect();
+    busiest.sort_by_key(|(_, sums, _)| std::cmp::Reverse(sums.count));
+    busiest.truncate(5);
+
+    let ids: Vec<i64> = slowest
+        .iter()
+        .chain(&busiest)
+        .map(|(id, _, _)| *id)
+        .collect();
+    let names = read::operations(application, &ids).await?;
+    let rows = |list: &[&(i64, Sums, i64)]| -> Vec<Value> {
+        list.iter()
+            .filter_map(|(id, sums, last)| {
+                names
+                    .get(id)
+                    .map(|operation| row_json(operation, sums, *last))
+            })
+            .collect()
+    };
+
+    let latest: Vec<Value> = read::errors(application, Some("open"), None, 5)
+        .await?
+        .iter()
+        .map(|error| {
+            json!({
+                "id": error.id,
+                "type": error.type_name,
+                "message": error.message,
+                "count": error.occurrences,
+                "last_seen": error.last_seen_at.as_millisecond(),
+                "state": error.state,
+            })
+        })
+        .collect();
+
+    let mut body = window_json(&window);
+    merge(
+        &mut body,
+        json!({
+            "requests": {
+                "totals": totals_json(&series.totals, longest),
+                "previous": totals_json(&previous, None),
+                "series": series_json(&window, &series),
+            },
+            "jobs": { "totals": totals_json(&jobs, None) },
+            "errors": { "open": open, "fresh": fresh },
+            "slowest": rows(&slowest),
+            "busiest": rows(&busiest),
+            "time": time_json(&series.totals),
+            "latest_errors": latest,
+        }),
+    );
+
+    Ok(answer(body))
+}
+
+#[expect(clippy::cast_precision_loss)]
+fn compare(
+    sort: &str,
+    left: &(i64, Sums, i64),
+    right: &(i64, Sums, i64),
+    names: &std::collections::HashMap<i64, OperationRow>,
+) -> Ordering {
+    let share = |sums: &Sums| {
+        if sums.count == 0 {
+            0.0
+        } else {
+            sums.failed as f64 / sums.count as f64
+        }
+    };
+
+    match sort {
+        "name" => names
+            .get(&left.0)
+            .map(|row| &row.name)
+            .cmp(&names.get(&right.0).map(|row| &row.name)),
+        "count" => left.1.count.cmp(&right.1.count),
+        "failure" => share(&left.1).total_cmp(&share(&right.1)),
+        "p50" => left.1.percentile(0.5).cmp(&right.1.percentile(0.5)),
+        "p95" => left.1.percentile(0.95).cmp(&right.1.percentile(0.95)),
+        "last_seen" => left.2.cmp(&right.2),
+        _ => left.1.duration.cmp(&right.1.duration),
+    }
+}
+
+/// `GET {path}/api/operations`: one kind of work, listed by operation.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn operations(
+    observe: Inject<Observe>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let Some(kind) = view.kind.as_deref().and_then(Kind::parse) else {
+        return Ok(problem(422, "Name the kind of work to list."));
+    };
+
+    let application = observe.application();
+    let window = view.window();
+    let scope = Scope {
+        application,
+        kind,
+        operation: None,
+    };
+    let summary = read::series(&scope, &window).await?;
+    let mut rows = read::by_operation(&scope, &window).await?;
+
+    if let Some(text) = view.search() {
+        let matching: std::collections::HashSet<i64> =
+            read::search_operations(application, kind, &text)
+                .await?
+                .into_iter()
+                .collect();
+        rows.retain(|(id, _, _)| matching.contains(id));
+    }
+
+    // Sorting by name needs every name; the other orders only need the page's.
+    let sort = view.sort.as_deref().unwrap_or("total");
+    let all: Vec<i64> = rows.iter().map(|(id, _, _)| *id).collect();
+    let mut names = if sort == "name" {
+        read::operations(application, &all).await?
+    } else {
+        std::collections::HashMap::new()
+    };
+
+    rows.sort_by(|left, right| {
+        let ordering = compare(sort, left, right, &names).then(left.0.cmp(&right.0));
+
+        if view.dir.as_deref() == Some("asc") {
+            ordering
+        } else {
+            ordering.reverse()
+        }
+    });
+
+    let total = rows.len();
+    let page = view.page.unwrap_or(1).max(1);
+    let shown: Vec<(i64, Sums, i64)> = rows
+        .into_iter()
+        .skip((page - 1) * PER_PAGE)
+        .take(PER_PAGE)
+        .collect();
+    let ids: Vec<i64> = shown.iter().map(|(id, _, _)| *id).collect();
+
+    if sort != "name" {
+        names = read::operations(application, &ids).await?;
+    }
+
+    let mut sparks = read::counts(&scope, &window, &ids).await?;
+    let listed: Vec<Value> = shown
+        .iter()
+        .filter_map(|(id, sums, last)| {
+            let mut row = row_json(names.get(id)?, sums, *last);
+            merge(
+                &mut row,
+                json!({ "spark": sparks.remove(id).unwrap_or_default() }),
+            );
+            Some(row)
+        })
+        .collect();
+
+    let mut body = window_json(&window);
+    merge(
+        &mut body,
+        json!({
+            "kind": kind.as_str(),
+            "summary": { "totals": totals_json(&summary.totals, None), "series": series_json(&window, &summary) },
+            "total": total,
+            "page": page,
+            "per": PER_PAGE,
+            "rows": listed,
+        }),
+    );
+
+    Ok(answer(body))
+}
+
+/// `GET {path}/api/operations/{operation}`: one operation.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn operation(
+    observe: Inject<Observe>,
+    Params(id): Params<i64>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let application = observe.application();
+    let Some(row) = read::operation(application, id).await? else {
+        return Ok(problem(
+            404,
+            "This operation was not found. It may be older than the figures that are kept.",
+        ));
+    };
+    let Some(kind) = Kind::parse(&row.kind) else {
+        return Ok(problem(404, "This operation was not found."));
+    };
+
+    let window = view.window();
+    let scope = Scope {
+        application,
+        kind,
+        operation: Some(id),
+    };
+    let series = read::series(&scope, &window).await?;
+    let previous = read::totals(&scope, &window.before()).await?;
+    let longest = if kind.is_execution() {
+        read::longest_entry(application, &window, kind, Some(id)).await?
+    } else {
+        None
+    };
+
+    // The open-ended range gets a bound to be drawn with: twice the one before it.
+    let distribution: Vec<Value> = (0..RANGES)
+        .map(|range| {
+            json!([
+                if range == RANGES - 1 {
+                    BOUNDS[range - 1] * 2
+                } else {
+                    BOUNDS[range]
+                },
+                series.totals.ranges[range]
+            ])
+        })
+        .collect();
+
+    let mut body = window_json(&window);
+    merge(
+        &mut body,
+        json!({
+            "operation": operation_json(&row),
+            "totals": totals_json(&series.totals, longest),
+            "previous": totals_json(&previous, None),
+            "series": series_json(&window, &series),
+            "distribution": distribution,
+            "time": if kind.is_execution() { time_json(&series.totals) } else { json!([]) },
+        }),
+    );
+
+    Ok(answer(body))
+}
+
+/// `GET {path}/api/entries`: single executions.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn entries(
+    observe: Inject<Observe>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let order = view.order.as_deref().unwrap_or("latest");
+    let filter = EntryFilter {
+        kind: view.kind.as_deref().and_then(Kind::parse),
+        operation: view.operation,
+        error: view.error,
+        trace: view.trace.clone().filter(|trace| !trace.is_empty()),
+        user: view.user.clone().filter(|user| !user.is_empty()),
+        search: view.search(),
+        failed: order == "failed" || view.failed == Some(true),
+        longer_than: view.min.filter(|minimum| *minimum > 0),
+    };
+    // A trace is looked up wherever it is, not only inside the window.
+    let window = filter.trace.is_none().then(|| view.window());
+    let order = if order == "slowest" {
+        Order::Slowest
+    } else {
+        Order::Latest
+    };
+    let rows = read::entries(observe.application(), window.as_ref(), &filter, order, 50).await?;
+
+    Ok(answer(
+        json!({ "rows": rows.iter().map(entry_json).collect::<Vec<_>>() }),
+    ))
+}
+
+/// `GET {path}/api/entries/{entry}`: one execution with what it did.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn entry(
+    observe: Inject<Observe>,
+    Params(uid): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let application = observe.application();
+    let Some((row, detail)) = read::entry(application, &uid).await? else {
+        return Ok(problem(
+            404,
+            "This execution was not found. Single executions are kept for a limited time.",
+        ));
+    };
+
+    // What is usual for this operation, to judge this one execution against.
+    let day = Window::resolve(Some("24h"), None, None, now());
+    let usual = match Kind::parse(&row.kind) {
+        Some(kind) => {
+            read::totals(
+                &Scope {
+                    application,
+                    kind,
+                    operation: Some(row.operation_id),
+                },
+                &day,
+            )
+            .await?
+        }
+        None => Sums::default(),
+    };
+
+    let error = match (row.error_id, detail.errors.last()) {
+        (Some(id), Some(error)) => {
+            json!({ "id": id, "type": error.type_name, "message": error.message, "location": error.location, "causes": error.causes })
+        }
+        _ => Value::Null,
+    };
+
+    // The execution itself heads its own spans, so the dashboard draws one tree.
+    let mut spans = vec![SpanRecord {
+        id: 0,
+        parent: None,
+        kind: Kind::parse(&row.kind).unwrap_or(Kind::Span),
+        name: row.name.clone(),
+        start: 0,
+        duration: u64::try_from(row.duration).unwrap_or(0),
+        failed: row.failed,
+        attrs: Map::new(),
+    }];
+    spans.extend(detail.spans);
+
+    let logs: Vec<Value> = detail
+        .logs
+        .iter()
+        .map(|line| {
+            json!({
+                "offset": line.offset,
+                "level": level_name(i64::from(line.level)),
+                "target": line.target,
+                "message": line.message,
+                "fields": line.fields,
+                "span": line.span.unwrap_or(0),
+            })
+        })
+        .collect();
+
+    // Everything else on the same trace: what started this, and what this started.
+    let related: Vec<Value> = read::entries(
+        application,
+        None,
+        &EntryFilter {
+            trace: Some(row.trace_id.clone()),
+            ..EntryFilter::default()
+        },
+        Order::Latest,
+        25,
+    )
+    .await?
+    .iter()
+    .filter(|other| other.uid != row.uid)
+    .map(entry_json)
+    .collect();
+
+    let mut body = entry_json(&row);
+    merge(
+        &mut body,
+        json!({
+            "instance": row.instance,
+            "release": row.release,
+            "parent": row.parent_uid,
+            "typical": { "p50": usual.percentile(0.5), "p95": usual.percentile(0.95), "count": usual.count },
+            "error": error,
+            "attrs": detail.attrs,
+            "spans": spans,
+            "dropped_spans": detail.dropped_spans,
+            "logs": logs,
+            "related": related,
+        }),
+    );
+
+    Ok(answer(body))
+}
+
+fn error_json(error: &ErrorRow) -> Value {
+    json!({
+        "id": error.id,
+        "type": error.type_name,
+        "message": error.message,
+        "location": error.location,
+        "state": error.state,
+        "total": error.occurrences,
+        "first_seen": error.first_seen_at.as_millisecond(),
+        "last_seen": error.last_seen_at.as_millisecond(),
+        "first_release": error.first_release,
+        "last_release": error.last_release,
+        "last_entry": error.last_entry_uid,
+    })
+}
+
+/// `GET {path}/api/errors`: errors, grouped.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn errors(
+    observe: Inject<Observe>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let application = observe.application();
+    let window = view.window();
+    let scope = Scope {
+        application,
+        kind: Kind::Error,
+        operation: None,
+    };
+    let state = match view.state.as_deref() {
+        Some("resolved") => Some("resolved"),
+        Some("ignored") => Some("ignored"),
+        Some("all") => None,
+        _ => Some("open"),
+    };
+
+    let groups = read::errors(application, state, view.search().as_deref(), 200).await?;
+    let summary = read::series(&scope, &window).await?;
+    let seen: std::collections::HashMap<i64, Sums> = read::by_operation(&scope, &window)
+        .await?
+        .into_iter()
+        .map(|(id, sums, _)| (id, sums))
+        .collect();
+    let operations: Vec<i64> = groups.iter().map(|group| group.operation_id).collect();
+    let mut sparks = read::counts(&scope, &window, &operations).await?;
+
+    let mut rows: Vec<Value> = groups
+        .iter()
+        .map(|group| {
+            let mut row = error_json(group);
+            merge(
+                &mut row,
+                json!({
+                    "count": seen.get(&group.operation_id).map_or(0, |sums| sums.count),
+                    "spark": sparks.remove(&group.operation_id).unwrap_or_default(),
+                }),
+            );
+            row
+        })
+        .collect();
+
+    // Errors that happened in the window come first, the most frequent on top.
+    rows.sort_by_key(|row| std::cmp::Reverse(row["count"].as_u64().unwrap_or(0)));
+
+    let mut body = window_json(&window);
+    merge(
+        &mut body,
+        json!({
+            "state": state.unwrap_or("all"),
+            "series": { "t": window.slots(), "count": summary.slots.iter().map(|slot| slot.count).collect::<Vec<_>>() },
+            "total": summary.totals.count,
+            "rows": rows,
+        }),
+    );
+
+    Ok(answer(body))
+}
+
+/// `GET {path}/api/errors/{error}`: one error group.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn error(
+    observe: Inject<Observe>,
+    Params(id): Params<i64>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let application = observe.application();
+    let Some(group) = read::error(application, id).await? else {
+        return Ok(problem(404, "This error was not found."));
+    };
+
+    let window = view.window();
+    let scope = Scope {
+        application,
+        kind: Kind::Error,
+        operation: Some(group.operation_id),
+    };
+    let series = read::series(&scope, &window).await?;
+    let users = read::users_affected(application, id, &window).await?;
+    let occurrences = read::entries(
+        application,
+        Some(&window),
+        &EntryFilter {
+            error: Some(id),
+            ..EntryFilter::default()
+        },
+        Order::Latest,
+        50,
+    )
+    .await?;
+
+    // The latest occurrence that was kept says more than the group's summary: its causes.
+    let latest = match &group.last_entry_uid {
+        Some(uid) => read::entry(application, uid).await?,
+        None => None,
+    };
+    let causes = latest
+        .as_ref()
+        .and_then(|(_, detail)| detail.errors.last())
+        .map(|error| error.causes.clone())
+        .unwrap_or_default();
+
+    let mut body = window_json(&window);
+    merge(
+        &mut body,
+        json!({
+            "error": error_json(&group),
+            "causes": causes,
+            "count": series.totals.count,
+            "users": users,
+            "series": { "t": window.slots(), "count": series.slots.iter().map(|slot| slot.count).collect::<Vec<_>>() },
+            "entries": occurrences.iter().map(entry_json).collect::<Vec<_>>(),
+        }),
+    );
+
+    Ok(answer(body))
+}
+
+#[laravel::input]
+struct StateChange {
+    state: String,
+}
+
+/// `POST {path}/api/errors/{error}`: mark an error as resolved, ignored or open again.
+///
+/// # Errors
+///
+/// Fails when the request can't be read or the database can't be written.
+pub async fn update_error(
+    observe: Inject<Observe>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let change: StateChange = request.parse()?;
+
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    if !matches!(change.state.as_str(), "open" | "resolved" | "ignored") {
+        return Ok(problem(422, "An error can be open, resolved or ignored."));
+    }
+
+    if !read::set_error_state(observe.application(), id, &change.state).await? {
+        return Ok(problem(404, "This error was not found."));
+    }
+
+    Ok(answer(json!({ "id": id, "state": change.state })))
+}
+
+/// `GET {path}/api/logs`: log lines, newest first.
+///
+/// # Errors
+///
+/// Fails when the database can't be read.
+pub async fn logs(
+    observe: Inject<Observe>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(stopped) = refuse(&observe, request).await? {
+        return Ok(stopped);
+    }
+
+    let application = observe.application();
+    let window = view.window();
+    let filter = LogFilter {
+        level: view.level.as_deref().and_then(level_number),
+        search: view.search(),
+        entry: view.entry.clone().filter(|entry| !entry.is_empty()),
+        before: view.before,
+    };
+    // The lines of one execution are shown whenever it ran.
+    let within = filter.entry.is_none().then_some(&window);
+    let rows = read::logs(application, within, &filter, 200).await?;
+
+    // How many lines of each level, slot by slot.
+    let scope = Scope {
+        application,
+        kind: Kind::Log,
+        operation: None,
+    };
+    let levels = read::by_operation(&scope, &window).await?;
+    let ids: Vec<i64> = levels.iter().map(|(id, _, _)| *id).collect();
+    let names = read::operations(application, &ids).await?;
+    let mut counts = read::counts(&scope, &window, &ids).await?;
+    let mut series = Map::new();
+    let mut totals = Map::new();
+
+    for (id, sums, _) in &levels {
+        if let Some(level) = names.get(id) {
+            series.insert(
+                level.name.clone(),
+                json!(counts.remove(id).unwrap_or_default()),
+            );
+            totals.insert(level.name.clone(), json!(sums.count));
+        }
+    }
+
+    let lines: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row.id,
+                "time": row.logged_at.as_millisecond(),
+                "level": level_name(row.level),
+                "target": row.target,
+                "message": row.message,
+                "fields": row.fields.as_deref().and_then(|fields| serde_json::from_str::<Value>(fields).ok()).unwrap_or_else(|| json!({})),
+                "entry": row.entry_uid,
+                "instance": row.instance,
+            })
+        })
+        .collect();
+
+    let mut body = window_json(&window);
+    merge(
+        &mut body,
+        json!({
+            "t": window.slots(),
+            "series": series,
+            "totals": totals,
+            "rows": lines,
+            "more": rows.len() == 200,
+        }),
+    );
+
+    Ok(answer(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levels_have_names_and_numbers() {
+        assert_eq!(level_name(1), "ERROR");
+        assert_eq!(level_name(3), "INFO");
+        assert_eq!(level_number("warning"), Some(2));
+        assert_eq!(level_number("WARN"), Some(2));
+        assert_eq!(level_number("loud"), None);
+    }
+
+    #[test]
+    fn time_no_span_accounts_for_is_the_rest() {
+        let mut sums = Sums {
+            duration: 1_000,
+            breakdown: Breakdown {
+                query: 300,
+                spans: 100,
+                ..Breakdown::default()
+            },
+            ..Sums::default()
+        };
+
+        let time = time_json(&sums);
+        assert_eq!(time[0], json!({ "kind": "other", "total": 600 }));
+        assert_eq!(time[2], json!({ "kind": "query", "total": 300 }));
+
+        // Work that ran side by side can add up to more than the whole.
+        sums.breakdown.outgoing = 5_000;
+        assert_eq!(time_json(&sums)[0]["total"], 0);
+    }
+}

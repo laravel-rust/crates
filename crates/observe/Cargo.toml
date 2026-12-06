@@ -1,0 +1,41 @@
+[package]
+name = "laravel-observe"
+version = "0.1.0"
+description = "Self-hosted observability for Laravel Rust: requests, jobs, commands, queries, errors, traces and logs, recorded with no code changes and shown in a dashboard your application serves"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "observability", "apm", "monitoring"]
+categories = ["web-programming", "development-tools::debugging", "development-tools::profiling"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/database/", "/resources/", "/build.rs", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true, features = ["database"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+
+[features]
+# Builds the crate on its own, for docs.rs. Laravel's database layer needs a driver, and an
+# application picks its own by enabling `database-postgres`, `database-mysql` or
+# `database-sqlite` on `laravel-rust`.
+docsrs = ["laravel-rust/database-sqlite"]
+
+[package.metadata.docs.rs]
+features = ["docsrs"]
+
+[package.metadata.release]
+# Without a database driver the crate can't be compiled alone, which is how `cargo publish`
+# verifies a crate. The release workflow tests the packaged crate instead.
+verify = false
+
+[dev-dependencies]
+laravel-rust = { workspace = true, features = ["database-sqlite"] }
+
+[lints]
+workspace = true
