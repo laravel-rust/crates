@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to `laravel-salesforce` are documented here.
+
+## 0.1.0
+
+- `SalesforceServiceProvider`, which reads Forrest's `SF_*` variables (also as `SALESFORCE_*`), binds the `Salesforce` client, and checks the configuration at boot.
+- Signing in with the OAuth 2.0 web server flow, with a state and a PKCE code challenge kept in the session, and two routes for it: `GET /salesforce/authenticate` and the callback. `authorize()` and `callback(&request)` serve them from your own handlers.
+- Signing in with the username-password, JWT bearer (RS256, with a PKCS#8 or PKCS#1 key) and client credentials flows, on the first call.
+- Tokens encrypted with the application's key, and kept in the session, the cache or the client itself. An expired session is renewed with the refresh token, or by signing in again, and the request sent once more.
+- A sign-in Salesforce refuses isn't tried again with the same credentials for `SF_LOGIN_RETRY_SECONDS` (60 by default, `0` switches it off), so that a wrong password doesn't get the user locked out. Calls meanwhile fail with Salesforce's error without reaching it, calls that need a token together make one attempt, and changed credentials or a successful sign-in end the wait. A refusal of the application's own account is kept in the cache, under a fingerprint of its settings, whatever `SF_STORAGE` says, so that every session and every process sharing the store waits. A refusal of a person's own password, from `authenticate_user`, is kept with their token.
+- SOQL queries with `query` and `query_all`: the first page, every page through `nextRecordsUrl`, a stream of pages, batch sizes, counts, `explain`, and `quote` for values from people. SOSL searches with `search`.
+- Records with `sobject(..)`: create, find, find by external ID, update, upsert by external ID, delete, describe, and sObject Collections for up to 200 records.
+- Composite and batch requests, limits, versions, resources, identity, Apex REST endpoints with `custom`, and requests to any other resource.
+- `Error`, with Salesforce's error codes and an HTTP status for each kind of failure.
+- `fake()`, an in-memory org for your application's tests, with assertions.

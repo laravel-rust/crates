@@ -2499,6 +2499,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-salesforce"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "laravel-rust",
+ "percent-encoding",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "laravel-scout-algolia"
 version = "0.1.1"
 dependencies = [
