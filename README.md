@@ -7,18 +7,19 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 
 | Crate | What it does |
 | --- | --- |
-| [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks |
+| [`laravel-apn`](crates/apn) | Apple Push Notification service channel: push to iPhone, iPad, Mac and Apple Watch over HTTP/2, with VoIP and Live Activities |
 | [`laravel-bugsnag`](crates/bugsnag) | Bugsnag error reporting: unhandled errors, panics and failed jobs, with breadcrumbs, request data, sessions and build notifications |
 | [`laravel-charts`](crates/charts) | Charts built in Rust and drawn by Chart.js, ECharts, Highcharts, ApexCharts, Billboard.js, Frappe Charts, FusionCharts or Lightweight Charts |
 | [`laravel-chunk-upload`](crates/chunk-upload) | Chunked and resumable uploads from Resumable.js, Dropzone, Flow.js, Plupload, jQuery File Upload and others, assembled without holding the file in memory |
 | [`laravel-cookie-consent`](crates/cookie-consent) | Cookie banner: one include in your layout, the answer stored in an encrypted cookie and available to views and handlers |
+| [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded |
 | [`laravel-html`](crates/html) | Painless HTML: a fluent element builder, and form fields that fill themselves in from old input, a model or a starting value, in Rust and in templates |
 | [`laravel-icons`](crates/icons) | SVG icons in views: icon sets, default classes and attributes, and an `svg()` template function |
-| [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded |
-| [`laravel-apn`](crates/apn) | Apple Push Notification service channel: push to iPhone, iPad, Mac and Apple Watch over HTTP/2, with VoIP and Live Activities |
-| [`laravel-onesignal-channel`](crates/onesignal) | OneSignal notification channel: push to users, devices, segments and tags |
+| [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks |
 | [`laravel-observe`](crates/observe) | Self-hosted observability: requests, jobs, commands, queries, errors, traces and logs, recorded with no code changes and shown in a dashboard your application serves. Points at slow queries with the indexes they need, and at slow functions and blocked threads |
+| [`laravel-onesignal-channel`](crates/onesignal) | OneSignal notification channel: push to users, devices, segments and tags |
 | [`laravel-pail`](crates/pail) | Tail the application's logs in the terminal, live, with filters, whatever channel they are written to |
+| [`laravel-rollbar`](crates/rollbar) | Rollbar error reporting: errors, panics, failed jobs and logged errors, with the person, the request, telemetry and deploy notifications |
 | [`laravel-short-url`](crates/short-url) | Short URLs: custom keys, single-use and scheduled links, query forwarding and visit tracking |
 | [`laravel-zipstream`](crates/zipstream) | Streaming zip downloads built from files, storage disks, URLs and raw data |
 
@@ -26,7 +27,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 
 | Packages | Laravel Rust | Rust |
 | --- | --- | --- |
-| 0.1 | 0.2 | 1.99 or later |
+| 0.1, 0.2 | 0.2 | 1.99 or later |
 
 Laravel Rust is in beta, and a new minor version may change its API. Each package says which version it was built and tested against.
 
