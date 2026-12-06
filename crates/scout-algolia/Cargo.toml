@@ -1,0 +1,47 @@
+[package]
+name = "laravel-scout-algolia"
+version = "0.1.0"
+description = "Algolia search engine for Laravel Rust: models indexed and searched through Algolia, with filters, replicas for ordering, index settings from code and secured search keys"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "algolia", "search", "scout"]
+categories = ["web-programming", "api-bindings", "database"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true, features = ["search"] }
+base64 = "0.22"
+fastrand = "2"
+hex = "0.4"
+hmac = "0.13"
+percent-encoding = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.11"
+thiserror = { workspace = true }
+tracing = "0.1"
+
+[features]
+# Builds the crate on its own, for docs.rs. Laravel's search needs a database driver, and an
+# application picks its own by enabling `database-postgres`, `database-mysql` or
+# `database-sqlite` on `laravel-rust`.
+docsrs = ["laravel-rust/database-sqlite"]
+
+[package.metadata.docs.rs]
+features = ["docsrs"]
+
+[package.metadata.release]
+# Without a database driver the crate can't be compiled alone, which is how `cargo publish`
+# verifies a crate. The release workflow tests the packaged crate instead.
+verify = false
+
+[dev-dependencies]
+# The tests index and search real models, which need a database.
+laravel-rust = { workspace = true, features = ["database-sqlite", "search"] }
+
+[lints]
+workspace = true
