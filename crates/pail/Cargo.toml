@@ -1,0 +1,24 @@
+[package]
+name = "laravel-pail"
+version = "0.1.0"
+description = "Tail your Laravel Rust application's logs in the terminal, live, with filters, whatever channel they are written to"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "logging", "logs", "tail"]
+categories = ["web-programming", "development-tools::debugging"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+
+[lints]
+workspace = true
