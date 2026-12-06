@@ -8,6 +8,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | Crate | What it does | Counterpart in Laravel for PHP |
 | --- | --- | --- |
 | [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks | [laravel-notification-channels/microsoft-teams](https://github.com/laravel-notification-channels/microsoft-teams) |
+| [`laravel-bugsnag`](crates/bugsnag) | Bugsnag error reporting: unhandled errors, panics and failed jobs, with breadcrumbs, request data, sessions and build notifications | [bugsnag/bugsnag-laravel](https://github.com/bugsnag/bugsnag-laravel) |
 | [`laravel-chunk-upload`](crates/chunk-upload) | Chunked and resumable uploads from Resumable.js, Dropzone, Flow.js, Plupload, jQuery File Upload and others, assembled without holding the file in memory | [pion/laravel-chunk-upload](https://github.com/pionl/laravel-chunk-upload) |
 | [`laravel-cookie-consent`](crates/cookie-consent) | Cookie banner: one include in your layout, the answer stored in an encrypted cookie and available to views and handlers | [spatie/laravel-cookie-consent](https://github.com/spatie/laravel-cookie-consent) |
 | [`laravel-html`](crates/html) | Painless HTML: a fluent element builder, and form fields that fill themselves in from old input, a model or a starting value, in Rust and in templates | [spatie/laravel-html](https://github.com/spatie/laravel-html) |
