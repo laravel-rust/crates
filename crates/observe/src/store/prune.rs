@@ -11,7 +11,7 @@ use laravel::time::Timestamp;
 
 use super::Observe;
 use super::read::{self, FINE_SECONDS};
-use super::write::{rollup_row, rollup_updates};
+use super::write::{edge_row, edge_updates, rollup_row, rollup_updates};
 use crate::record::ids::now_micros;
 
 /// How many rows one delete statement removes at most, so that no statement holds the
@@ -152,6 +152,41 @@ async fn fold(application: &str, now: i64) -> laravel::Result<u64> {
                 .delete()
                 .await?;
 
+            // What executions ran in that hour is folded the same way, with it.
+            let edges: Vec<Values> = read::edge_minutes_of_hour(application, hour)
+                .await?
+                .iter()
+                .map(|row| {
+                    edge_row(
+                        application,
+                        (row.parent_id, row.child_id, &row.child_kind),
+                        3_600,
+                        hour,
+                        &row.edge,
+                    )
+                })
+                .collect();
+
+            for chunk in edges.chunks(200) {
+                db::table("observe_edges")
+                    .upsert(
+                        chunk.to_vec(),
+                        ["parent_id", "child_id", "period", "bucket"],
+                        edge_updates(),
+                    )
+                    .await?;
+            }
+
+            db::table("observe_edges")
+                .filter(
+                    col("application").eq(application)
+                        & col("period").eq(60)
+                        & col("bucket").ge(hour)
+                        & col("bucket").lt(hour + 3_600),
+                )
+                .delete()
+                .await?;
+
             Ok(true)
         })
         .await?;
@@ -235,6 +270,10 @@ pub(crate) async fn prune(observe: &Observe) -> laravel::Result<Pruned> {
     let logs = delete_older("observe_logs", "logged_at", application, kept).await?;
 
     let figures = db::table("observe_rollups")
+        .filter(col("application").eq(application) & col("bucket").lt(history))
+        .delete()
+        .await?;
+    db::table("observe_edges")
         .filter(col("application").eq(application) & col("bucket").lt(history))
         .delete()
         .await?;

@@ -17,21 +17,40 @@ export function error({ outlet, shell, params }) {
   const statsHost = h('div.stats');
   const volume = chartPanel({ title: 'Occurrences', make: (el) => timeBars(el, { format: count }), format: count });
   const entriesHost = h('div');
-  const problem = h('p', { role: 'alert', hidden: true });
+  const problem = h('p.problem', { role: 'alert', hidden: true });
   let reload = () => {};
+  let busy = false;
+  let current = null;
+
+  /**
+   * While a change is on its way every button rests, so a second press cannot cross it.
+   * Otherwise only the one for the state the error is already in does.
+   */
+  const rest = (resting) => {
+    for (const button of head.querySelectorAll('.panel-tools button')) button.disabled = resting || button.dataset.state === current;
+  };
 
   async function mark(state) {
+    if (busy) return;
+    busy = true;
     problem.hidden = true;
+    rest(true);
     try {
       await post(`/errors/${encodeURIComponent(params.id)}`, { state });
       reload();
     } catch (failure) {
-      problem.textContent = `The state was not changed: ${failure.message}`;
+      let why = failure.message;
+      if (failure.status === 419) why = 'your session has expired. Reload the page and try again.';
+      else if (!failure.status) why = 'the server could not be reached.';
+      problem.textContent = `The state was not changed: ${why}`;
       problem.hidden = false;
+      rest(false);
+    } finally {
+      busy = false;
     }
   }
 
-  fill(outlet, head, problem, statsHost, volume.node, h('section.panel', h('div.panel-head', h('div', h('h2', 'Executions it happened in'), h('p', 'Open one to see what led up to it.'))), h('div.panel-flush', entriesHost)));
+  fill(outlet, head, problem, statsHost, volume.node, h('section.panel', { 'aria-label': 'Executions it happened in' }, h('div.panel-head', h('div', h('h2', 'Executions it happened in'), h('p', 'Open one to see what led up to it.'))), h('div.panel-flush', entriesHost)));
 
   let stop = () => {};
   reload = () => {
@@ -43,10 +62,11 @@ export function error({ outlet, shell, params }) {
         const group = data.error;
         shell.title([{ label: 'Errors', path: '/errors' }, { label: group.message.length > 80 ? `${group.message.slice(0, 77)}...` : group.message }]);
 
-        const actions = [];
-        if (group.state !== 'resolved') actions.push(h('button.btn.btn-primary', { type: 'button', onclick: () => mark('resolved') }, 'Mark as resolved'));
-        if (group.state !== 'ignored') actions.push(h('button.btn', { type: 'button', onclick: () => mark('ignored') }, 'Ignore'));
-        if (group.state !== 'open') actions.push(h('button.btn', { type: 'button', onclick: () => mark('open') }, 'Open again'));
+        // All three stay where they are and the one that is already so rests: a second
+        // press in the same spot then changes nothing, instead of undoing the first.
+        current = group.state;
+        const action = (state, label, primary) => h('button.btn', { type: 'button', class: primary && current !== state ? 'btn-primary' : null, disabled: current === state, dataset: { state }, onclick: () => mark(state) }, label);
+        const actions = [action('resolved', 'Mark as resolved', true), action('ignored', 'Ignore'), action('open', 'Open again')];
 
         fill(
           head,

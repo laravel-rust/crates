@@ -110,7 +110,18 @@
     --series-6: #008a17;
     --series-7: #6a4ce2;
     --series-8: #ec4647;
-    --series-muted: #a9b3af;
+    --series-muted: #818c88;
+
+    /* The ink of a label printed inside a series fill: the one of the two that reads at 4.5:1 on it. */
+    --on-series-1: #0b0b0b;
+    --on-series-2: #0b0b0b;
+    --on-series-3: #0b0b0b;
+    --on-series-4: #0b0b0b;
+    --on-series-5: #0b0b0b;
+    --on-series-6: #ffffff;
+    --on-series-7: #ffffff;
+    --on-series-8: #0b0b0b;
+    --on-series-muted: #0b0b0b;
 
     /* State: reserved meaning, always shown with an icon and a word. */
     --good: #0aac23;
@@ -171,7 +182,10 @@
     --series-6: #0aac23;
     --series-7: #9887ef;
     --series-8: #eb6263;
-    --series-muted: #5c6866;
+    --series-muted: #677472;
+    --on-series-6: #0b0b0b;
+    --on-series-7: #0b0b0b;
+    --on-series-muted: #ffffff;
 
     --good-ink: #53c556;
     --warning-ink: #fbb315;
@@ -219,6 +233,12 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
     border-radius: var(--r-1);
+  }
+
+  /* The browser's own placeholder grey is too faint on the dark surface. */
+  ::placeholder {
+    color: var(--ink-3);
+    opacity: 1;
   }
 
   h1 {
@@ -358,6 +378,10 @@
   @media (max-width: 60rem) {
     .app {
       grid-template-columns: minmax(0, 1fr);
+      /* The sections' row keeps its own height and the page takes the rest, so a short page
+         doesn't give the row its spare room and then take it back when the figures arrive. */
+      grid-template-rows: auto 1fr;
+      align-content: start;
     }
 
     .rail {
@@ -378,30 +402,6 @@
 
     .rail .brand-name {
       display: none;
-    }
-
-    /* On a narrow screen the sections become one row that scrolls sideways. */
-    .rail .nav {
-      flex: 1;
-      flex-direction: row;
-      gap: 0.25rem;
-      min-width: 0;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-
-    .rail .nav-group {
-      flex-direction: row;
-      gap: 0.25rem;
-    }
-
-    .rail .nav-heading,
-    .rail-foot {
-      display: none;
-    }
-
-    .rail .nav-link {
-      white-space: nowrap;
     }
 
     .cols-wide-narrow {
@@ -475,9 +475,23 @@
     font-weight: 600;
   }
 
+  /* How many things stand out, beside a link to them. */
   .nav-count {
+    padding: 0 0.375rem;
+    border-radius: 999px;
+    background: var(--warning-wash);
+    color: var(--warning-ink);
     font-size: var(--fs-12);
-    font-weight: 400;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    /* Lower than the link's own line, so a count that appears doesn't make the link taller. */
+    line-height: 1.25;
+  }
+
+  .nav-link[aria-current="page"] .nav-count {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px currentColor;
+    color: inherit;
   }
 
   .rail-foot {
@@ -512,6 +526,7 @@
 
   .crumbs a {
     text-decoration: none;
+    overflow-wrap: anywhere;
   }
 
   .crumbs a:hover {
@@ -548,6 +563,56 @@
   .btn-primary:hover {
     background: var(--ink-2);
     border-color: var(--ink-2);
+  }
+
+  .btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  /* While a notice stands in for a page that could not load, the page's frames are put away. */
+  .is-failed > :not(.notice) {
+    display: none !important;
+  }
+
+  /* Until a page has its first figures, the frames they go into are kept out of sight,
+     so nothing is seen to move when they arrive. */
+  .is-loading > :not(.notice, .loading) {
+    visibility: hidden;
+  }
+
+  .is-loading[aria-busy="true"] {
+    opacity: 1;
+  }
+
+  /* A page that has stopped following new activity says so above what it still shows. */
+  .stale {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--warning);
+    border-radius: var(--r-1);
+    background: var(--warning-wash);
+    color: var(--warning-ink);
+    font-weight: 500;
+  }
+
+  .loading {
+    color: var(--ink-2);
+  }
+
+  /* Something the reader asked for did not happen. */
+  .problem {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--critical);
+    border-radius: var(--r-1);
+    background: var(--critical-wash);
+    color: var(--critical-ink);
+    font-weight: 500;
+    overflow-wrap: anywhere;
   }
 
   .btn-quiet {
@@ -662,6 +727,8 @@
 
   .panel-body {
     padding: 0.75rem 1rem 1rem;
+    /* What the application recorded may be one long token; it wraps instead of widening the page. */
+    overflow-wrap: anywhere;
   }
 
   .panel-flush {
@@ -676,12 +743,15 @@
     line-height: 1.3;
     letter-spacing: -0.01em;
     text-wrap: balance;
+    /* An error's message may be one long token: an address, a key, a blob. */
+    overflow-wrap: anywhere;
   }
 
   .lead-note {
     margin-top: 0.375rem;
     color: var(--ink-2);
     max-width: 46rem;
+    overflow-wrap: anywhere;
   }
 
   /* Figures in a row, divided by rules instead of boxed one by one. */
@@ -756,7 +826,9 @@
     font-size: var(--fs-12);
     font-weight: 500;
     line-height: 1.5;
-    white-space: nowrap;
+    /* Short words stay on one line; a long type name wraps instead of widening the page. */
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .state svg {
@@ -936,9 +1008,10 @@
 
   .table-foot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.5rem 1rem;
     padding: 0.5rem 1rem;
     border-top: 1px solid var(--rule);
     color: var(--ink-2);
@@ -1000,6 +1073,8 @@
 
   .notice p {
     color: var(--ink-2);
+    /* What a notice repeats may be one long unbroken string. */
+    overflow-wrap: anywhere;
   }
 
   .notice pre {
@@ -1032,12 +1107,14 @@
 
   .kv {
     display: grid;
-    grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+    grid-template-columns: fit-content(40%) minmax(0, 1fr);
     gap: 0.25rem 1rem;
   }
 
   .kv dt {
+    min-width: 7rem;
     color: var(--ink-2);
+    overflow-wrap: anywhere;
   }
 
   .kv dd {
@@ -1247,6 +1324,8 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 0.25rem 1rem;
+    /* The line is kept free before its words arrive, so they do not push the page down. */
+    min-height: 1.5em;
     margin-bottom: 0.25rem;
     font-size: var(--fs-12);
     color: var(--ink-2);
@@ -1389,6 +1468,13 @@
     white-space: nowrap;
   }
 
+  /* A long name gives way; the badge that says the span failed is never cut. */
+  .wf-name > .state {
+    flex: none;
+    max-width: none;
+    overflow: visible;
+  }
+
   .wf-kind {
     flex: none;
     width: 0.5rem;
@@ -1457,5 +1543,335 @@
     font-family: var(--mono);
     font-size: var(--fs-12);
     overflow-wrap: anywhere;
+  }
+
+  /* Findings: what stands out about a statement or a function, and what to do about it. */
+  .flags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .clip {
+    max-width: min(34rem, 38vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .clip-narrow {
+    /* Narrow enough that the last column of a wide table ends inside its panel. */
+    max-width: min(13rem, 17vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .advice-list {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .advice {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .advice + .advice {
+    padding-top: 1rem;
+    border-top: 1px solid var(--rule);
+  }
+
+  .advice-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  .advice p {
+    max-width: 46rem;
+  }
+
+  .advice .cols {
+    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+    gap: 0.75rem;
+  }
+
+  .snippet {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+    align-items: start;
+  }
+
+  .snippet-label {
+    margin-bottom: 0.25rem;
+    color: var(--ink-2);
+    font-size: var(--fs-12);
+  }
+
+  .findings {
+    display: grid;
+  }
+
+  .findings a {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.5rem 1rem;
+    border-top: 1px solid var(--rule);
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .findings a:first-child {
+    border-top: 0;
+  }
+
+  .findings a:hover {
+    background: var(--wash);
+  }
+}
+
+/*
+ * Narrow screens. These rules reshape components, so they sit in the last layer: a rule in
+ * an earlier layer loses to the component it means to change, whatever its selector.
+ */
+@layer pages {
+  @media (max-width: 60rem) {
+    /* One row: the mark, the sections scrolling sideways, then the theme switch and sign out. */
+    .nav {
+      flex: 1;
+      flex-direction: row;
+      align-items: center;
+      gap: 0.25rem;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .nav::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* Sections fade out at the edges, which says there are more to either side. */
+    .nav {
+      padding: 0 0.75rem;
+      mask-image: linear-gradient(90deg, transparent, #000 0.75rem, #000 calc(100% - 0.75rem), transparent);
+    }
+
+    .nav-group {
+      flex: none;
+      flex-direction: row;
+      gap: 0.25rem;
+    }
+
+    .nav-heading {
+      display: none;
+    }
+
+    .nav-link {
+      flex: none;
+      white-space: nowrap;
+    }
+
+    .rail-foot {
+      flex: none;
+      flex-direction: row;
+      align-items: center;
+      gap: 0.125rem;
+      margin: 0;
+      padding: 0;
+    }
+
+    .rail-foot > div {
+      display: none;
+    }
+
+    /* The theme switch keeps its name for screen readers and shows its icon alone. */
+    .rail-foot > .btn {
+      gap: 0;
+      padding: 0.375rem;
+      font-size: 0;
+    }
+
+    .rail-foot > .btn svg {
+      width: 1rem;
+      height: 1rem;
+    }
+  }
+
+  @media (max-width: 40rem) {
+    /* The heading and the window controls take three lines here: let them scroll away. */
+    .topbar {
+      position: static;
+    }
+
+    /* The tape's summary takes two lines here; both are kept free before it arrives. */
+    .tape-head {
+      min-height: 3em;
+    }
+
+    /* A waterfall row: the span and what it took on one line, its bar below at full width. */
+    .wf-axis,
+    .wf-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      row-gap: 0.25rem;
+    }
+
+    .wf-axis {
+      height: auto;
+      padding-top: 0.25rem;
+    }
+
+    .wf-row {
+      padding-top: 0.3125rem;
+      padding-bottom: 0.4375rem;
+    }
+
+    .wf-axis > :first-child,
+    .wf-name {
+      grid-area: 1 / 1;
+    }
+
+    .wf-axis > .wf-dur,
+    .wf-row > .wf-dur {
+      grid-area: 1 / 2;
+    }
+
+    .wf-ticks,
+    .wf-track {
+      grid-area: 2 / 1 / 3 / 3;
+    }
+
+    .wf-ticks {
+      height: 1.25rem;
+    }
+
+    /* A log line: when and how serious on one line, what it says below at full width. */
+    .log-line {
+      grid-template-columns: auto minmax(0, 1fr);
+      row-gap: 0.125rem;
+    }
+
+    .log-line > :nth-child(3) {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+/* Paper. The sheet is white with dark ink whatever theme is chosen on screen, the chrome
+   stays off it, and a panel is never split between two sheets. */
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: light;
+    --paper: #f2f7f5;
+    --surface: #ffffff;
+    --sunken: #eaf1ee;
+    --rule: #dae2de;
+    --rule-strong: #b7c0bc;
+    --ink: #12231f;
+    --ink-2: #4a5954;
+    --ink-3: #626d69;
+    --brand: #a63d02;
+    --on-ink: #ffffff;
+    --wash: rgb(18 35 31 / 5%);
+    --wash-strong: rgb(18 35 31 / 9%);
+    --shade: rgb(18 35 31 / 16%);
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --series-4: #f2a600;
+    --series-5: #ee7fac;
+    --series-6: #008a17;
+    --series-7: #6a4ce2;
+    --series-8: #ec4647;
+    --series-muted: #818c88;
+    --on-series-1: #0b0b0b;
+    --on-series-2: #0b0b0b;
+    --on-series-3: #0b0b0b;
+    --on-series-4: #0b0b0b;
+    --on-series-5: #0b0b0b;
+    --on-series-6: #ffffff;
+    --on-series-7: #ffffff;
+    --on-series-8: #0b0b0b;
+    --on-series-muted: #0b0b0b;
+    --good: #0aac23;
+    --warning: #fbb315;
+    --serious: #f18a59;
+    --critical: #dc3c3d;
+    --good-ink: #006c10;
+    --warning-ink: #7a5200;
+    --serious-ink: #a14410;
+    --critical-ink: #b3202a;
+    --good-wash: #e6f6e8;
+    --warning-wash: #fff3d6;
+    --serious-wash: #fdeadf;
+    --critical-wash: #fbe4e4;
+    --grid: #e3e9e6;
+    --axis: #b7c0bc;
+    --focus: #257de0;
+  }
+
+  html,
+  body,
+  .app,
+  .main {
+    background: #fff !important;
+  }
+
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .rail,
+  .topbar-tools,
+  .tape,
+  .nav,
+  button {
+    display: none !important;
+  }
+
+  .app {
+    display: block !important;
+    min-height: 0 !important;
+  }
+
+  .main {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-only {
+    display: block;
+    margin: 0 0 0.75rem;
+  }
+
+  html {
+    font-size: 12px;
+  }
+
+  /* A sheet is narrower than the screen that would show two columns: keep them anyway. */
+  .cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panel,
+  figure,
+  table {
+    break-inside: avoid;
   }
 }

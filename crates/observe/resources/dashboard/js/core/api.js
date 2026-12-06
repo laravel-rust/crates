@@ -10,10 +10,20 @@ export class ApiError extends Error {
   }
 }
 
+// No filter is longer than this. A longer one says nothing more, and an address that grows
+// without end stops fitting where addresses are kept.
+const PARAM_LIMIT = 200;
+
+// Tells Laravel that a script is asking, not someone following a link: it answers problems
+// in JSON, and it doesn't keep the address as the page to go back to.
+const SCRIPTED = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+
 function url(path, params) {
   const target = new URL(`${config.base}/api${path}`, location.origin);
   for (const [key, value] of Object.entries(params)) {
-    if (value !== null && value !== undefined && value !== '') target.searchParams.set(key, String(value));
+    if (value !== null && value !== undefined && value !== '') {
+      target.searchParams.set(key, String(value).slice(0, PARAM_LIMIT));
+    }
   }
   return target;
 }
@@ -33,7 +43,7 @@ async function read(response) {
 /** GET a resource for the current time window. */
 export async function get(path, params = {}, signal) {
   const response = await fetch(url(path, { ...rangeParams(), ...params }), {
-    headers: { Accept: 'application/json' },
+    headers: SCRIPTED,
     credentials: 'same-origin',
     signal,
   });
@@ -44,7 +54,7 @@ export async function get(path, params = {}, signal) {
 export async function post(path, body = {}) {
   const response = await fetch(url(path, {}), {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf || '' },
+    headers: { ...SCRIPTED, 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf || '' },
     credentials: 'same-origin',
     body: JSON.stringify(body),
   });

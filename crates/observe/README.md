@@ -10,6 +10,8 @@ See what your [Laravel Rust](https://laravel.com/rust) application is doing: eve
 
 Everything is stored in your own database and served by your own application. There is no service to sign up for, and nothing leaves your servers.
 
+It also points at what to fix: the statements that are slow or that run once for every row of a list, each with the index it is missing, and the functions of yours that are slow or that hold a thread up. [The guide](https://github.com/laravel-rust/crates/blob/main/crates/observe/docs/README.md) walks through every screen, with pictures.
+
 This is a community package. It isn't affiliated with, or endorsed by, Laravel.
 
 - [What you get](#what-you-get)
@@ -20,6 +22,7 @@ This is a community package. It isn't affiliated with, or endorsed by, Laravel.
 - [What is recorded, and what is not](#what-is-recorded-and-what-is-not)
 - [How it works](#how-it-works)
 - [In production](#in-production)
+- [Upgrading](#upgrading)
 - [Testing your application](#testing-your-application)
 - [Coming from Telescope, Pulse or Nightwatch](#coming-from-telescope-pulse-or-nightwatch)
 - [What comes next](#what-comes-next)
@@ -30,19 +33,21 @@ This is a community package. It isn't affiliated with, or endorsed by, Laravel.
 
 ## What you get
 
-A dashboard with a page for each kind of work your application does, and three pages for looking into things.
+A dashboard with a page for each kind of work your application does, two pages that point at what to fix, and three for looking into things.
 
 | Page | What it shows |
 | --- | --- |
-| Overview | One sentence about the window you are looking at, then requests, server errors, median and 95th percentile response time, the slowest and the busiest routes, where request time goes, and the open errors |
+| Overview | One sentence about the window you are looking at, then requests, server errors, median and 95th percentile response time, the slowest and the busiest routes, where request time goes, what stands out among statements and functions, and the open errors |
 | Requests | Every route with its calls, failures, median, 95th percentile and total time. A route's own page adds how its durations are spread and its latest, slowest and failed executions |
 | Jobs, Commands, Scheduled tasks | The same figures per job, per console command and per scheduled task. Ticks, background tasks and workflows get a page as soon as your application runs one |
 | Queries | Every statement your application runs, grouped by its text with the values taken out |
 | Outgoing requests | Calls made with Laravel's HTTP client, grouped by method and host |
 | Cache, Redis, Mail, Views | Each appears once your application uses it |
 | Your spans | Spans you open in your own code with `tracing` |
+| Slow queries | The statements that are slow, that take a large share of all database time, or that one execution runs again and again (once per row of a list, usually). Each shows where it runs and whether an index serves it, and if none does, the index to add, as SQL and as a line for a migration |
+| Slow functions | Your own functions that are slow or that hold a thread up without letting other work run, and the handlers whose own code, outside the queries and calls they make, takes the time |
 | Errors | Reported errors grouped by type and place, with a state (open, resolved, ignored), how often and how recently each happened, and the executions it happened in. A resolved error that comes back opens again by itself |
-| Traces | A search over single executions by kind, outcome, duration, user, text or trace. Each execution opens as a waterfall of everything it did, with its log lines on the same clock |
+| Traces | A search over single executions by kind, outcome, duration, user, text or trace. Each execution opens as a waterfall of everything it did, with its log lines on the same clock. A job is on the trace of the request, command or scheduled task that dispatched it |
 | Logs | The lines your application logged, filtered by level and text, each linked to the execution it was written in |
 
 Above every page runs the tape: the last day, week or month at a glance, with the window you are looking at marked on it. Drag across it to look at another stretch of time.
@@ -115,6 +120,9 @@ OBSERVE_INSTANCE=
 OBSERVE_RELEASE=
 OBSERVE_SAMPLE_RATE=1
 OBSERVE_SLOW_MS=1000
+OBSERVE_SLOW_QUERY_MS=100
+OBSERVE_SLOW_FUNCTION_MS=100
+OBSERVE_BLOCKING_MS=50
 OBSERVE_FLUSH_SECONDS=5
 OBSERVE_KEEP_DAYS=7
 OBSERVE_HISTORY_DAYS=90
@@ -133,6 +141,9 @@ OBSERVE_IGNORE_COMMANDS=
 | `OBSERVE_RELEASE` | The version of your application that is running. It is stored with every execution and every error | none |
 | `OBSERVE_SAMPLE_RATE` | The share of ordinary executions that are kept one by one, from `0` to `1`. Failed and slow executions are always kept, and every execution is counted in the figures whatever this says | `1` |
 | `OBSERVE_SLOW_MS` | Executions that take at least this long are always kept | `1000` |
+| `OBSERVE_SLOW_QUERY_MS` | A statement whose 95th percentile is at least this long is listed as slow on the Slow queries page | `100` |
+| `OBSERVE_SLOW_FUNCTION_MS` | A function of yours whose 95th percentile is at least this long, or a handler whose own code takes this long on average, is listed as slow on the Slow functions page | `100` |
+| `OBSERVE_BLOCKING_MS` | A stretch at least this long on a thread, without giving the thread back, counts as holding it up. `0` switches the measurement off | `50` |
 | `OBSERVE_FLUSH_SECONDS` | How often what was recorded is written to the database | `5` |
 | `OBSERVE_KEEP_DAYS` | How many days single executions and log lines are kept | `7` |
 | `OBSERVE_HISTORY_DAYS` | How many days the figures behind the charts are kept | `90` |
@@ -218,6 +229,8 @@ From any list you can go one level down: a route to its own page, an execution t
 
 In a waterfall, select a span to see its details. A database span shows its statement, an outgoing request its address and status, a span of your own its fields and where it was opened.
 
+A job runs later, often in another process, and still it stays on the trace of the request, command or scheduled task that dispatched it. Its waterfall names what started it, and the trace shows them together.
+
 ### Saying who is using the application
 
 Observe shows a user beside each execution when it knows one. Tell it wherever the user is known, for example in a middleware that runs after the session starts:
@@ -233,7 +246,7 @@ If your application already adds the user to Laravel's context, with `laravel::c
 
 ### Your own spans
 
-Laravel opens spans for requests, jobs, queries and the rest. To see a part of your own code as a span in the waterfall and on the **Your spans** page, open one with [`tracing`](https://docs.rs/tracing):
+Laravel opens spans for requests, jobs, queries and the rest. To see a part of your own code as a span in the waterfall and on the **Your spans** page, open one with [`tracing`](https://docs.rs/tracing), which you add to your application with `cargo add tracing`:
 
 ```rust
 use tracing::Instrument;
@@ -256,6 +269,25 @@ async fn checkout(order_id: i64) {
 
 A span's fields are kept with it, so don't put secrets in them. Spans at `trace` level are not recorded.
 
+For work that isn't a function of its own, such as a call into another crate or a block in the middle of a handler, `measure` wraps a future and `measure_sync` a closure in a span with the name you give it:
+
+```rust
+async fn price_cart(order: i64) -> laravel::Result<i64> {
+    Ok(order * 100)
+}
+
+fn render_receipt(order: i64, total: i64) -> String {
+    format!("Order {order}: {total}")
+}
+
+async fn checkout(order: i64) -> laravel::Result<String> {
+    let total = laravel_observe::measure("price_cart", price_cart(order)).await?;
+    let receipt = laravel_observe::measure_sync("render_receipt", || render_receipt(order, total));
+
+    Ok(receipt)
+}
+```
+
 ### Log lines
 
 Observe records the lines your application logs at its own log level, `LOG_LEVEL`. A line written inside a request, a job or a command is tied to that execution and shows up in its waterfall as a tick at the moment it was written.
@@ -273,6 +305,36 @@ Every error Laravel reports becomes an occurrence of an error on the Errors page
 Responses your application returns on purpose, such as a `404` from `abort!` or a `422` from validation, are not errors. They are counted as client errors on the route.
 
 Mark an error as resolved once you have fixed it. If it is reported again, it opens again by itself. Ignore an error you don't mean to fix; it stays out of the open list however often it happens.
+
+### Slow queries and the indexes they need
+
+The **Slow queries** page lists the statements worth a look in the window you are looking at, and says why with a flag:
+
+- **Slow**: its 95th percentile is at least `OBSERVE_SLOW_QUERY_MS`.
+- **Heavy**: it takes a fifth or more of all the time your application spends in the database, over ten runs or more.
+- **Repeated**: one execution ran it five times or more. That is usually a statement run once for every row of a list, the N+1 problem, and the fix is one statement for the whole list.
+
+For each statement, Observe reads its text and the indexes of the tables it reads, and says whether an index serves it. When none does, it suggests one, as SQL to run and as a line for a migration:
+
+```text
+create index `visits_customer_visited_at_index` on `visits` (`customer`, `visited_at`)
+
+tx.schema().alter("visits", |table| { table.index(["customer", "visited_at"]); }).await?;
+```
+
+The columns come in the order an index can use them: the ones compared with `=` first, then one that is compared by range or sorted by. When the suggestion starts with the columns of an index you already have, the page says so: the new index can take the old one's place. When a longer suggestion covers a shorter one on the same table, only the longer one is listed. A statement's own page shows the same advice, the executions that run it and how often each one did.
+
+Treat a suggestion as a lead, not a verdict. Observe doesn't know how many rows a table has, how many distinct values a column holds, or how your database will plan the statement, and an index on a column with two values rarely helps. A statement it could not follow completely, because of an `or`, a subquery or a union, is marked as such. Before you add an index to a large table in production, run the statement with `EXPLAIN`, and add the index in a way your database can do without holding the table for long.
+
+### Slow functions and blocked threads
+
+The **Slow functions** page is about your own code. A function there is a span you opened yourself, with `#[tracing::instrument]`, a span macro or `measure` (see [Your own spans](#your-own-spans)). Functions are told apart by module and name, and each shows the place in your code where its span is opened. A function is **slow** when its 95th percentile is at least `OBSERVE_SLOW_FUNCTION_MS`.
+
+The page also lists your handlers, jobs and commands by their **own time**: how long they took, less the queries, outgoing calls and other spans inside them. A handler with a lot of own time does work of its own, such as rendering, computing or waiting on a lock. It is slow when its own time is `OBSERVE_SLOW_FUNCTION_MS` or more on average.
+
+An async runtime runs many tasks on a few threads, and a task gives its thread back every time it waits. A task that computes for long, or calls something that blocks, such as `std::thread::sleep`, a synchronous file read or a heavy hash, keeps the thread from every other task until it is done. Observe times every stretch your code keeps a thread. A stretch of `OBSERVE_BLOCKING_MS` or longer holds the thread up, and a function that does so at least twice, and in at least one run in two hundred, is listed as **blocking**. Move such work to `laravel::task::spawn_blocking`, or break it into parts.
+
+The stretches are measured by the clock. On a machine that is short of processor time, a stretch includes the time the system gave the thread to another process, which is why a single long stretch does not make a function blocking. A debug build is many times slower than a release build, so judge blocking in a release build. Statements and calls made by Laravel's drivers are not judged: the drivers do their work on threads of their own.
 
 ### What is kept, and for how long
 
@@ -313,6 +375,9 @@ Observe records what Laravel's own spans carry, which was designed to be safe to
 - That an email was rendered and sent, by which mailer, and to how many recipients. Not the addresses, the subject or the body
 - Log lines as your application wrote them, and the fields of the spans you open yourself
 - The values your application added to Laravel's context with `context::add`, which Laravel also writes to your log. Not the ones added with `add_hidden`
+- How long each span kept a thread busy, and its longest stretch on one
+
+Observe adds one hidden value of its own to the context of each execution, `observe.trace`. Laravel sends it along with the jobs the execution dispatches, which is how a job joins the trace of what dispatched it. It holds two identifiers and nothing else, and it is not written to your log.
 
 **A request's path, a cache key, your context values, your own span fields and your own log messages are stored as written.** Don't put secrets in them.
 
@@ -320,9 +385,11 @@ Observe records what Laravel's own spans carry, which was designed to be safe to
 
 Laravel opens a [tracing](https://laravel.com/rust/docs/tracing) span for every request, command, job attempt, scheduled task and tick, and inside those for every database statement, outgoing request, cache operation and email. Observe adds a layer to Laravel's logger that listens to them. That is why there is nothing to instrument: the instrumentation is already there.
 
-The layer builds each execution in memory, on the span it belongs to. When Laravel says the execution has ended, the layer adds it to the figures of its minute and puts it in a buffer. Every few seconds a tick writes the buffer to the database in a handful of statements, off the request path. A console command writes as it finishes, so short-lived processes lose nothing.
+The layer builds each execution in memory, on the span it belongs to. It also times every stretch a span of your own spends on a thread, which takes two readings of a monotonic clock each time the span is entered and left, and counts which statements each operation ran and how many times per execution. When Laravel says the execution has ended, the layer adds it to the figures of its minute and puts it in a buffer. Every few seconds a tick writes the buffer to the database in a handful of statements, off the request path. A console command writes as it finishes, so short-lived processes lose nothing.
 
 Durations are counted into forty fixed ranges, from under 0.2 milliseconds to over two hours. Fixed ranges are what lets counts from different processes, minutes and operations be added together, and percentiles are read from them. A percentile is therefore an estimate: it is right to within half the width of its range. Up to thirty seconds that is about a fifth of the value. Above that the ranges are wider and the estimate is rougher.
+
+Index advice is worked out when you open a page, not while recording. The statement's text is read for the tables and the columns it filters, joins, sorts and groups on, and compared with the indexes your database reports for those tables. What the database reports is kept for a minute.
 
 The dashboard is a page and a JSON API that your application serves. Its scripts, styles and fonts are embedded in the crate, so it needs no build step and loads nothing from other hosts.
 
@@ -338,7 +405,23 @@ The dashboard is a page and a JSON API that your application serves. Its scripts
 
 **Queue workers and the scheduler** record their work as long as they run with the provider registered. One-off commands write what they recorded as they finish, and give up after three seconds if the database doesn't answer.
 
+**MySQL and MariaDB.** Observe's tables are created in `utf8mb4`, so a log line in any language fits, whatever your database's default is. Tables made in another character set, by an earlier version on a MariaDB database that defaults to `latin1` for example, keep working: characters they can't hold are stored as `?`, and your log says so once. To keep them, convert the tables with `alter table ... convert to character set utf8mb4`.
+
 **The log level.** Laravel's database, cache and mail spans are `debug` spans. With Observe installed they are created whatever your `LOG_LEVEL` says, which costs a little on every query. Your log output doesn't change.
+
+## Upgrading
+
+### From 0.1 to 0.2
+
+Version 0.2 adds a table and a few columns. Run your migrations after you upgrade. In production, where Laravel asks before it migrates, add `--force`:
+
+```shell
+laravel migrate --force
+```
+
+Until you do, your application runs as before, Observe records nothing, and the dashboard says that its tables need migrating.
+
+Spans of your own are now told apart by module as well as by name, so their figures on the Your spans page start again from the upgrade.
 
 ## Testing your application
 
@@ -373,7 +456,7 @@ Observe is not a port of one PHP package. It covers ground that Laravel for PHP 
 | Telescope's `filter` and `tag` callbacks | `OBSERVE_SAMPLE_RATE`, `OBSERVE_IGNORE_PATHS`, `OBSERVE_IGNORE_COMMANDS` and `identify` |
 | `telescope:prune` | `observe:prune`, which also runs by itself once an hour |
 | The `viewTelescope` and `viewPulse` gates | `ObserveConfig::allow`, or `OBSERVE_TOKEN` |
-| Pulse's slow requests, slow queries, slow jobs and slow outgoing requests cards | Each page's list sorted by 95th percentile or total time, with every operation counted, not only the slow ones |
+| Pulse's slow requests, slow queries, slow jobs and slow outgoing requests cards | The Slow queries and Slow functions pages, and each page's list sorted by 95th percentile or total time, with every operation counted, not only the slow ones |
 | Pulse's exceptions card | The Errors page |
 | Pulse's `Pulse::record` for your own measurements | Not yet. See [What comes next](#what-comes-next) |
 | Nightwatch's timeline of a single request, job or command | The Traces page, and each execution's waterfall |
@@ -384,8 +467,9 @@ Request bodies, headers and session data, which Telescope can show, are not reco
 
 ## What comes next
 
-This is the first release. It records and shows; it does not yet act. Planned, in this order:
+Observe records, shows, and points at what to fix; it does not yet act on its own. Planned, in this order:
 
+- Query plans: `EXPLAIN` for a statement from its page, to confirm an index before you add it
 - A page per user, releases compared before and after, runtime figures per process, and counters and gauges of your own
 - Alerts, service level objectives, and rules about how production should behave
 - Page views, Web Vitals and JavaScript errors from the browser, tied to the server's traces

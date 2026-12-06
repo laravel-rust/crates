@@ -2,8 +2,8 @@
 
 import { h, fill, icon } from '../core/dom.js';
 import { get } from '../core/api.js';
-import { href, live } from '../core/router.js';
-import { ago, count, dayTime, duration, percent, plural } from '../core/format.js';
+import { href, live, remember } from '../core/router.js';
+import { ago, count, dayTime, duration, methodAndName, percent, plural } from '../core/format.js';
 import { durationTicks } from '../core/scale.js';
 import { rangeWords } from '../core/state.js';
 import { spark, timeBars, timeLines } from '../charts/time.js';
@@ -31,6 +31,13 @@ const EMPTY = {
   view: 'Views appear here as they are rendered.',
   span: 'Spans you open in your own code with `tracing` appear here, grouped by name.',
 };
+
+
+/** An operation's name, with its method apart when it has one. */
+function named(row) {
+  const [method, name] = methodAndName(row.method, row.name);
+  return method ? [h('span.method', method), name] : name;
+}
 
 export function operations({ outlet, shell, kind, query }) {
   const meta = KINDS[kind];
@@ -62,7 +69,7 @@ export function operations({ outlet, shell, kind, query }) {
       grow: true,
       sortable: true,
       cell: (row) => [
-        h('a', { href: href(`${meta.path}/${row.id}`) }, row.method ? [h('span.method', row.method), row.name.slice(row.method.length + 1)] : row.name),
+        h('a', { href: href(`${meta.path}/${row.id}`) }, named(row)),
         row.detail && kind !== 'request' ? h('div.muted.mono', { style: { 'max-width': 'min(34rem, 38vw)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' } }, row.detail) : null,
       ],
     },
@@ -77,6 +84,7 @@ export function operations({ outlet, shell, kind, query }) {
 
   let stop = () => {};
   function reload() {
+    remember({ sort: state.sort === 'total' ? null : state.sort, dir: state.dir === 'desc' ? null : state.dir, search: state.search });
     stop();
     stop = live(
       outlet,

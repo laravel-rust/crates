@@ -111,7 +111,11 @@ impl Kind {
 }
 
 /// What tells one operation from another: its kind and the text that identifies it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// Two operations are equal when they are the same row in the database: the same kind and
+/// the same key, or the same name when there is no key. What else they say (a method, a
+/// detail) doesn't make them different, or one row would be written twice in one statement.
+#[derive(Debug, Clone)]
 pub(crate) struct Operation {
     pub(crate) kind: Kind,
     /// What the dashboard calls it: `GET /users/{user}`, `SendInvoice`, `SELECT orders`.
@@ -125,7 +129,27 @@ pub(crate) struct Operation {
     pub(crate) key: Option<String>,
 }
 
+impl PartialEq for Operation {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.identity() == other.identity()
+    }
+}
+
+impl Eq for Operation {}
+
+impl std::hash::Hash for Operation {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.kind.hash(state);
+        self.identity().hash(state);
+    }
+}
+
 impl Operation {
+    /// The text that identifies the operation among those of its kind.
+    fn identity(&self) -> &str {
+        self.key.as_deref().unwrap_or(&self.name)
+    }
+
     pub(crate) fn new(kind: Kind, name: impl Into<String>) -> Self {
         Self {
             kind,
@@ -154,10 +178,7 @@ impl Operation {
 
     /// The hash that finds this operation's row.
     pub(crate) fn hash(&self) -> String {
-        super::ids::hash(&[
-            self.kind.as_str(),
-            self.key.as_deref().unwrap_or(&self.name),
-        ])
+        super::ids::hash(&[self.kind.as_str(), self.identity()])
     }
 }
 
@@ -167,6 +188,22 @@ pub(crate) struct Outcome {
     pub(crate) duration: u64,
     pub(crate) failed: bool,
     pub(crate) client_error: bool,
+    /// The part of the duration that was its own: not spent in the spans under it.
+    pub(crate) own: u64,
+    /// How long it was on a thread: the time inside its polls, with the spans under it.
+    pub(crate) busy: u64,
+    /// Whether it once kept a thread for longer than the settings allow without yielding.
+    pub(crate) stalled: bool,
+}
+
+/// What the runtime saw of one span: how long it was on a thread, and for how long at most
+/// in one stretch of its own code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Timing {
+    /// Microseconds inside its polls, with the spans under it.
+    pub(crate) busy: u64,
+    /// The longest single poll, in microseconds, without what spans under it took of it.
+    pub(crate) stall: u64,
 }
 
 /// Where an execution's time went, by kind of span, in microseconds.
@@ -198,6 +235,11 @@ impl Breakdown {
         self.mail += other.mail;
         self.spans += other.spans;
     }
+
+    /// Everything that was spent in spans.
+    pub(crate) const fn total(&self) -> u64 {
+        self.query + self.outgoing + self.cache + self.mail + self.spans
+    }
 }
 
 /// The figures for one operation in one minute.
@@ -207,6 +249,12 @@ pub(crate) struct Figures {
     pub(crate) failed: u64,
     pub(crate) client_errors: u64,
     pub(crate) duration_sum: u64,
+    /// Time that was the operation's own, not spent in the spans under it.
+    pub(crate) own_sum: u64,
+    /// Time on a thread.
+    pub(crate) busy_sum: u64,
+    /// How many times it kept a thread for too long in one stretch.
+    pub(crate) stalls: u64,
     pub(crate) breakdown: Breakdown,
     pub(crate) ranges: [u32; RANGES],
 }
@@ -218,6 +266,9 @@ impl Default for Figures {
             failed: 0,
             client_errors: 0,
             duration_sum: 0,
+            own_sum: 0,
+            busy_sum: 0,
+            stalls: 0,
             breakdown: Breakdown::default(),
             ranges: [0; RANGES],
         }
@@ -230,11 +281,55 @@ impl Figures {
         self.failed += u64::from(outcome.failed);
         self.client_errors += u64::from(outcome.client_error);
         self.duration_sum += outcome.duration;
+        self.own_sum += outcome.own;
+        self.busy_sum += outcome.busy;
+        self.stalls += u64::from(outcome.stalled);
         self.ranges[range_of(outcome.duration)] += 1;
 
         if let Some(breakdown) = breakdown {
             self.breakdown.merge(breakdown);
         }
+    }
+
+    /// Add the figures of the same operation from elsewhere.
+    pub(crate) fn merge(&mut self, other: &Self) {
+        self.count += other.count;
+        self.failed += other.failed;
+        self.client_errors += other.client_errors;
+        self.duration_sum += other.duration_sum;
+        self.own_sum += other.own_sum;
+        self.busy_sum += other.busy_sum;
+        self.stalls += other.stalls;
+        self.breakdown.merge(&other.breakdown);
+
+        for (total, more) in self.ranges.iter_mut().zip(other.ranges) {
+            *total += more;
+        }
+    }
+}
+
+/// What one kind of execution did with one operation in one minute: a route and a statement
+/// it runs, a job and a function it calls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Edge {
+    /// How many times the operation ran inside these executions.
+    pub(crate) count: u64,
+    pub(crate) duration_sum: u64,
+    /// How many executions ran it at least once.
+    pub(crate) executions: u64,
+    /// How many executions ran it so often that it looks like one query per row.
+    pub(crate) repeated_executions: u64,
+    /// How many times it ran in those executions.
+    pub(crate) repeated_count: u64,
+}
+
+impl Edge {
+    pub(crate) fn merge(&mut self, other: &Self) {
+        self.count += other.count;
+        self.duration_sum += other.duration_sum;
+        self.executions += other.executions;
+        self.repeated_executions += other.repeated_executions;
+        self.repeated_count += other.repeated_count;
     }
 }
 
@@ -250,8 +345,22 @@ pub(crate) struct SpanRecord {
     pub(crate) duration: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) failed: bool,
+    /// Microseconds on a thread, with the spans under it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) busy: u64,
+    /// The longest stretch of its own code on a thread without yielding, in microseconds.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) stall: u64,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub(crate) attrs: Map<String, Value>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+const fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// A log line.
@@ -353,6 +462,15 @@ pub(crate) struct Entry {
     pub(crate) logs: Vec<LogLine>,
     pub(crate) errors: Vec<ErrorRecord>,
     pub(crate) breakdown: Breakdown,
+    /// Microseconds on a thread, with everything under it.
+    pub(crate) busy: u64,
+    /// The longest stretch one piece of its code kept a thread without yielding.
+    pub(crate) stall: u64,
+    /// The span that stretch was in. `None` is the execution's own code.
+    pub(crate) stall_span: Option<u32>,
+    /// The longest stretch the execution's own code kept a thread, outside the spans under
+    /// it. A function under it that blocks is that function's finding, not the handler's.
+    pub(crate) own_stall: u64,
 }
 
 /// What is stored about an execution beside its row: what it did.
@@ -370,6 +488,9 @@ pub(crate) struct Detail {
     pub(crate) errors: Vec<ErrorRecord>,
     #[serde(default)]
     pub(crate) breakdown: Breakdown,
+    /// The span that kept a thread the longest. `None` is the execution's own code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stall_span: Option<u32>,
 }
 
 #[cfg(test)]
@@ -393,6 +514,43 @@ mod tests {
     }
 
     #[test]
+    fn operations_are_equal_exactly_when_they_are_the_same_row() {
+        use std::collections::HashMap;
+
+        let here = Operation::new(Kind::Span, "load")
+            .with_detail("app::users\nsrc/users.rs:10")
+            .keyed_by("app::users::load");
+        let there = Operation::new(Kind::Span, "load")
+            .with_detail("app::users\nsrc/users.rs:42")
+            .keyed_by("app::users::load");
+        let other = Operation::new(Kind::Span, "load")
+            .with_detail("app::orders\nsrc/orders.rs:7")
+            .keyed_by("app::orders::load");
+
+        assert_eq!(here, there);
+        assert_eq!(here.hash(), there.hash());
+        assert_ne!(here, other);
+        assert_ne!(here.hash(), other.hash());
+
+        // One row, one entry: figures of both call sites add up in one place.
+        let mut figures: HashMap<Operation, u64> = HashMap::new();
+        for operation in [here, there, other] {
+            *figures.entry(operation).or_default() += 1;
+        }
+        assert_eq!(figures.len(), 2);
+
+        // A method or a detail alone doesn't make another operation, and a kind does.
+        assert_eq!(
+            Operation::new(Kind::Request, "GET /").with_method("GET"),
+            Operation::new(Kind::Request, "GET /")
+        );
+        assert_ne!(
+            Operation::new(Kind::Request, "GET /"),
+            Operation::new(Kind::Span, "GET /")
+        );
+    }
+
+    #[test]
     fn figures_add_up() {
         let mut figures = Figures::default();
         let mut breakdown = Breakdown::default();
@@ -405,6 +563,7 @@ mod tests {
                 duration: 1_200,
                 failed: false,
                 client_error: false,
+                ..Outcome::default()
             },
             Some(&breakdown),
         );
@@ -413,6 +572,7 @@ mod tests {
                 duration: 900_000,
                 failed: true,
                 client_error: false,
+                ..Outcome::default()
             },
             None,
         );
@@ -421,11 +581,13 @@ mod tests {
                 duration: 150,
                 failed: false,
                 client_error: true,
+                ..Outcome::default()
             },
             Some(&breakdown),
         );
 
         assert_eq!(figures.count, 3);
+        assert_eq!(figures.own_sum, 0);
         assert_eq!(figures.failed, 1);
         assert_eq!(figures.client_errors, 1);
         assert_eq!(figures.duration_sum, 901_350);
@@ -495,5 +657,104 @@ mod tests {
         assert_eq!(Kind::parse("other"), None);
         assert!(Kind::Request.is_execution());
         assert!(!Kind::Query.is_execution());
+    }
+
+    #[test]
+    fn own_time_thread_time_and_stalls_add_up() {
+        let mut figures = Figures::default();
+        figures.add(
+            Outcome {
+                duration: 10_000,
+                own: 4_000,
+                busy: 2_500,
+                stalled: true,
+                ..Outcome::default()
+            },
+            None,
+        );
+        figures.add(
+            Outcome {
+                duration: 6_000,
+                own: 6_000,
+                busy: 100,
+                ..Outcome::default()
+            },
+            None,
+        );
+
+        assert_eq!(
+            (figures.own_sum, figures.busy_sum, figures.stalls),
+            (10_000, 2_600, 1)
+        );
+
+        let mut total = Figures::default();
+        total.merge(&figures);
+        total.merge(&figures);
+
+        assert_eq!(total.count, 4);
+        assert_eq!(
+            (total.own_sum, total.busy_sum, total.stalls),
+            (20_000, 5_200, 2)
+        );
+        assert_eq!(total.ranges.iter().sum::<u32>(), 4);
+    }
+
+    #[test]
+    fn edges_add_up() {
+        let mut edge = Edge::default();
+        let once = Edge {
+            count: 7,
+            duration_sum: 700,
+            executions: 1,
+            repeated_executions: 1,
+            repeated_count: 7,
+        };
+        edge.merge(&once);
+        edge.merge(&Edge {
+            count: 1,
+            duration_sum: 90,
+            executions: 1,
+            ..Edge::default()
+        });
+
+        assert_eq!(
+            edge,
+            Edge {
+                count: 8,
+                duration_sum: 790,
+                executions: 2,
+                repeated_executions: 1,
+                repeated_count: 7,
+            }
+        );
+    }
+
+    #[test]
+    fn spans_keep_their_thread_time_only_when_there_is_some() {
+        let span = SpanRecord {
+            id: 1,
+            parent: Some(0),
+            kind: Kind::Span,
+            name: "price".to_owned(),
+            start: 10,
+            duration: 500,
+            failed: false,
+            busy: 0,
+            stall: 0,
+            attrs: Map::new(),
+        };
+        let quiet = serde_json::to_string(&span).unwrap();
+        assert!(!quiet.contains("busy") && !quiet.contains("stall"));
+
+        let busy = SpanRecord {
+            busy: 480,
+            stall: 2_000,
+            ..span.clone()
+        };
+        let text = serde_json::to_string(&busy).unwrap();
+        assert!(text.contains("\"busy\":480") && text.contains("\"stall\":2000"));
+        assert_eq!(serde_json::from_str::<SpanRecord>(&text).unwrap(), busy);
+        // What 0.1 stored has neither field.
+        assert_eq!(serde_json::from_str::<SpanRecord>(&quiet).unwrap(), span);
     }
 }

@@ -1,32 +1,40 @@
 //! Writing what was recorded.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use laravel::db::{self, Values, col};
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 
-use super::Observe;
-use super::read::Sums;
+use super::read::{COUNTERS, EDGE_COUNTERS, Sums};
+use super::{NEWEST_TABLE, Observe};
 use crate::record::buffer::{Batch, ErrorSeen, PendingLog, minute_of};
 use crate::record::histogram::{RANGES, column};
 use crate::record::ids::now_micros;
-use crate::record::model::{Detail, Entry, Figures, Kind, Operation};
+use crate::record::layer::LINGER;
+use crate::record::model::{Detail, Edge, Entry, Figures, Kind, Operation};
+
+// What goes into a column is cut to what the column holds. PostgreSQL, MySQL and MariaDB
+// refuse a value that is too long, and one refused row fails the statement it is in.
+
+/// Characters of a name: a route, a job, a command, a task, a function.
+const NAME_LIMIT: usize = 1_000;
+/// Characters of a statement's text. A `text` column holds 65,535 bytes on MySQL.
+const DETAIL_LIMIT: usize = 15_000;
+/// Characters of a request's path.
+const PATH_LIMIT: usize = 4_000;
+/// Characters of an HTTP method.
+const METHOD_LIMIT: usize = 16;
+/// Bytes of a log line's fields, as JSON.
+const FIELDS_LIMIT: usize = 48_000;
+/// Bytes of what is kept about one execution, as JSON.
+const PAYLOAD_LIMIT: usize = 400_000;
+/// Bytes of executions' details sent in one statement.
+const INSERT_LIMIT: usize = 2_000_000;
 
 /// The columns of a rollup row that are added up when the row already exists.
 fn added_columns() -> Vec<String> {
-    let mut columns: Vec<String> = [
-        "count",
-        "failed",
-        "client_errors",
-        "duration_sum",
-        "t_query",
-        "t_outgoing",
-        "t_cache",
-        "t_mail",
-        "t_spans",
-    ]
-    .map(str::to_owned)
-    .to_vec();
+    let mut columns: Vec<String> = COUNTERS.map(str::to_owned).to_vec();
     columns.extend((0..RANGES).map(column));
     columns
 }
@@ -42,30 +50,83 @@ fn signed(value: u64) -> i64 {
 /// Write everything recorded since the last write. Nothing here may fail the application:
 /// a write that doesn't work is noted in the log, sparingly, and dropped.
 pub(crate) async fn flush(observe: &Observe) {
+    // An execution that ended a moment ago may wait for a span that a driver is about to
+    // let go of. It gets that moment; after it, what there is gets written.
+    let waited = Instant::now();
+
+    while observe.recorder.lingering.release(&observe.recorder) > 0 && waited.elapsed() < LINGER {
+        laravel::task::sleep(2.milliseconds()).await;
+    }
+
     let batch = observe.recorder.take();
 
     if batch.is_empty() || !observe.has_tables().await {
         return;
     }
 
-    if let Err(error) = write(observe, &batch).await {
-        // Recent figures get another chance with the next write. Older ones would grow
-        // without end while a database stays away.
-        let recent = minute_of(now_micros()) - 600;
-        observe.recorder.give_back(
-            batch
-                .figures
-                .into_iter()
-                .filter(|((minute, _), _)| *minute >= recent)
-                .collect(),
-        );
+    // The figures are what the charts are made of. They are written together or not at
+    // all, and get a second try right away: most failures are another process holding a
+    // row for a moment.
+    let mut written = write_figures(observe, &batch).await;
 
-        if !observe.has_tables_now().await {
-            observe.forget_tables();
+    if written.is_err() {
+        written = write_figures(observe, &batch).await;
+    }
+
+    // A database that refuses a text for its characters refuses it every time. The
+    // characters are what gives way: see [`Fit`].
+    while matches!(&written, Err(error) if refuses_text(error)) && observe.narrow() {
+        written = write_figures(observe, &batch).await;
+    }
+
+    let (ids, errors) = match written {
+        Ok(written) => written,
+        Err(error) => {
+            if !observe.has_tables_now().await {
+                observe.forget_tables();
+                return;
+            }
+
+            // Recent figures get another chance with the next write. Older ones would grow
+            // without end while a database stays away.
+            let recent = minute_of(now_micros()) - 600;
+            observe.recorder.give_back(
+                batch
+                    .figures
+                    .iter()
+                    .filter(|((minute, _), _)| *minute >= recent)
+                    .map(|(key, figures)| (key.clone(), figures.clone())),
+                batch
+                    .edges
+                    .iter()
+                    .filter(|((minute, _, _), _)| *minute >= recent)
+                    .map(|(key, edge)| (key.clone(), *edge)),
+            );
+            observe.warn(&format!(
+                "laravel-observe could not write what it recorded: {}",
+                brief(&error.to_string())
+            ));
+
+            // Single executions and log lines don't wait for the figures.
+            let operations = batch.entries.iter().map(|entry| &entry.operation);
+
+            match observe.operation_ids(operations).await {
+                Ok(ids) => (ids, HashMap::new()),
+                Err(_) => return,
+            }
         }
+    };
 
+    if let Err(error) = write_entries(observe, &batch.entries, &ids, &errors).await {
         observe.warn(&format!(
-            "laravel-observe could not write what it recorded: {}",
+            "laravel-observe could not write the executions it recorded: {}",
+            brief(&error.to_string())
+        ));
+    }
+
+    if let Err(error) = write_logs(observe, &batch.logs).await {
+        observe.warn(&format!(
+            "laravel-observe could not write the log lines it recorded: {}",
             brief(&error.to_string())
         ));
     }
@@ -91,7 +152,7 @@ impl Observe {
         match db::default_connection() {
             Ok(connection) => connection
                 .schema()
-                .has_table("observe_rollups")
+                .has_table(NEWEST_TABLE)
                 .await
                 .unwrap_or(true),
             Err(_) => true,
@@ -103,6 +164,7 @@ impl Observe {
         &self,
         operations: impl IntoIterator<Item = &Operation>,
     ) -> laravel::Result<HashMap<String, i64>> {
+        let fit = self.fit();
         let mut ids = HashMap::new();
         let mut missing: HashMap<String, &Operation> = HashMap::new();
 
@@ -132,9 +194,21 @@ impl Observe {
                         .set("application", self.application())
                         .set("kind", operation.kind.as_str())
                         .set("hash", hash.as_str())
-                        .set("name", operation.name.as_str())
-                        .set("method", operation.method.clone())
-                        .set("detail", operation.detail.clone())
+                        .set("name", fit.clip(&operation.name, NAME_LIMIT))
+                        .set(
+                            "method",
+                            operation
+                                .method
+                                .as_deref()
+                                .map(|method| fit.clip(method, METHOD_LIMIT)),
+                        )
+                        .set(
+                            "detail",
+                            operation
+                                .detail
+                                .as_deref()
+                                .map(|detail| fit.clip(detail, DETAIL_LIMIT)),
+                        )
                         .set("created_at", now)
                 })
                 .collect();
@@ -160,19 +234,35 @@ impl Observe {
     }
 }
 
-async fn write(observe: &Observe, batch: &Batch) -> laravel::Result<()> {
+/// The row of each operation and of each error group, by its hash.
+type Rows = (HashMap<String, i64>, HashMap<String, i64>);
+
+/// Write the figures, what executions ran and the errors seen: everything that adds to rows
+/// that may exist. It happens together or not at all, so that a write that fails halfway
+/// can be tried again without counting anything twice.
+async fn write_figures(observe: &Observe, batch: &Batch) -> laravel::Result<Rows> {
     let operations: HashSet<&Operation> = batch
         .figures
         .keys()
         .map(|(_, operation)| operation)
         .chain(batch.entries.iter().map(|entry| &entry.operation))
+        .chain(
+            batch
+                .edges
+                .keys()
+                .flat_map(|(_, parent, child)| [parent, child]),
+        )
         .collect();
     let ids = observe.operation_ids(operations).await?;
 
-    write_figures(observe, &batch.figures, &ids).await?;
-    let errors = write_errors(observe, &batch.errors, &ids).await?;
-    write_entries(observe, &batch.entries, &ids, &errors).await?;
-    write_logs(observe, &batch.logs).await
+    let errors = db::transaction(async |_| {
+        write_rollups(observe, &batch.figures, &ids).await?;
+        write_edges(observe, &batch.edges, &ids).await?;
+        write_errors(observe, &batch.errors, &ids).await
+    })
+    .await?;
+
+    Ok((ids, errors))
 }
 
 /// What an existing rollup row becomes when the same row is written again: the sum of both.
@@ -208,6 +298,9 @@ pub(crate) fn rollup_row(
         .set("failed", signed(sums.failed))
         .set("client_errors", signed(sums.client_errors))
         .set("duration_sum", signed(sums.duration))
+        .set("own_sum", signed(sums.own))
+        .set("busy_sum", signed(sums.busy))
+        .set("stalls", signed(sums.stalls))
         .set("t_query", signed(sums.breakdown.query))
         .set("t_outgoing", signed(sums.breakdown.outgoing))
         .set("t_cache", signed(sums.breakdown.cache))
@@ -221,33 +314,48 @@ pub(crate) fn rollup_row(
     row
 }
 
-async fn write_figures(
+async fn write_rollups(
     observe: &Observe,
     figures: &HashMap<(i64, Operation), Figures>,
     ids: &HashMap<String, i64>,
 ) -> laravel::Result<()> {
     let updates = rollup_updates();
-    let rows: Vec<Values> = figures
-        .iter()
-        .filter_map(|((minute, operation), figures)| {
-            let id = ids.get(&operation.hash())?;
-            let sums = Sums {
+    // One row per operation and minute, whatever the batch held: a statement that names a
+    // row twice is refused by PostgreSQL.
+    let mut merged: HashMap<(i64, i64), (&'static str, Sums)> = HashMap::new();
+
+    for ((minute, operation), figures) in figures {
+        let Some(id) = ids.get(&operation.hash()) else {
+            continue;
+        };
+
+        merged
+            .entry((*minute, *id))
+            .or_insert_with(|| (operation.kind.as_str(), Sums::default()))
+            .1
+            .add(&Sums {
                 count: figures.count,
                 failed: figures.failed,
                 client_errors: figures.client_errors,
                 duration: figures.duration_sum,
+                own: figures.own_sum,
+                busy: figures.busy_sum,
+                stalls: figures.stalls,
                 breakdown: figures.breakdown,
                 ranges: figures.ranges.map(u64::from),
-            };
+            });
+    }
 
-            Some(rollup_row(
-                observe.application(),
-                operation.kind.as_str(),
-                *id,
-                60,
-                *minute,
-                &sums,
-            ))
+    // Every process writes its rows in the same order, so that two of them writing the
+    // same rows at once wait for each other instead of blocking each other for good.
+    let mut keys: Vec<(i64, i64)> = merged.keys().copied().collect();
+    keys.sort_unstable();
+    let rows: Vec<Values> = keys
+        .into_iter()
+        .map(|(minute, id)| {
+            let (kind, sums) = &merged[&(minute, id)];
+
+            rollup_row(observe.application(), kind, id, 60, minute, sums)
         })
         .collect();
 
@@ -264,12 +372,101 @@ async fn write_figures(
     Ok(())
 }
 
+/// What an existing edge row becomes when the same row is written again: the sum of both.
+pub(crate) fn edge_updates() -> Values {
+    let mut updates = Values::new();
+
+    for name in EDGE_COUNTERS {
+        updates = updates.set(
+            name,
+            col(format!("observe_edges.{name}")) + db::excluded(name),
+        );
+    }
+
+    updates
+}
+
+/// An edge row: what one kind of execution ran of one operation in one period.
+pub(crate) fn edge_row(
+    application: &str,
+    (parent, child, child_kind): (i64, i64, &str),
+    period: i64,
+    bucket: i64,
+    edge: &Edge,
+) -> Values {
+    Values::new()
+        .set("application", application)
+        .set("parent_id", parent)
+        .set("child_id", child)
+        .set("child_kind", child_kind)
+        .set("period", period)
+        .set("bucket", bucket)
+        .set("count", signed(edge.count))
+        .set("duration_sum", signed(edge.duration_sum))
+        .set("executions", signed(edge.executions))
+        .set("repeated_executions", signed(edge.repeated_executions))
+        .set("repeated_count", signed(edge.repeated_count))
+}
+
+async fn write_edges(
+    observe: &Observe,
+    edges: &HashMap<(i64, Operation, Operation), Edge>,
+    ids: &HashMap<String, i64>,
+) -> laravel::Result<()> {
+    let mut merged: HashMap<(i64, i64, i64), (&'static str, Edge)> = HashMap::new();
+
+    for ((minute, parent, child), edge) in edges {
+        let (Some(parent), Some(child_id)) = (ids.get(&parent.hash()), ids.get(&child.hash()))
+        else {
+            continue;
+        };
+
+        merged
+            .entry((*minute, *parent, *child_id))
+            .or_insert_with(|| (child.kind.as_str(), Edge::default()))
+            .1
+            .merge(edge);
+    }
+
+    let mut keys: Vec<(i64, i64, i64)> = merged.keys().copied().collect();
+    keys.sort_unstable();
+    let rows: Vec<Values> = keys
+        .into_iter()
+        .map(|(minute, parent, child)| {
+            let (kind, edge) = &merged[&(minute, parent, child)];
+
+            edge_row(
+                observe.application(),
+                (parent, child, kind),
+                60,
+                minute,
+                edge,
+            )
+        })
+        .collect();
+    let updates = edge_updates();
+
+    for chunk in rows.chunks(200) {
+        db::table("observe_edges")
+            .upsert(
+                chunk.to_vec(),
+                ["parent_id", "child_id", "period", "bucket"],
+                updates.clone(),
+            )
+            .await?;
+    }
+
+    Ok(())
+}
+
 /// Write the errors seen, and return the row of each group by its hash.
 async fn write_errors(
     observe: &Observe,
     errors: &HashMap<String, ErrorSeen>,
     ids: &HashMap<String, i64>,
 ) -> laravel::Result<HashMap<String, i64>> {
+    let fit = observe.fit();
+
     if errors.is_empty() {
         return Ok(HashMap::new());
     }
@@ -288,14 +485,14 @@ async fn write_errors(
                     "operation_id",
                     ids.get(&operation.hash()).copied().unwrap_or_default(),
                 )
-                .set("type_name", clip(&seen.record.type_name, 255))
-                .set("message", seen.record.message.as_str())
+                .set("type_name", fit.clip(&seen.record.type_name, 255))
+                .set("message", fit.clip(&seen.record.message, DETAIL_LIMIT))
                 .set(
                     "location",
                     seen.record
                         .location
                         .as_deref()
-                        .map(|location| clip(location, 512)),
+                        .map(|location| fit.clip(location, 512)),
                 )
                 .set("state", "open")
                 .set("occurrences", signed(seen.count))
@@ -354,8 +551,177 @@ async fn write_errors(
     Ok(found.into_iter().map(|(id, hash)| (hash, id)).collect())
 }
 
-fn clip(text: &str, limit: usize) -> String {
-    text.chars().take(limit).collect()
+/// How much of a text the package's tables hold as it is.
+///
+/// A table that is not in UTF-8 refuses text with characters outside its character set: a
+/// MariaDB database created with its `latin1` default, a MySQL table in the three-byte
+/// `utf8`, a PostgreSQL database in `LATIN1`. One such character in one log line would cost
+/// everything that is written with it. So the first time the database refuses a text for its
+/// characters, they are written as `?` from then on: first the ones `utf8` lacks, and if that
+/// is not enough, everything outside ASCII.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fit {
+    /// Every character.
+    Everything,
+    /// The Basic Multilingual Plane: what three bytes of UTF-8 can say.
+    Plane,
+    /// ASCII.
+    Ascii,
+}
+
+impl Fit {
+    const fn keeps(self, character: char) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Plane => (character as u32) <= 0xFFFF,
+            Self::Ascii => character.is_ascii(),
+        }
+    }
+
+    /// Text cut to what a column holds, without the NUL characters PostgreSQL refuses.
+    fn clip(self, text: &str, limit: usize) -> String {
+        text.chars()
+            .filter(|character| *character != '\0')
+            .take(limit)
+            .map(|character| {
+                if self.keeps(character) {
+                    character
+                } else {
+                    '?'
+                }
+            })
+            .collect()
+    }
+
+    /// Text of any length. JSON stays JSON: what is replaced stands inside its strings.
+    fn whole(self, text: &str) -> String {
+        if self == Self::Everything || text.is_ascii() {
+            return text.to_owned();
+        }
+
+        text.chars()
+            .map(|character| {
+                if self.keeps(character) {
+                    character
+                } else {
+                    '?'
+                }
+            })
+            .collect()
+    }
+}
+
+/// Whether a database refused a statement for the characters of a text in it.
+fn refuses_text(error: &laravel::Error) -> bool {
+    let message = error.to_string();
+
+    // MySQL and MariaDB (1366), PostgreSQL (22P05).
+    message.contains("Incorrect string value") || message.contains("has no equivalent in encoding")
+}
+
+/// Insert rows in one statement, made again for what the tables hold each time the database
+/// refuses their characters. One statement, so that trying again repeats nothing.
+async fn insert_fitting(
+    observe: &Observe,
+    table: &'static str,
+    rows: impl Fn(Fit) -> Vec<Values>,
+) -> laravel::Result<()> {
+    loop {
+        let rows = rows(observe.fit());
+
+        if rows.is_empty() {
+            return Ok(());
+        }
+
+        match db::table(table).insert(rows).await {
+            Ok(_) => return Ok(()),
+            Err(error) if refuses_text(&error) && observe.narrow() => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// What is kept about an execution beside its row, as JSON that fits. When it is too much,
+/// the details of its spans go first, then the later spans and log lines.
+fn payload(entry: &Entry) -> String {
+    let mut detail = Detail {
+        attrs: entry.attrs.clone(),
+        spans: entry.spans.clone(),
+        dropped_spans: entry.dropped_spans,
+        logs: entry.logs.clone(),
+        errors: entry.errors.clone(),
+        breakdown: entry.breakdown,
+        stall_span: entry.stall_span,
+    };
+    let write = |detail: &Detail| serde_json::to_string(detail).unwrap_or_else(|_| "{}".to_owned());
+    let mut text = write(&detail);
+
+    if text.len() <= PAYLOAD_LIMIT {
+        return text;
+    }
+
+    for span in detail.spans.iter_mut().skip(40) {
+        span.attrs.clear();
+    }
+    text = write(&detail);
+
+    while text.len() > PAYLOAD_LIMIT && (detail.spans.len() > 20 || detail.logs.len() > 20) {
+        if detail.spans.len() > 20 {
+            let kept = (detail.spans.len() / 2).max(20);
+            detail.dropped_spans += u32::try_from(detail.spans.len() - kept).unwrap_or(u32::MAX);
+            detail.spans.truncate(kept);
+        }
+
+        if detail.logs.len() > 20 {
+            let kept = (detail.logs.len() / 2).max(20);
+            detail.logs.truncate(kept);
+        }
+
+        text = write(&detail);
+    }
+
+    if text.len() > PAYLOAD_LIMIT {
+        for span in &mut detail.spans {
+            span.attrs.clear();
+        }
+        for line in &mut detail.logs {
+            line.fields.clear();
+        }
+        detail.attrs.clear();
+        text = write(&detail);
+    }
+
+    text
+}
+
+/// A log line's fields as JSON that fits its column: the largest fields go first.
+fn fields_text(fields: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    if fields.is_empty() {
+        return None;
+    }
+
+    let mut text = serde_json::to_string(fields).unwrap_or_default();
+
+    if text.len() <= FIELDS_LIMIT {
+        return Some(text);
+    }
+
+    let mut kept = fields.clone();
+    let mut sizes: Vec<(usize, String)> = fields
+        .iter()
+        .map(|(name, value)| (value.to_string().len(), name.clone()))
+        .collect();
+    sizes.sort();
+
+    while text.len() > FIELDS_LIMIT {
+        let (_, largest) = sizes.pop()?;
+
+        kept.remove(&largest);
+        kept.insert("observe.dropped".to_owned(), true.into());
+        text = serde_json::to_string(&kept).unwrap_or_default();
+    }
+
+    Some(text)
 }
 
 async fn write_entries(
@@ -367,83 +733,115 @@ async fn write_entries(
     let settings = &observe.recorder.settings;
 
     for chunk in entries.chunks(50) {
-        let rows: Vec<Values> = chunk
-            .iter()
-            .filter_map(|entry| {
-                let operation = ids.get(&entry.operation.hash())?;
-                let error = entry.errors.last();
+        let rows = |fit: Fit| -> Vec<Values> {
+            chunk
+                .iter()
+                .filter_map(|entry| {
+                    let operation = ids.get(&entry.operation.hash())?;
+                    let error = entry.errors.last();
 
-                Some(
-                    Values::new()
-                        .set("uid", entry.uid.as_str())
-                        .set("trace_id", entry.trace_id.as_str())
-                        .set("parent_uid", entry.parent_uid.clone())
-                        .set("application", settings.application.as_str())
-                        .set("instance", clip(&settings.instance, 128))
-                        .set(
-                            "release",
-                            settings.release.as_deref().map(|release| clip(release, 64)),
-                        )
-                        .set("kind", entry.operation.kind.as_str())
-                        .set("operation_id", *operation)
-                        .set("name", entry.operation.name.as_str())
-                        .set("method", entry.operation.method.clone())
-                        .set("path", entry.path.clone())
-                        .set("status", entry.status.map(i64::from))
-                        .set("failed", entry.failed)
-                        .set("duration", signed(entry.duration))
-                        .set("started_at", timestamp(entry.started_at))
-                        .set(
-                            "user_key",
-                            entry.user.as_deref().map(|user| clip(user, 191)),
-                        )
-                        .set(
-                            "error_id",
-                            error.and_then(|error| errors.get(&error.hash).copied()),
-                        )
-                        .set("error", error.map(|error| error.message.clone()))
-                        .set(
-                            "span_count",
-                            i64::try_from(entry.spans.len()).unwrap_or(i64::MAX)
-                                + i64::from(entry.dropped_spans),
-                        )
-                        .set(
-                            "log_count",
-                            i64::try_from(entry.logs.len()).unwrap_or(i64::MAX),
-                        ),
-                )
-            })
-            .collect();
+                    Some(
+                        Values::new()
+                            .set("uid", entry.uid.as_str())
+                            .set("trace_id", entry.trace_id.as_str())
+                            .set("parent_uid", entry.parent_uid.clone())
+                            .set("application", settings.application.as_str())
+                            .set("instance", fit.clip(&settings.instance, 128))
+                            .set(
+                                "release",
+                                settings
+                                    .release
+                                    .as_deref()
+                                    .map(|release| fit.clip(release, 64)),
+                            )
+                            .set("kind", entry.operation.kind.as_str())
+                            .set("operation_id", *operation)
+                            .set("name", fit.clip(&entry.operation.name, NAME_LIMIT))
+                            .set(
+                                "method",
+                                entry
+                                    .operation
+                                    .method
+                                    .as_deref()
+                                    .map(|method| fit.clip(method, METHOD_LIMIT)),
+                            )
+                            .set(
+                                "path",
+                                entry.path.as_deref().map(|path| fit.clip(path, PATH_LIMIT)),
+                            )
+                            .set("status", entry.status.map(i64::from))
+                            .set("failed", entry.failed)
+                            .set("duration", signed(entry.duration))
+                            .set("busy", signed(entry.busy))
+                            .set("stall", signed(entry.stall))
+                            .set("started_at", timestamp(entry.started_at))
+                            .set(
+                                "user_key",
+                                entry.user.as_deref().map(|user| fit.clip(user, 191)),
+                            )
+                            .set(
+                                "error_id",
+                                error.and_then(|error| errors.get(&error.hash).copied()),
+                            )
+                            .set(
+                                "error",
+                                error.map(|error| fit.clip(&error.message, DETAIL_LIMIT)),
+                            )
+                            .set(
+                                "span_count",
+                                i64::try_from(entry.spans.len()).unwrap_or(i64::MAX)
+                                    + i64::from(entry.dropped_spans),
+                            )
+                            .set(
+                                "log_count",
+                                i64::try_from(entry.logs.len()).unwrap_or(i64::MAX),
+                            ),
+                    )
+                })
+                .collect()
+        };
 
-        db::table("observe_entries").insert(rows).await?;
+        insert_fitting(observe, "observe_entries", rows).await?;
     }
 
-    for chunk in entries.chunks(20) {
-        let rows: Vec<Values> = chunk
-            .iter()
-            .filter(|entry| ids.contains_key(&entry.operation.hash()))
-            .map(|entry| {
-                let detail = Detail {
-                    attrs: entry.attrs.clone(),
-                    spans: entry.spans.clone(),
-                    dropped_spans: entry.dropped_spans,
-                    logs: entry.logs.clone(),
-                    errors: entry.errors.clone(),
-                    breakdown: entry.breakdown,
-                };
+    // What executions did is sent a few megabytes at a time: a database takes only so much
+    // in one statement.
+    let send = async |group: &[(&Entry, String)]| {
+        insert_fitting(observe, "observe_entry_details", |fit| {
+            group
+                .iter()
+                .map(|(entry, payload)| {
+                    Values::new()
+                        .set("uid", entry.uid.as_str())
+                        .set("application", settings.application.as_str())
+                        .set("payload", fit.whole(payload))
+                        .set("started_at", timestamp(entry.started_at))
+                })
+                .collect()
+        })
+        .await
+    };
+    let mut group: Vec<(&Entry, String)> = Vec::new();
+    let mut size = 0;
 
-                Values::new()
-                    .set("uid", entry.uid.as_str())
-                    .set("application", settings.application.as_str())
-                    .set(
-                        "payload",
-                        serde_json::to_string(&detail).unwrap_or_else(|_| "{}".to_owned()),
-                    )
-                    .set("started_at", timestamp(entry.started_at))
-            })
-            .collect();
+    for entry in entries
+        .iter()
+        .filter(|entry| ids.contains_key(&entry.operation.hash()))
+    {
+        let payload = payload(entry);
 
-        db::table("observe_entry_details").insert(rows).await?;
+        if !group.is_empty() && (size + payload.len() > INSERT_LIMIT || group.len() >= 50) {
+            send(&group).await?;
+            group.clear();
+            size = 0;
+        }
+
+        size += payload.len();
+        group.push((entry, payload));
+    }
+
+    if !group.is_empty() {
+        send(&group).await?;
     }
 
     Ok(())
@@ -453,25 +851,25 @@ async fn write_logs(observe: &Observe, logs: &[PendingLog]) -> laravel::Result<(
     let settings = &observe.recorder.settings;
 
     for chunk in logs.chunks(200) {
-        let rows: Vec<Values> = chunk
-            .iter()
-            .map(|pending| {
-                let fields = (!pending.line.fields.is_empty())
-                    .then(|| serde_json::to_string(&pending.line.fields).unwrap_or_default());
+        insert_fitting(observe, "observe_logs", |fit| {
+            chunk
+                .iter()
+                .map(|pending| {
+                    let fields = fields_text(&pending.line.fields).map(|fields| fit.whole(&fields));
 
-                Values::new()
-                    .set("application", settings.application.as_str())
-                    .set("instance", clip(&settings.instance, 128))
-                    .set("entry_uid", pending.entry_uid.clone())
-                    .set("level", i64::from(pending.line.level))
-                    .set("target", clip(&pending.line.target, 191))
-                    .set("message", pending.line.message.as_str())
-                    .set("fields", fields)
-                    .set("logged_at", timestamp(pending.line.time))
-            })
-            .collect();
-
-        db::table("observe_logs").insert(rows).await?;
+                    Values::new()
+                        .set("application", settings.application.as_str())
+                        .set("instance", fit.clip(&settings.instance, 128))
+                        .set("entry_uid", pending.entry_uid.clone())
+                        .set("level", i64::from(pending.line.level))
+                        .set("target", fit.clip(&pending.line.target, 191))
+                        .set("message", fit.clip(&pending.line.message, DETAIL_LIMIT))
+                        .set("fields", fields)
+                        .set("logged_at", timestamp(pending.line.time))
+                })
+                .collect()
+        })
+        .await?;
     }
 
     Ok(())
@@ -479,7 +877,48 @@ async fn write_logs(observe: &Observe, logs: &[PendingLog]) -> laravel::Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::brief;
+    use super::{Fit, brief, refuses_text};
+
+    #[test]
+    fn text_gives_way_to_what_the_tables_hold() {
+        let text = "caf\u{e9} \u{65e5}\u{672c} \u{1f680}\0 ok";
+
+        assert_eq!(
+            Fit::Everything.clip(text, 100),
+            "caf\u{e9} \u{65e5}\u{672c} \u{1f680} ok"
+        );
+        assert_eq!(
+            Fit::Plane.clip(text, 100),
+            "caf\u{e9} \u{65e5}\u{672c} ? ok"
+        );
+        assert_eq!(Fit::Ascii.clip(text, 100), "caf? ?? ? ok");
+        // The limit counts characters, replaced or not.
+        assert_eq!(Fit::Ascii.clip(text, 6), "caf? ?");
+
+        // JSON stays JSON.
+        let json = "{\"name\":\"\u{65e5}\u{672c}\",\"emoji\":\"\u{1f680}\"}";
+        assert_eq!(Fit::Everything.whole(json), json);
+        assert_eq!(
+            Fit::Plane.whole(json),
+            "{\"name\":\"\u{65e5}\u{672c}\",\"emoji\":\"?\"}"
+        );
+        assert_eq!(Fit::Ascii.whole(json), r#"{"name":"??","emoji":"?"}"#);
+        assert!(serde_json::from_str::<serde_json::Value>(&Fit::Ascii.whole(json)).is_ok());
+    }
+
+    #[test]
+    fn a_refusal_for_characters_is_told_from_other_failures() {
+        let refused = |message: &str| refuses_text(&laravel::Error::msg(message.to_owned()));
+
+        assert!(refused(
+            "Incorrect string value: '\\xE6\\x97\\xA5' for column `shop`.`observe_errors`.`message` at row 1"
+        ));
+        assert!(refused(
+            r#"character with byte sequence 0xe6 0x97 0xa5 in encoding "UTF8" has no equivalent in encoding "LATIN1""#
+        ));
+        assert!(!refused("database is locked"));
+        assert!(!refused("Deadlock found when trying to get lock"));
+    }
 
     #[test]
     fn a_long_error_is_cut_short() {

@@ -3,11 +3,12 @@
 import { h, fill, icon, copyButton } from '../core/dom.js';
 import { get } from '../core/api.js';
 import { href, live } from '../core/router.js';
-import { count, dayTime, duration, percent } from '../core/format.js';
+import { count, dayTime, duration, methodAndName, percent } from '../core/format.js';
 import { durationTicks } from '../core/scale.js';
 import { timeBars, timeLines } from '../charts/time.js';
 import { distribution, distributionTable, segments } from '../charts/shape.js';
 import { DARK_INK, KINDS, KIND_COLORS, KIND_LABELS, chartPanel, dataTable, durationValue, notice, outcomeBadge, panel, sql, stat } from '../ui/parts.js';
+import { adviceList, repeatedNote, runsIn, runsWhat } from '../ui/findings.js';
 import { DURATION_SERIES, REQUEST_SERIES, chartData } from './overview.js';
 
 const WORK_SERIES = [
@@ -31,7 +32,7 @@ export function entriesTable(rows, empty) {
     empty,
     columns: [
       { key: 'started', label: 'Started', cell: (row) => h('a', { href: href(`/traces/${row.id}`), style: { 'text-decoration': 'none', 'font-weight': '500' } }, dayTime(row.started_at, true)) },
-      { key: 'name', label: 'What', cell: (row) => (row.method ? [h('span.method', row.method), row.path || row.name.slice(row.method.length + 1)] : row.name) },
+      { key: 'name', label: 'What', cell: (row) => { const [method, name] = methodAndName(row.method, row.name); return method ? [h('span.method', method), row.path || name] : name; } },
       { key: 'outcome', label: 'Outcome', cell: (row) => outcomeBadge(row) },
       { key: 'duration', label: 'Took', num: true, cell: (row) => duration(row.duration) },
       { key: 'user', label: 'User', cell: (row) => row.user || h('span.muted', 'Not signed in') },
@@ -85,14 +86,20 @@ export function operation({ outlet, shell, kind, params }) {
   }
 
   const detailHost = h('div');
+  const adviceHost = h('div');
+  const threadHost = h('div.stats');
+  const relationsHost = h('div');
 
   fill(
     outlet,
     detailHost,
+    adviceHost,
     statsHost,
+    threadHost,
     h('div.cols', volume.node, speed.node),
     h('div.cols', panel({ title: 'How durations are spread', tools: spreadToggle, body: [spreadPlot, spreadTable] }), timePanel),
-    EXECUTIONS.has(kind) ? h('section.panel', h('div.panel-head', h('h2', 'Single executions')), tabs, entriesHost) : null,
+    relationsHost,
+    EXECUTIONS.has(kind) ? h('section.panel', { 'aria-label': 'Single executions' }, h('div.panel-head', h('h2', 'Single executions')), tabs, entriesHost) : null,
   );
 
   const stop = live(
@@ -101,7 +108,7 @@ export function operation({ outlet, shell, kind, params }) {
     (data) => {
       const { totals, previous } = data;
       const op = data.operation;
-      shell.title([{ label: meta.title, path: meta.path }, { label: op.method ? op.name.slice(op.method.length + 1) : op.name, method: op.method }]);
+      shell.title([{ label: meta.title, path: meta.path }, { label: methodAndName(op.method, op.name)[1], method: methodAndName(op.method, op.name)[0] }]);
       const share = totals.count ? totals.failed / totals.count : 0;
       fill(detailHost, op.detail && kind === 'query' ? panel({ title: 'Statement', note: 'Values are replaced with ? before a statement is stored.', tools: copyButton(op.detail, 'Copy statement'), body: sql(op.detail) }) : null);
       fill(
@@ -120,6 +127,34 @@ export function operation({ outlet, shell, kind, params }) {
       buckets = data.distribution;
       spread.update({ buckets, marks: totals.count ? [{ value: totals.p50, label: 'Median' }, { value: totals.p95, label: '95%' }] : [] });
       if (!spreadTable.hidden) fill(spreadTable, distributionTable(buckets));
+      // For a statement: what its tables' indexes say, and whether it runs once per row.
+      const repeated = repeatedNote(data.repeated);
+      const advice = adviceList(data.advice);
+      fill(adviceHost, repeated || advice ? panel({ title: 'Indexes and how it is run', note: 'From the shape of the statement and the indexes its tables have now.', body: [repeated, advice] }) : null);
+
+      // What the runtime saw, for executions and functions that were ever on a thread.
+      const timed = (EXECUTIONS.has(kind) || kind === 'span') && totals.count && totals.busy;
+      threadHost.hidden = !timed;
+      if (timed) {
+        fill(
+          threadHost,
+          stat({ label: 'Its own code', value: durationValue(totals.own / totals.count), note: 'per call, outside the spans it opens' }),
+          stat({ label: 'On a thread', value: durationValue(totals.busy / totals.count), note: `per call, ${percent(Math.min(1, totals.busy / totals.sum))} of its time` }),
+          stat({
+            label: 'Blocked the runtime',
+            value: count(totals.stalls),
+            note: data.blocking_ms ? `${totals.stalls === 1 ? 'time' : 'times'} its own code kept a thread for ${data.blocking_ms} ms or more` : 'the check is switched off',
+          }),
+        );
+      }
+
+      fill(
+        relationsHost,
+        EXECUTIONS.has(kind)
+          ? panel({ title: 'What it runs', note: 'Statements, calls and functions inside it, by the time they took in this window.', body: runsWhat(data.children, totals.sum), flush: true })
+          : panel({ title: 'Where it runs', note: 'The routes, jobs and commands that spent the most time on it in this window.', body: runsIn(data.callers), flush: true }),
+      );
+
       timePanel.hidden = !data.time.length;
       fill(timeHost, segments(data.time.map((part) => ({ label: KIND_LABELS[part.kind] || part.kind, color: KIND_COLORS[part.kind] || KIND_COLORS.other, value: part.total, darkInk: DARK_INK.has(part.kind) }))));
     },

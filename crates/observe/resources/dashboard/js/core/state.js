@@ -32,17 +32,23 @@ const range = { preset: '1h', from: null, to: null, live: true };
 const rangeListeners = new Set();
 const refreshListeners = new Set();
 
+/** The longest window an address may ask for. The tape never offers more than a month. */
+const LONGEST = 366 * DAY;
+
+/**
+ * Take the window from the address: two moments in order that a date can hold, or one of
+ * the presets. Anything else in the address means the last hour.
+ */
 function readUrl() {
   const query = new URLSearchParams(location.search);
-  const from = Number(query.get('from'));
-  const to = Number(query.get('to'));
-  if (from > 0 && to > from) {
+  const from = Number(query.get('from') || NaN);
+  const to = Number(query.get('to') || NaN);
+  if (Number.isSafeInteger(from) && Number.isSafeInteger(to) && from > 0 && to > from && to - from <= LONGEST && to < 8.64e15) {
     Object.assign(range, { preset: null, from, to, live: false });
     return;
   }
   const preset = query.get('range');
-  if (PRESETS.some((p) => p.key === preset)) range.preset = preset;
-  if (query.get('live') === '0') range.live = false;
+  Object.assign(range, { preset: PRESETS.some((p) => p.key === preset) ? preset : '1h', from: null, to: null, live: query.get('live') !== '0' });
 }
 
 /** The query string that carries the window from one view to the next. */
@@ -58,7 +64,8 @@ export function rangeQuery() {
   return query.toString();
 }
 
-function writeUrl() {
+/** Put the window into the address, in place of whatever the address said about it. */
+export function writeUrl() {
   const query = new URLSearchParams(location.search);
   for (const key of ['range', 'from', 'to', 'live']) query.delete(key);
   for (const [key, value] of new URLSearchParams(rangeQuery())) query.set(key, value);
@@ -68,6 +75,16 @@ function writeUrl() {
 function changed() {
   writeUrl();
   for (const listener of rangeListeners) listener(getRange());
+}
+
+/**
+ * Follow the address after the browser went back or forward: each step in the history
+ * shows the window it was left with.
+ */
+export function syncFromUrl() {
+  const before = JSON.stringify(range);
+  readUrl();
+  if (JSON.stringify(range) !== before) for (const listener of rangeListeners) listener(getRange());
 }
 
 export function getRange() {
@@ -137,12 +154,14 @@ export const cursor = {
 
 // Light and dark. The first paint is handled by theme.js in the document head.
 export function toggleTheme() {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
+  const root = document.documentElement;
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  root.dataset.theme = next;
   try {
     localStorage.setItem('observe-theme', next);
   } catch {
-    // Storage can be unavailable; the choice then lasts for this page only.
+    // Storage can be unavailable; the choice then lasts for this page only (theme.js leaves it be).
+    root.dataset.themeKept = 'page';
   }
   return next;
 }

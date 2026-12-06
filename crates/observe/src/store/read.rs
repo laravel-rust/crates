@@ -6,7 +6,7 @@ use laravel::db::{self, AnyRow, FromRow, col};
 use laravel::time::Timestamp;
 
 use crate::record::histogram::{BOUNDS, RANGES, column, percentile};
-use crate::record::model::{Breakdown, Detail, Kind};
+use crate::record::model::{Breakdown, Detail, Edge, Kind};
 
 const MINUTE: i64 = 60;
 const HOUR: i64 = 3_600;
@@ -132,6 +132,32 @@ impl Window {
     }
 }
 
+/// The columns of a rollup row that count or add something up, beside the forty ranges.
+/// Writing a row that exists adds to them, and folding minutes into an hour sums them.
+pub(crate) const COUNTERS: [&str; 12] = [
+    "count",
+    "failed",
+    "client_errors",
+    "duration_sum",
+    "own_sum",
+    "busy_sum",
+    "stalls",
+    "t_query",
+    "t_outgoing",
+    "t_cache",
+    "t_mail",
+    "t_spans",
+];
+
+/// The columns of an edge row that count or add something up.
+pub(crate) const EDGE_COUNTERS: [&str; 5] = [
+    "count",
+    "duration_sum",
+    "executions",
+    "repeated_executions",
+    "repeated_count",
+];
+
 /// Figures added up over some rows.
 #[derive(Debug, Clone)]
 pub(crate) struct Sums {
@@ -139,6 +165,12 @@ pub(crate) struct Sums {
     pub(crate) failed: u64,
     pub(crate) client_errors: u64,
     pub(crate) duration: u64,
+    /// Time that was the operation's own, not spent in the spans under it.
+    pub(crate) own: u64,
+    /// Time on a thread.
+    pub(crate) busy: u64,
+    /// How often it kept a thread for too long in one stretch.
+    pub(crate) stalls: u64,
     pub(crate) breakdown: Breakdown,
     pub(crate) ranges: [u64; RANGES],
 }
@@ -150,6 +182,9 @@ impl Default for Sums {
             failed: 0,
             client_errors: 0,
             duration: 0,
+            own: 0,
+            busy: 0,
+            stalls: 0,
             breakdown: Breakdown::default(),
             ranges: [0; RANGES],
         }
@@ -173,6 +208,9 @@ impl Sums {
             failed: unsigned(row, "failed")?,
             client_errors: unsigned(row, "client_errors")?,
             duration: unsigned(row, "duration_sum")?,
+            own: unsigned(row, "own_sum")?,
+            busy: unsigned(row, "busy_sum")?,
+            stalls: unsigned(row, "stalls")?,
             breakdown: Breakdown {
                 query: unsigned(row, "t_query")?,
                 outgoing: unsigned(row, "t_outgoing")?,
@@ -189,6 +227,9 @@ impl Sums {
         self.failed += other.failed;
         self.client_errors += other.client_errors;
         self.duration += other.duration;
+        self.own += other.own;
+        self.busy += other.busy;
+        self.stalls += other.stalls;
         self.breakdown.query += other.breakdown.query;
         self.breakdown.outgoing += other.breakdown.outgoing;
         self.breakdown.cache += other.breakdown.cache;
@@ -208,9 +249,14 @@ impl Sums {
         (self.count > 0).then(|| self.duration / self.count)
     }
 
+    /// The slowest range that has anything in it.
+    pub(crate) fn top_range(&self) -> Option<usize> {
+        self.ranges.iter().rposition(|count| *count > 0)
+    }
+
     /// The upper bound of the slowest range that has anything in it.
     pub(crate) fn longest(&self) -> Option<u64> {
-        let range = self.ranges.iter().rposition(|count| *count > 0)?;
+        let range = self.top_range()?;
 
         Some(if range == RANGES - 1 {
             BOUNDS[range - 1]
@@ -222,19 +268,7 @@ impl Sums {
 
 /// The columns that add up a rollup row's figures.
 fn summed() -> Vec<db::Selection> {
-    let mut columns: Vec<String> = [
-        "count",
-        "failed",
-        "client_errors",
-        "duration_sum",
-        "t_query",
-        "t_outgoing",
-        "t_cache",
-        "t_mail",
-        "t_spans",
-    ]
-    .map(str::to_owned)
-    .to_vec();
+    let mut columns: Vec<String> = COUNTERS.map(str::to_owned).to_vec();
     columns.extend((0..RANGES).map(column));
 
     columns
@@ -373,6 +407,180 @@ pub(crate) async fn minutes_of_hour(
         .into_iter()
         .map(|row| (row.operation_id, row.kind, row.sums))
         .collect())
+}
+
+/// What one kind of execution ran of one operation, added up over some rows.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EdgeSums {
+    pub(crate) parent_id: i64,
+    pub(crate) child_id: i64,
+    pub(crate) child_kind: String,
+    pub(crate) edge: Edge,
+}
+
+impl FromRow for EdgeSums {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let names = row.column_names();
+        let has = |name: &str| names.contains(&name);
+
+        Ok(Self {
+            parent_id: if has("parent_id") {
+                row.try_get("parent_id")?
+            } else {
+                0
+            },
+            child_id: if has("child_id") {
+                row.try_get("child_id")?
+            } else {
+                0
+            },
+            child_kind: if has("child_kind") {
+                row.try_get("child_kind")?
+            } else {
+                String::new()
+            },
+            edge: Edge {
+                count: unsigned(row, "count")?,
+                duration_sum: unsigned(row, "duration_sum")?,
+                executions: unsigned(row, "executions")?,
+                repeated_executions: unsigned(row, "repeated_executions")?,
+                repeated_count: unsigned(row, "repeated_count")?,
+            },
+        })
+    }
+}
+
+/// The columns that add up an edge row's figures.
+fn edge_summed() -> Vec<db::Selection> {
+    EDGE_COUNTERS
+        .into_iter()
+        .map(|name| col(name).sum().alias(name))
+        .collect()
+}
+
+/// The per-minute edges of one hour (by its first second), added up per pair, for folding
+/// them into the hour's own rows.
+pub(crate) async fn edge_minutes_of_hour(
+    application: &str,
+    hour: i64,
+) -> laravel::Result<Vec<EdgeSums>> {
+    let mut selected = vec![
+        db::Selection::from("parent_id"),
+        db::Selection::from("child_id"),
+        db::Selection::from("child_kind"),
+    ];
+    selected.extend(edge_summed());
+
+    db::table("observe_edges")
+        .filter(
+            col("application").eq(application)
+                & col("period").eq(60)
+                & col("bucket").ge(hour)
+                & col("bucket").lt(hour + 3_600),
+        )
+        .select(selected)
+        .group_by(["parent_id", "child_id", "child_kind"])
+        .get()
+        .await
+}
+
+/// Which side of an edge a question starts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// What an execution ran: its statements, functions, calls.
+    Parent,
+    /// What ran an operation: the routes, jobs and commands it is part of.
+    Child,
+}
+
+/// The edges on one side of some operations in a window, added up per pair.
+pub(crate) async fn edges(
+    application: &str,
+    side: Side,
+    operations: &[i64],
+    window: &Window,
+) -> laravel::Result<Vec<EdgeSums>> {
+    if operations.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let column = match side {
+        Side::Parent => "parent_id",
+        Side::Child => "child_id",
+    };
+    let mut selected = vec![
+        db::Selection::from("parent_id"),
+        db::Selection::from("child_id"),
+        db::Selection::from("child_kind"),
+    ];
+    selected.extend(edge_summed());
+    let mut found = Vec::new();
+
+    for chunk in operations.chunks(200) {
+        let rows: Vec<EdgeSums> = db::table("observe_edges")
+            .filter(
+                col("application").eq(application)
+                    & col(column).is_in(chunk.to_vec())
+                    & col("bucket").ge(window.first_second())
+                    & col("bucket").lt(window.last_second()),
+            )
+            .select(selected.clone())
+            .group_by(["parent_id", "child_id", "child_kind"])
+            .get()
+            .await?;
+
+        found.extend(rows);
+    }
+
+    Ok(found)
+}
+
+/// How often the operations of one kind were repeated inside executions in a window, per
+/// operation: the executions that ran them, and those that ran them over and over.
+pub(crate) async fn repeated(
+    application: &str,
+    kind: Kind,
+    window: &Window,
+) -> laravel::Result<HashMap<i64, Edge>> {
+    let mut selected = vec![db::Selection::from("child_id")];
+    selected.extend(edge_summed());
+
+    let rows: Vec<EdgeSums> = db::table("observe_edges")
+        .filter(
+            col("application").eq(application)
+                & col("child_kind").eq(kind.as_str())
+                & col("bucket").ge(window.first_second())
+                & col("bucket").lt(window.last_second()),
+        )
+        .select(selected)
+        .group_by(["child_id"])
+        .get()
+        .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.child_id, row.edge))
+        .collect())
+}
+
+/// Some operations' rows, by their identifiers.
+pub(crate) async fn operations_by_id(
+    application: &str,
+    ids: &[i64],
+) -> laravel::Result<HashMap<i64, OperationRow>> {
+    let mut found = HashMap::new();
+
+    for chunk in ids.chunks(200) {
+        let rows: Vec<OperationRow> = db::table("observe_operations")
+            .select(OPERATION_COLUMNS)
+            .filter(col("application").eq(application) & col("id").is_in(chunk.to_vec()))
+            .get()
+            .await?;
+
+        found.extend(rows.into_iter().map(|row| (row.id, row)));
+    }
+
+    Ok(found)
 }
 
 struct Folded {
@@ -532,9 +740,11 @@ pub(crate) struct EntryRow {
     pub(crate) error: Option<String>,
     pub(crate) span_count: i64,
     pub(crate) log_count: i64,
+    pub(crate) busy: i64,
+    pub(crate) stall: i64,
 }
 
-const ENTRY_COLUMNS: [&str; 19] = [
+const ENTRY_COLUMNS: [&str; 21] = [
     "uid",
     "trace_id",
     "parent_uid",
@@ -554,6 +764,8 @@ const ENTRY_COLUMNS: [&str; 19] = [
     "error",
     "span_count",
     "log_count",
+    "busy",
+    "stall",
 ];
 
 /// How a list of executions is ordered.

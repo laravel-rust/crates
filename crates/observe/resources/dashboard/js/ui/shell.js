@@ -35,6 +35,13 @@ const SECTIONS = [
     ],
   },
   {
+    heading: 'Findings',
+    items: [
+      { path: '/slow-queries', label: 'Slow queries', finding: 'queries' },
+      { path: '/functions', label: 'Slow functions', finding: 'functions' },
+    ],
+  },
+  {
     heading: 'Investigate',
     items: [
       { path: '/errors', label: 'Errors' },
@@ -63,8 +70,10 @@ export function shell(root) {
         'div.nav-group',
         section.heading ? h('div.nav-heading', section.heading) : null,
         section.items.map((item) => {
-          const link = h('a.nav-link', { href: href(item.path), hidden: Boolean(item.kind) }, item.label);
-          links.push({ link, item });
+          // A finding carries how many things stand out in the window, once that is known.
+          const tally = item.finding ? h('span.nav-count', { hidden: true }) : null;
+          const link = h('a.nav-link', { href: href(item.path), hidden: Boolean(item.kind) }, item.label, tally);
+          links.push({ link, item, tally });
           return link;
         }),
       ),
@@ -81,6 +90,8 @@ export function shell(root) {
     paintTheme();
   });
   paintTheme();
+  // The theme also changes with the system setting and with a choice made in another tab.
+  new MutationObserver(paintTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   // A visitor who came in with the access token can leave again.
   const signOut = config.token
@@ -100,11 +111,31 @@ export function shell(root) {
     ),
   );
 
-  // Show the sections for the kinds of work this application has recorded.
+  // On a narrow screen the sections are one row that scrolls sideways: keep the current one in view.
+  const showCurrent = (link = nav.querySelector('[aria-current="page"]')) => {
+    if (link && nav.scrollWidth > nav.clientWidth) nav.scrollLeft += link.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - link.offsetWidth) / 2;
+  };
+
+  // Show the sections for the kinds of work this application has recorded. What the last
+  // visit found is shown at once, so the list does not grow under the pointer on every load.
+  const show = (kinds) => {
+    for (const { link, item } of links) if (item.kind) link.hidden = !kinds.includes(item.kind);
+    showCurrent();
+  };
+  try {
+    show(JSON.parse(localStorage.getItem('observe-kinds')) || []);
+  } catch {
+    // Nothing remembered, or storage is unavailable: the answer below decides.
+  }
   const reveal = async () => {
     try {
       const meta = await get('/meta');
-      for (const { link, item } of links) if (item.kind) link.hidden = !meta.kinds.includes(item.kind);
+      show(meta.kinds);
+      try {
+        localStorage.setItem('observe-kinds', JSON.stringify(meta.kinds));
+      } catch {
+        // Not remembered, then.
+      }
     } catch {
       // The pages say what is wrong; the navigation just stays as it is.
     }
@@ -112,9 +143,31 @@ export function shell(root) {
   reveal();
   setInterval(reveal, 60_000);
 
+  // How many statements and functions stand out in the window that is shown.
+  const tallyUp = async () => {
+    try {
+      const found = await get('/findings');
+      for (const { tally, item } of links) {
+        if (!tally) continue;
+        const flagged = (found[item.finding] || {}).flagged || 0;
+        tally.hidden = !flagged;
+        tally.textContent = flagged > 99 ? '99+' : String(flagged);
+        tally.title = `${flagged} in this window`;
+      }
+      // A count that appears widens the row of sections on a phone: keep the current one in view.
+      showCurrent();
+    } catch {
+      // Without the tally the links still lead to the pages.
+    }
+  };
+  tallyUp();
+  setInterval(tallyUp, 60_000);
+  onRange(tallyUp);
+
   const title = h('div.topbar-title');
   const presets = h('div.seg', { role: 'group', 'aria-label': 'Time window' });
   const customNote = h('span.window-note');
+  const printed = h('p.print-only');
   const liveButton = h('button.btn.live', { type: 'button' }, h('i.live-dot'), 'Live');
   liveButton.addEventListener('click', () => setLive(!(getRange().live && getRange().preset)));
 
@@ -125,6 +178,9 @@ export function shell(root) {
       PRESETS.map((preset) => h('button', { type: 'button', 'aria-pressed': String(range.preset === preset.key), onclick: () => setPreset(preset.key) }, preset.label)),
     );
     fill(customNote, range.preset ? null : `${dayTime(range.from)} to ${dayTime(range.to)}`);
+    // On paper the buttons are gone: the sheet says in words what it shows.
+    const preset = PRESETS.find((item) => item.key === range.preset);
+    fill(printed, `${config.app}, ${preset ? `the ${preset.words}` : 'the window'} from ${dayTime(range.from)} to ${dayTime(range.to)}`);
     const live = Boolean(range.live && range.preset);
     liveButton.setAttribute('aria-pressed', String(live));
     liveButton.title = live ? 'Updating every few seconds. Press to pause.' : 'Paused. Press to follow new activity.';
@@ -136,7 +192,7 @@ export function shell(root) {
 
   const tapeHost = h('section.tape', { 'aria-label': 'Recent activity' });
   const outlet = h('main.page', { id: 'outlet' });
-  const main = h('div.main', h('header.topbar', title, h('div.topbar-tools', customNote, presets, liveButton)), tapeHost, outlet);
+  const main = h('div.main', h('header.topbar', title, h('div.topbar-tools', customNote, presets, liveButton)), printed, tapeHost, outlet);
 
   fill(root, h('div.app', rail, main));
   tape(tapeHost);
@@ -149,6 +205,7 @@ export function shell(root) {
         const current = item.path === '/' ? path === '/' : path === item.path || path.startsWith(`${item.path}/`);
         if (current) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
+        if (current) showCurrent(link);
       }
     },
     /** Set the page heading. Earlier crumbs are links; the last one is the heading. */

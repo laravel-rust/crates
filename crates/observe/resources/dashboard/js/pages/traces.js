@@ -2,8 +2,8 @@
 
 import { h, fill, icon } from '../core/dom.js';
 import { get } from '../core/api.js';
-import { href, live } from '../core/router.js';
-import { dayTime, duration } from '../core/format.js';
+import { href, live, remember } from '../core/router.js';
+import { dayTime, duration, methodAndName } from '../core/format.js';
 import { KINDS, KIND_NOUNS, dataTable, notice, outcomeBadge, panel } from '../ui/parts.js';
 
 const KIND_CHOICES = [['', 'Everything'], ...Object.keys(KIND_NOUNS).map((kind) => [kind, KINDS[kind].title])];
@@ -53,6 +53,7 @@ export function traces({ outlet, shell, query }) {
 
   let stop = () => {};
   function reload() {
+    remember({ ...state, order: state.order === 'latest' ? null : state.order });
     stop();
     stop = live(
       outlet,
@@ -66,7 +67,7 @@ export function traces({ outlet, shell, query }) {
             columns: [
               { key: 'started', label: 'Started', cell: (row) => h('a', { href: href(`/traces/${row.id}`), style: { 'text-decoration': 'none', 'font-weight': '500' } }, dayTime(row.started_at, true)) },
               { key: 'kind', label: 'Kind', cell: (row) => h('span.muted', KIND_NOUNS[row.kind] || row.kind) },
-              { key: 'name', label: 'What', grow: true, cell: (row) => [row.method ? [h('span.method', row.method), row.name.slice(row.method.length + 1)] : row.name, row.error ? h('div.muted', row.error) : null] },
+              { key: 'name', label: 'What', grow: true, cell: (row) => { const [method, name] = methodAndName(row.method, row.name); return [method ? [h('span.method', method), name] : name, row.error ? h('div.muted', row.error) : null]; } },
               { key: 'outcome', label: 'Outcome', cell: (row) => outcomeBadge(row) },
               { key: 'duration', label: 'Took', num: true, cell: (row) => duration(row.duration) },
               { key: 'spans', label: 'Spans', num: true, cell: (row) => row.spans },

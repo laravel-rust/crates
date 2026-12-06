@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use super::model::{Entry, ErrorRecord, Figures, Kind, LogLine, Operation, Outcome};
+use super::model::{Edge, Entry, ErrorRecord, Figures, Kind, LogLine, Operation, Outcome};
 
 /// How many executions wait for the next write, at most. Beyond it the oldest are dropped;
 /// their figures are still counted.
@@ -12,6 +12,13 @@ const MAX_ENTRIES: usize = 4_000;
 
 /// How many log lines wait for the next write, at most.
 const MAX_LOGS: usize = 20_000;
+
+/// How many pairs of an execution and something it ran wait for the next write, at most.
+const MAX_EDGES: usize = 20_000;
+
+/// A statement that runs at least this often inside one execution looks like one query per
+/// row of another query's result.
+pub(crate) const REPEATED: u64 = 5;
 
 /// The settings the recorder works with, taken from the configuration once.
 #[derive(Debug, Clone)]
@@ -23,6 +30,9 @@ pub(crate) struct Settings {
     pub(crate) sample_rate: f64,
     /// Executions at least this long, in microseconds, are always kept.
     pub(crate) slow: u64,
+    /// A stretch on a thread at least this long, in microseconds, without yielding is a
+    /// stall. Zero switches the check off.
+    pub(crate) blocking: u64,
     pub(crate) max_spans: usize,
     pub(crate) max_logs: usize,
     pub(crate) record_logs: bool,
@@ -40,6 +50,11 @@ impl Settings {
                     .strip_prefix(prefix.as_str())
                     .is_some_and(|rest| rest.starts_with('/') || prefix.ends_with('/'))
         })
+    }
+
+    /// Whether a stretch on a thread of this many microseconds is a stall.
+    pub(crate) const fn stalls(&self, stretch: u64) -> bool {
+        self.blocking > 0 && stretch >= self.blocking
     }
 
     pub(crate) fn ignores_command(&self, name: &str) -> bool {
@@ -75,6 +90,8 @@ pub(crate) struct Batch {
     pub(crate) entries: Vec<Entry>,
     /// Figures per minute (seconds since the Unix epoch) and operation.
     pub(crate) figures: HashMap<(i64, Operation), Figures>,
+    /// What executions ran, per minute, kind of execution and operation.
+    pub(crate) edges: HashMap<(i64, Operation, Operation), Edge>,
     pub(crate) logs: Vec<PendingLog>,
     pub(crate) errors: HashMap<String, ErrorSeen>,
     pub(crate) dropped_entries: u64,
@@ -85,6 +102,7 @@ impl Batch {
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
             && self.figures.is_empty()
+            && self.edges.is_empty()
             && self.logs.is_empty()
             && self.errors.is_empty()
     }
@@ -94,6 +112,8 @@ impl Batch {
 #[derive(Debug)]
 pub(crate) struct Recorder {
     pub(crate) settings: Settings,
+    /// Executions that have ended and wait for a span under them to close.
+    pub(crate) lingering: super::layer::Lingering,
     pending: Mutex<Batch>,
     /// Counts ordinary executions, to keep an even share of them.
     seen: AtomicU64,
@@ -108,6 +128,7 @@ impl Recorder {
     pub(crate) fn new(settings: Settings) -> Self {
         Self {
             settings,
+            lingering: super::layer::Lingering::default(),
             pending: Mutex::new(Batch::default()),
             seen: AtomicU64::new(0),
         }
@@ -162,6 +183,9 @@ impl Recorder {
             duration: entry.duration,
             failed: entry.failed,
             client_error: entry.client_error,
+            own: entry.duration.saturating_sub(entry.breakdown.total()),
+            busy: entry.busy,
+            stalled: self.settings.stalls(entry.own_stall),
         };
 
         let mut pending = self.pending();
@@ -173,10 +197,25 @@ impl Recorder {
             .add(outcome, Some(&entry.breakdown));
 
         for (operation, figures) in children {
-            merge(
-                pending.figures.entry((minute, operation)).or_default(),
-                &figures,
-            );
+            let key = (minute, entry.operation.clone(), operation.clone());
+
+            if pending.edges.len() < MAX_EDGES || pending.edges.contains_key(&key) {
+                let repeated = operation.kind == Kind::Query && figures.count >= REPEATED;
+
+                pending.edges.entry(key).or_default().merge(&Edge {
+                    count: figures.count,
+                    duration_sum: figures.duration_sum,
+                    executions: 1,
+                    repeated_executions: u64::from(repeated),
+                    repeated_count: if repeated { figures.count } else { 0 },
+                });
+            }
+
+            pending
+                .figures
+                .entry((minute, operation))
+                .or_default()
+                .merge(&figures);
         }
 
         for error in &entry.errors {
@@ -232,28 +271,20 @@ impl Recorder {
     /// Put back the figures of a batch that could not be written, so a short outage of the
     /// database doesn't leave a hole in the charts. Single executions and log lines are not
     /// kept: they would only pile up.
-    pub(crate) fn give_back(&self, figures: HashMap<(i64, Operation), Figures>) {
+    pub(crate) fn give_back(
+        &self,
+        figures: impl IntoIterator<Item = ((i64, Operation), Figures)>,
+        edges: impl IntoIterator<Item = ((i64, Operation, Operation), Edge)>,
+    ) {
         let mut pending = self.pending();
 
         for (key, values) in figures {
-            merge(pending.figures.entry(key).or_default(), &values);
+            pending.figures.entry(key).or_default().merge(&values);
         }
-    }
-}
 
-fn merge(into: &mut Figures, from: &Figures) {
-    into.count += from.count;
-    into.failed += from.failed;
-    into.client_errors += from.client_errors;
-    into.duration_sum += from.duration_sum;
-    into.breakdown.query += from.breakdown.query;
-    into.breakdown.outgoing += from.breakdown.outgoing;
-    into.breakdown.cache += from.breakdown.cache;
-    into.breakdown.mail += from.breakdown.mail;
-    into.breakdown.spans += from.breakdown.spans;
-
-    for (total, more) in into.ranges.iter_mut().zip(from.ranges) {
-        *total += more;
+        for (key, values) in edges {
+            pending.edges.entry(key).or_default().merge(&values);
+        }
     }
 }
 
@@ -320,7 +351,7 @@ pub(crate) mod tests {
     use serde_json::Map;
 
     use super::*;
-    use crate::record::model::Breakdown;
+    use crate::record::model::{Breakdown, Edge};
 
     pub(crate) fn settings() -> Settings {
         Settings {
@@ -329,6 +360,7 @@ pub(crate) mod tests {
             release: None,
             sample_rate: 1.0,
             slow: 1_000_000,
+            blocking: 50_000,
             max_spans: 500,
             max_logs: 200,
             record_logs: true,
@@ -356,6 +388,10 @@ pub(crate) mod tests {
             logs: Vec::new(),
             errors: Vec::new(),
             breakdown: Breakdown::default(),
+            busy: 0,
+            stall: 0,
+            stall_span: None,
+            own_stall: 0,
         }
     }
 
@@ -382,8 +418,7 @@ pub(crate) mod tests {
         query.add(
             Outcome {
                 duration: 900,
-                failed: false,
-                client_error: false,
+                ..Outcome::default()
             },
             None,
         );
@@ -493,12 +528,153 @@ pub(crate) mod tests {
 
         let batch = recorder.take();
         recorder.record_entry(entry("GET /", 4_000, false), HashMap::new());
-        recorder.give_back(batch.figures);
+        recorder.give_back(batch.figures, batch.edges);
 
         let figures = recorder.take().figures;
         assert_eq!(
             figures.values().map(|figures| figures.count).sum::<u64>(),
             2
         );
+    }
+
+    fn query(name: &str, runs: u64, each: u64) -> (Operation, Figures) {
+        let mut figures = Figures::default();
+
+        for _ in 0..runs {
+            figures.add(
+                Outcome {
+                    duration: each,
+                    own: each,
+                    ..Outcome::default()
+                },
+                None,
+            );
+        }
+
+        (Operation::new(Kind::Query, name).keyed_by(name), figures)
+    }
+
+    #[test]
+    fn what_an_execution_ran_is_kept_as_edges() {
+        let recorder = Recorder::new(settings());
+        let route = Operation::new(Kind::Request, "GET /orders").with_method("GET");
+
+        // The first request runs one statement once and another one per row.
+        recorder.record_entry(
+            entry("GET /orders", 9_000, false),
+            HashMap::from([
+                query("select * from orders", 1, 400),
+                query("select * from items where order_id = ?", 12, 50),
+            ]),
+        );
+        // The second runs the per-row statement only four times: below what counts as repeated.
+        recorder.record_entry(
+            entry("GET /orders", 5_000, false),
+            HashMap::from([query("select * from items where order_id = ?", 4, 50)]),
+        );
+
+        let batch = recorder.take();
+        let edge = |statement: &str| {
+            batch
+                .edges
+                .iter()
+                .find(|((_, parent, child), _)| {
+                    *parent == route && child.key.as_deref() == Some(statement)
+                })
+                .map(|(_, edge)| *edge)
+                .unwrap()
+        };
+
+        assert_eq!(batch.edges.len(), 2);
+        assert_eq!(
+            edge("select * from orders"),
+            Edge {
+                count: 1,
+                duration_sum: 400,
+                executions: 1,
+                repeated_executions: 0,
+                repeated_count: 0,
+            }
+        );
+        assert_eq!(
+            edge("select * from items where order_id = ?"),
+            Edge {
+                count: 16,
+                duration_sum: 800,
+                executions: 2,
+                repeated_executions: 1,
+                repeated_count: 12,
+            }
+        );
+
+        // Edges that could not be written come back with the figures.
+        recorder.give_back(batch.figures, batch.edges);
+        let again = recorder.take();
+        assert_eq!(again.edges.len(), 2);
+        assert!(!again.is_empty());
+    }
+
+    #[test]
+    fn only_statements_count_as_repeated() {
+        let recorder = Recorder::new(settings());
+        let mut figures = Figures::default();
+
+        for _ in 0..30 {
+            figures.add(Outcome::default(), None);
+        }
+
+        recorder.record_entry(
+            entry("GET /", 1_000, false),
+            HashMap::from([(Operation::new(Kind::Cache, "cache.get"), figures)]),
+        );
+
+        let batch = recorder.take();
+        let edge = batch.edges.values().next().unwrap();
+        assert_eq!((edge.count, edge.repeated_executions), (30, 0));
+    }
+
+    #[test]
+    fn an_execution_knows_its_own_time_and_whether_it_stalled() {
+        let recorder = Recorder::new(settings());
+        let mut slow = entry("GET /report", 80_000, false);
+        slow.breakdown.add(Kind::Query, 30_000);
+        slow.busy = 61_000;
+        slow.stall = 55_000;
+        slow.own_stall = 55_000;
+        recorder.record_entry(slow, HashMap::new());
+
+        // A stretch in a function under the handler is the function's, not the handler's.
+        let mut under = entry("GET /report", 90_000, false);
+        under.busy = 70_000;
+        under.stall = 65_000;
+        under.stall_span = Some(3);
+        under.own_stall = 1_000;
+        recorder.record_entry(under, HashMap::new());
+
+        let mut quick = entry("GET /report", 20_000, false);
+        quick.busy = 900;
+        quick.stall = 49_999;
+        quick.own_stall = 49_999;
+        recorder.record_entry(quick, HashMap::new());
+
+        let batch = recorder.take();
+        let figures = batch.figures.values().next().unwrap();
+
+        assert_eq!(figures.count, 3);
+        assert_eq!(figures.own_sum, 50_000 + 90_000 + 20_000);
+        assert_eq!(figures.busy_sum, 61_900 + 70_000);
+        assert_eq!(figures.stalls, 1);
+    }
+
+    #[test]
+    fn stalls_can_be_switched_off() {
+        let off = Settings {
+            blocking: 0,
+            ..settings()
+        };
+
+        assert!(!off.stalls(10_000_000));
+        assert!(settings().stalls(50_000));
+        assert!(!settings().stalls(49_999));
     }
 }

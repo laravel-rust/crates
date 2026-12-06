@@ -8,7 +8,7 @@ use laravel::routing::Params;
 use serde_json::{Map, Value, json};
 
 use super::gate;
-use crate::record::histogram::{BOUNDS, RANGES};
+use crate::record::histogram::{BOUNDS, RANGES, range_of};
 use crate::record::ids::now_micros;
 use crate::record::model::{Breakdown, Kind, SpanRecord};
 use crate::store::Observe;
@@ -19,6 +19,10 @@ use crate::store::read::{
 
 /// How many operations a page of the list shows.
 const PER_PAGE: usize = 50;
+
+/// How many characters of a filter are used. Nothing that is looked for is longer, and a
+/// search term is matched against every row of the window.
+const SEARCH_LIMIT: usize = 200;
 
 /// What a view of the dashboard asks for. Every part is optional.
 #[laravel::query]
@@ -49,20 +53,47 @@ fn now() -> i64 {
 }
 
 impl View {
-    fn window(&self) -> Window {
+    pub(super) fn window(&self) -> Window {
         Window::resolve(self.range.as_deref(), self.from, self.to, now())
     }
 
     fn search(&self) -> Option<String> {
-        self.search
-            .as_deref()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
+        plain(self.search.as_deref())
     }
 }
 
-fn answer(value: Value) -> Response {
+/// A filter as it may go to the database: without the NUL characters PostgreSQL refuses,
+/// without the space around it, and no longer than anything it could match. `None` when
+/// nothing is left of it.
+fn plain(text: Option<&str>) -> Option<String> {
+    let text: String = text?
+        .chars()
+        .filter(|character| *character != '\0')
+        .collect();
+    let text: String = text.trim().chars().take(SEARCH_LIMIT).collect();
+
+    (!text.is_empty()).then_some(text)
+}
+
+/// What a filter on text found. Text that the tables cannot hold is in none of their rows:
+/// MySQL and MariaDB answer a comparison with it by an error, when a table is in an older
+/// character set than the text (1267), and that error means nothing was found.
+fn found<T: Default>(result: laravel::Result<T>, filtered: bool) -> laravel::Result<T> {
+    match result {
+        Err(error) if filtered && error.to_string().contains("Illegal mix of collations") => {
+            Ok(T::default())
+        }
+        other => other,
+    }
+}
+
+/// Whether text has the shape of an execution's identifier. One that hasn't names nothing,
+/// and need not be looked for.
+fn is_uid(text: &str) -> bool {
+    text.len() == 26 && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+pub(super) fn answer(value: Value) -> Response {
     Response::new(Json(value))
 }
 
@@ -71,7 +102,10 @@ fn problem(status: u16, message: &str) -> Response {
 }
 
 /// Stop a request that may not see the dashboard, or that comes before the tables exist.
-async fn refuse(observe: &Observe, request: Request) -> laravel::Result<Option<Response>> {
+pub(super) async fn refuse(
+    observe: &Observe,
+    request: Request,
+) -> laravel::Result<Option<Response>> {
     if !gate::admits(observe, request).await? {
         return Ok(Some(gate::refused()));
     }
@@ -79,33 +113,45 @@ async fn refuse(observe: &Observe, request: Request) -> laravel::Result<Option<R
     if !observe.has_tables().await {
         return Ok(Some(problem(
             503,
-            "The dashboard's tables are missing. Run your application's `migrate` command, then reload this page.",
+            "The dashboard's tables are missing, or older than this version of laravel-observe. Run your application's `migrate` command, then reload this page.",
         )));
     }
 
     Ok(None)
 }
 
-fn merge(into: &mut Value, more: Value) {
+pub(super) fn merge(into: &mut Value, more: Value) {
     if let (Value::Object(into), Value::Object(more)) = (into, more) {
         into.extend(more);
     }
 }
 
-fn window_json(window: &Window) -> Value {
+pub(super) fn window_json(window: &Window) -> Value {
     json!({ "from": window.from, "to": window.to, "slot": window.slot })
 }
 
 fn totals_json(sums: &Sums, longest: Option<u64>) -> Value {
+    // The slowest execution that was kept is a real duration, where a percentile is read
+    // from ranges. When it lies in the slowest range that has anything in it, no estimate
+    // read from that range goes past it: a median is never shown above the slowest.
+    let ceiling = longest.filter(|max| sums.top_range() == Some(range_of(*max)));
+    let estimate = |share| {
+        sums.percentile(share)
+            .map(|value| ceiling.map_or(value, |max| value.min(max)))
+    };
+
     json!({
         "count": sums.count,
         "failed": sums.failed,
         "client": sums.client_errors,
         "sum": sums.duration,
         "avg": sums.average(),
-        "p50": sums.percentile(0.5),
-        "p95": sums.percentile(0.95),
+        "p50": estimate(0.5),
+        "p95": estimate(0.95),
         "max": longest.or_else(|| sums.longest()),
+        "own": sums.own,
+        "busy": sums.busy,
+        "stalls": sums.stalls,
     })
 }
 
@@ -434,11 +480,12 @@ pub async fn operations(
     let mut rows = read::by_operation(&scope, &window).await?;
 
     if let Some(text) = view.search() {
-        let matching: std::collections::HashSet<i64> =
-            read::search_operations(application, kind, &text)
-                .await?
-                .into_iter()
-                .collect();
+        let matching: std::collections::HashSet<i64> = found(
+            read::search_operations(application, kind, &text).await,
+            true,
+        )?
+        .into_iter()
+        .collect();
         rows.retain(|(id, _, _)| matching.contains(id));
     }
 
@@ -567,7 +614,12 @@ pub async fn operation(
             "series": series_json(&window, &series),
             "distribution": distribution,
             "time": if kind.is_execution() { time_json(&series.totals) } else { json!([]) },
+            "blocking_ms": observe.config.blocking_ms,
         }),
+    );
+    merge(
+        &mut body,
+        super::findings::relations(&observe, &row, kind, &window).await?,
     );
 
     Ok(answer(body))
@@ -592,8 +644,8 @@ pub async fn entries(
         kind: view.kind.as_deref().and_then(Kind::parse),
         operation: view.operation,
         error: view.error,
-        trace: view.trace.clone().filter(|trace| !trace.is_empty()),
-        user: view.user.clone().filter(|user| !user.is_empty()),
+        trace: plain(view.trace.as_deref()),
+        user: plain(view.user.as_deref()),
         search: view.search(),
         failed: order == "failed" || view.failed == Some(true),
         longer_than: view.min.filter(|minimum| *minimum > 0),
@@ -605,7 +657,11 @@ pub async fn entries(
     } else {
         Order::Latest
     };
-    let rows = read::entries(observe.application(), window.as_ref(), &filter, order, 50).await?;
+    let filtered = filter.search.is_some() || filter.user.is_some() || filter.trace.is_some();
+    let rows = found(
+        read::entries(observe.application(), window.as_ref(), &filter, order, 50).await,
+        filtered,
+    )?;
 
     Ok(answer(
         json!({ "rows": rows.iter().map(entry_json).collect::<Vec<_>>() }),
@@ -627,7 +683,12 @@ pub async fn entry(
     }
 
     let application = observe.application();
-    let Some((row, detail)) = read::entry(application, &uid).await? else {
+    let found = if is_uid(&uid) {
+        read::entry(application, &uid).await?
+    } else {
+        None
+    };
+    let Some((row, detail)) = found else {
         return Ok(problem(
             404,
             "This execution was not found. Single executions are kept for a limited time.",
@@ -667,6 +728,14 @@ pub async fn entry(
         start: 0,
         duration: u64::try_from(row.duration).unwrap_or(0),
         failed: row.failed,
+        busy: u64::try_from(row.busy).unwrap_or(0),
+        // The execution's own longest stretch is only known when no span under it had a
+        // longer one.
+        stall: if detail.stall_span.is_none() {
+            u64::try_from(row.stall).unwrap_or(0)
+        } else {
+            0
+        },
         attrs: Map::new(),
     }];
     spans.extend(detail.spans);
@@ -714,6 +783,10 @@ pub async fn entry(
             "error": error,
             "attrs": detail.attrs,
             "spans": spans,
+            "busy": row.busy,
+            "stall": row.stall,
+            "stall_span": detail.stall_span,
+            "blocking_ms": observe.config.blocking_ms,
             "dropped_spans": detail.dropped_spans,
             "logs": logs,
             "related": related,
@@ -767,7 +840,11 @@ pub async fn errors(
         _ => Some("open"),
     };
 
-    let groups = read::errors(application, state, view.search().as_deref(), 200).await?;
+    let search = view.search();
+    let groups = found(
+        read::errors(application, state, search.as_deref(), 200).await,
+        search.is_some(),
+    )?;
     let summary = read::series(&scope, &window).await?;
     let seen: std::collections::HashMap<i64, Sums> = read::by_operation(&scope, &window)
         .await?
@@ -891,11 +968,23 @@ pub async fn update_error(
     Params(id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Response> {
-    let change: StateChange = request.parse()?;
+    // Read before the request is handed to the gate, answered after it: who may not come
+    // in learns nothing about what a change looks like.
+    let change = request.parse::<StateChange>();
 
     if let Some(stopped) = refuse(&observe, request).await? {
         return Ok(stopped);
     }
+
+    let change = match change {
+        Ok(change) => change,
+        // Laravel answers invalid input with a redirect back to a form. This is an API:
+        // the answer is JSON, whatever the caller says it accepts.
+        Err(error) if error.status().as_u16() == 422 => {
+            return Ok(problem(422, "Send `state`: open, resolved or ignored."));
+        }
+        Err(error) => return Err(error),
+    };
 
     if !matches!(change.state.as_str(), "open" | "resolved" | "ignored") {
         return Ok(problem(422, "An error can be open, resolved or ignored."));
@@ -927,12 +1016,15 @@ pub async fn logs(
     let filter = LogFilter {
         level: view.level.as_deref().and_then(level_number),
         search: view.search(),
-        entry: view.entry.clone().filter(|entry| !entry.is_empty()),
+        entry: plain(view.entry.as_deref()),
         before: view.before,
     };
     // The lines of one execution are shown whenever it ran.
     let within = filter.entry.is_none().then_some(&window);
-    let rows = read::logs(application, within, &filter, 200).await?;
+    let rows = found(
+        read::logs(application, within, &filter, 200).await,
+        filter.search.is_some() || filter.entry.is_some(),
+    )?;
 
     // How many lines of each level, slot by slot.
     let scope = Scope {
@@ -991,6 +1083,62 @@ pub async fn logs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_percentile_is_never_shown_above_the_slowest_execution_kept() {
+        let mut sums = Sums::default();
+        // One execution of 307.7 ms: alone in its range, it is placed in the range's middle.
+        sums.ranges[range_of(307_662)] = 1;
+        sums.count = 1;
+
+        assert_eq!(sums.percentile(0.5), Some(400_000));
+        assert_eq!(totals_json(&sums, Some(307_662))["p50"], 307_662);
+        assert_eq!(totals_json(&sums, Some(307_662))["p95"], 307_662);
+        assert_eq!(totals_json(&sums, Some(307_662))["max"], 307_662);
+
+        // Without the execution, or with one from another range (an older one that is still
+        // kept, say), the estimate stands.
+        assert_eq!(totals_json(&sums, None)["p50"], 400_000);
+        assert_eq!(totals_json(&sums, Some(90_000))["p50"], 400_000);
+    }
+
+    #[test]
+    fn filters_are_cleaned_before_they_go_to_the_database() {
+        assert_eq!(plain(Some("  taylor ")), Some("taylor".to_owned()));
+        assert_eq!(plain(Some("tay\0lor")), Some("taylor".to_owned()));
+        assert_eq!(plain(Some("\0")), None);
+        assert_eq!(plain(Some("   ")), None);
+        assert_eq!(plain(None), None);
+        assert_eq!(
+            plain(Some(&"é".repeat(500))).map(|text| text.chars().count()),
+            Some(SEARCH_LIMIT)
+        );
+    }
+
+    #[test]
+    fn a_filter_on_text_the_tables_cannot_hold_finds_nothing() {
+        let refused = || -> laravel::Result<Vec<i64>> {
+            Err(laravel::Error::msg(
+                "Illegal mix of collations (latin1_swedish_ci,IMPLICIT) and (utf8mb4_general_ci,COERCIBLE) for operation 'like'",
+            ))
+        };
+
+        assert_eq!(found(refused(), true).ok(), Some(Vec::new()));
+        // Without a filter the same error is a failure like any other.
+        assert!(found(refused(), false).is_err());
+        assert!(found::<Vec<i64>>(Err(laravel::Error::msg("database is locked")), true).is_err());
+        assert_eq!(found(Ok(vec![1]), true).ok(), Some(vec![1]));
+    }
+
+    #[test]
+    fn only_what_looks_like_an_execution_is_looked_up() {
+        assert!(is_uid("01M94W5B86RVVH31467FXJM0N8"));
+        assert!(!is_uid("01M94W5B86RVVH31467FXJM0N"));
+        assert!(!is_uid("01M94W5B86RVVH31467FXJM0N8A"));
+        assert!(!is_uid("01M94W5B86RVVH3146\u{0}7FXJM0N8"));
+        assert!(!is_uid("../../../../../../../meta"));
+        assert!(!is_uid(""));
+    }
 
     #[test]
     fn levels_have_names_and_numbers() {

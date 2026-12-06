@@ -11,8 +11,13 @@ use laravel::time::ToSpan;
 use laravel::view::Html;
 use serde_json::json;
 
+use super::shell::{STAMP, page_headers};
 use crate::record::ids;
 use crate::store::Observe;
+
+/// What the sign-in page may load and do: its own inline styles, the dashboard's icon, and
+/// a form sent back to the application.
+const FORM_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /// The cookie that remembers a visitor who signed in with the access token.
 const COOKIE: &str = "observe_access";
@@ -65,18 +70,26 @@ pub(crate) fn closed(observe: &Observe) -> Response {
         return Response::new(Redirect::to(format!("{}/login", observe.config.base())));
     }
 
-    Response::new(Html::raw(page(
-        "This dashboard is closed",
+    // An application that decides in code who may open the dashboard has said no to this
+    // visitor. Only an application that never decided gets told how to.
+    let body = if observe.config.gate().is_some() {
+        "<p>You don't have access to this dashboard. Sign in to the application with an account that may open it, then come back to this page.</p>"
+    } else {
         "<p>Outside the <code>local</code> environment the dashboard opens only for visitors the application lets in.</p>\
-         <p>Set <code>OBSERVE_TOKEN</code> to sign in with a secret, or call <code>allow</code> on <code>ObserveConfig</code> to decide in code who may open it.</p>",
-    )))
-    .with_status(403)
+         <p>Set <code>OBSERVE_TOKEN</code> to sign in with a secret, or call <code>allow</code> on <code>ObserveConfig</code> to decide in code who may open it.</p>"
+    };
+
+    Response::new(Html::raw(page(observe, "This dashboard is closed", body)))
+        .with_status(403)
+        .with_headers(page_headers(FORM_POLICY))
 }
 
-fn page(title: &str, body: &str) -> String {
+fn page(observe: &Observe, title: &str, body: &str) -> String {
+    let icon = format!("{}/assets/{STAMP}/favicon.svg", observe.config.base());
+
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <meta name=\"robots\" content=\"noindex, nofollow\"><title>{title} - Observe</title>\
+         <meta name=\"robots\" content=\"noindex, nofollow\"><title>{title} - Observe</title><link rel=\"icon\" href=\"{icon}\" type=\"image/svg+xml\">\
          <style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f7f5;color:#12231f;font:14px/1.5 system-ui,sans-serif}}\
          main{{max-width:26rem;margin:1.5rem;padding:1.5rem;background:#fff;border:1px solid #dae2de;border-radius:6px}}h1{{margin:0 0 .75rem;font-size:1.125rem}}\
          p{{margin:.5rem 0;color:#4a5954}}code{{font-size:.92em}}label{{display:block;margin:1rem 0 .25rem;font-weight:600}}\
@@ -97,6 +110,7 @@ fn form_page(observe: &Observe, wrong: bool) -> laravel::Result<String> {
     };
 
     Ok(page(
+        observe,
         "Sign in to Observe",
         &format!(
             "<form method=\"post\" action=\"{}/login\">{field}{note}\
@@ -118,7 +132,8 @@ pub async fn form(observe: Inject<Observe>) -> laravel::Result<Response> {
         return Ok(closed(&observe));
     }
 
-    Ok(Response::new(Html::raw(form_page(&observe, false)?)))
+    Ok(Response::new(Html::raw(form_page(&observe, false)?))
+        .with_headers(page_headers(FORM_POLICY)))
 }
 
 #[laravel::input]
@@ -140,7 +155,9 @@ pub async fn sign_in(observe: Inject<Observe>, request: Request) -> laravel::Res
     let given: SignIn = request.parse()?;
 
     if !given.token.is_some_and(|given| same(given.trim(), token)) {
-        return Ok(Response::new(Html::raw(form_page(&observe, true)?)).with_status(422));
+        return Ok(Response::new(Html::raw(form_page(&observe, true)?))
+            .with_status(422)
+            .with_headers(page_headers(FORM_POLICY)));
     }
 
     let cookie = Cookie::new(COOKIE, pass(token))

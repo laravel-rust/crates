@@ -64,6 +64,16 @@ pub struct ObserveConfig {
     /// Executions that take at least this many milliseconds are always kept.
     /// `OBSERVE_SLOW_MS`, 1000 by default.
     pub slow_after_ms: u64,
+    /// A statement is slow when 95% of its runs don't finish within this many milliseconds.
+    /// `OBSERVE_SLOW_QUERY_MS`, 100 by default.
+    pub slow_query_ms: u64,
+    /// A function is slow when 95% of its calls don't finish within this many milliseconds.
+    /// `OBSERVE_SLOW_FUNCTION_MS`, 100 by default.
+    pub slow_function_ms: u64,
+    /// Code that keeps a thread for this many milliseconds in one stretch, without yielding
+    /// to the runtime, is counted as blocking it. Zero switches the check off.
+    /// `OBSERVE_BLOCKING_MS`, 50 by default.
+    pub blocking_ms: u64,
     /// How often what was recorded is written to the database, in seconds.
     /// `OBSERVE_FLUSH_SECONDS`, 5 by default.
     pub flush_seconds: u64,
@@ -98,6 +108,9 @@ impl fmt::Debug for ObserveConfig {
             .field("token", &self.token.as_ref().map(|_| "[set]"))
             .field("sample_rate", &self.sample_rate)
             .field("slow_after_ms", &self.slow_after_ms)
+            .field("slow_query_ms", &self.slow_query_ms)
+            .field("slow_function_ms", &self.slow_function_ms)
+            .field("blocking_ms", &self.blocking_ms)
             .field("flush_seconds", &self.flush_seconds)
             .field("keep_days", &self.keep_days)
             .field("history_days", &self.history_days)
@@ -122,6 +135,9 @@ impl Default for ObserveConfig {
             token: None,
             sample_rate: 1.0,
             slow_after_ms: 1_000,
+            slow_query_ms: 100,
+            slow_function_ms: 100,
+            blocking_ms: 50,
             flush_seconds: 5,
             keep_days: 7,
             history_days: 90,
@@ -173,6 +189,15 @@ impl ObserveConfig {
                 .get("OBSERVE_SAMPLE_RATE")
                 .unwrap_or(defaults.sample_rate),
             slow_after_ms: env.get("OBSERVE_SLOW_MS").unwrap_or(defaults.slow_after_ms),
+            slow_query_ms: env
+                .get("OBSERVE_SLOW_QUERY_MS")
+                .unwrap_or(defaults.slow_query_ms),
+            slow_function_ms: env
+                .get("OBSERVE_SLOW_FUNCTION_MS")
+                .unwrap_or(defaults.slow_function_ms),
+            blocking_ms: env
+                .get("OBSERVE_BLOCKING_MS")
+                .unwrap_or(defaults.blocking_ms),
             flush_seconds: env
                 .get("OBSERVE_FLUSH_SECONDS")
                 .unwrap_or(defaults.flush_seconds),
@@ -282,6 +307,7 @@ impl ObserveConfig {
             release: self.release.clone(),
             sample_rate: self.sample_rate,
             slow: self.slow_after_ms.saturating_mul(1_000),
+            blocking: self.blocking_ms.saturating_mul(1_000),
             max_spans: self.max_spans,
             max_logs: self.max_logs,
             record_logs: self.record_logs,

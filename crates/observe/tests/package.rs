@@ -334,6 +334,41 @@ async fn a_failure_becomes_an_error_that_can_be_resolved(app: Application) -> la
         .await
         .assert_status(422);
 
+    // So is a change that says nothing, or the wrong kind of thing: with an answer in JSON,
+    // also for a caller that didn't ask for one, and never with a redirect to a form.
+    let nothing = app
+        .post(format!("/observe/api/errors/{id}"))
+        .header("Sec-Fetch-Site", "same-origin")
+        .await;
+    nothing.assert_status(422);
+    assert!(
+        nothing.text().contains("open, resolved or ignored"),
+        "{}",
+        nothing.text()
+    );
+
+    for body in [json!({ "state": 7 }), json!({ "state": null }), json!([])] {
+        app.post(format!("/observe/api/errors/{id}"))
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .await
+            .assert_status(422);
+    }
+
+    app.post(format!("/observe/api/errors/{id}"))
+        .header("Sec-Fetch-Site", "same-origin")
+        .header("Content-Type", "application/json")
+        .body("{ this is not JSON")
+        .await
+        .assert_status(400);
+
+    // Nothing of that changed it.
+    assert_eq!(
+        json_of(&app, "/observe/api/errors").await["rows"][0]["state"],
+        "open"
+    );
+
     Ok(())
 }
 

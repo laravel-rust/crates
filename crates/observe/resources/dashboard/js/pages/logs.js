@@ -2,7 +2,7 @@
 
 import { h, fill, icon } from '../core/dom.js';
 import { get } from '../core/api.js';
-import { href, live } from '../core/router.js';
+import { href, live, remember } from '../core/router.js';
 import { clockMillis, count, day, dayTime, plural } from '../core/format.js';
 import { rangeQuery, rangeWords } from '../core/state.js';
 import { timeBars } from '../charts/time.js';
@@ -50,6 +50,11 @@ export function logs({ outlet, shell, query }) {
   let typing = null;
   // Older lines stay on screen only while the filters and the window they were loaded for last.
   let olderFor = null;
+  // Whether the oldest line of that window is on screen, whether older lines are on their
+  // way, and whether the last attempt to fetch them failed.
+  let ended = false;
+  let fetching = false;
+  let failed = false;
   const key = () => `${state.level}|${state.search}|${rangeQuery()}`;
 
   const level = h('select', { 'aria-label': 'Level', onchange: (event) => ((state.level = event.target.value), reload()) }, LEVELS.map(([value, label]) => h('option', { value, selected: state.level === value }, label)));
@@ -77,21 +82,39 @@ export function logs({ outlet, shell, query }) {
             h('p', state.level || state.search ? 'Nothing matches the level and the filter.' : 'Lines your application logs at its log level appear here, tied to the request, job or command they were written in.'),
           ),
     );
-    older.hidden = !more;
-    fill(older, h('span', `Showing the latest ${plural(rows.length, 'line')}.`), h('button.btn', { type: 'button', onclick: loadOlder }, 'Load older lines'));
+    older.hidden = !more || !rows.length;
+    fill(
+      older,
+      h('span', failed ? { role: 'alert' } : {}, failed ? 'Older lines could not be loaded.' : `Showing the latest ${plural(rows.length, 'line')}.`),
+      h('button.btn', { type: 'button', disabled: fetching, onclick: loadOlder }, fetching ? 'Loading older lines' : failed ? 'Try again' : 'Load older lines'),
+    );
   }
 
   async function loadOlder() {
     const last = rows[rows.length - 1];
-    if (!last) return;
-    const data = await get('/logs', { level: state.level, search: state.search, before: last.id });
-    olderFor = key();
-    rows = rows.concat(data.rows);
-    draw(data.more);
+    if (!last || fetching) return;
+    const asked = key();
+    fetching = true;
+    failed = false;
+    draw(true);
+    try {
+      const data = await get('/logs', { level: state.level, search: state.search, before: last.id });
+      // The filters or the window changed meanwhile: these lines belong to another list.
+      if (asked !== key()) return;
+      olderFor = asked;
+      rows = rows.concat(data.rows.filter((row) => row.id < last.id));
+      ended = !data.more;
+    } catch {
+      failed = asked === key();
+    } finally {
+      fetching = false;
+      if (asked === key()) draw(!ended);
+    }
   }
 
   let stop = () => {};
   function reload() {
+    remember(state);
     stop();
     stop = live(
       outlet,
@@ -120,11 +143,14 @@ export function logs({ outlet, shell, query }) {
         if (olderFor === key()) {
           const oldest = data.rows.length ? data.rows[data.rows.length - 1].id : Infinity;
           rows = data.rows.concat(rows.filter((row) => row.id < oldest));
+          draw(!ended);
         } else {
           olderFor = null;
+          ended = false;
+          failed = false;
           rows = data.rows;
+          draw(data.more);
         }
-        draw(data.more || rows.length > data.rows.length);
       },
     );
   }

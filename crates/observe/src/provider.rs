@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
+use laravel::event::Event;
 use laravel::foundation::ServiceProvider;
+use laravel::schedule::events::ScheduledTaskFinished;
 use laravel::time::ToSpan;
 use tracing::level_filters::LevelFilter;
 use tracing::{Instrument, Level};
@@ -12,7 +14,7 @@ use tracing_subscriber::{Layer, Registry};
 
 use crate::ObserveConfig;
 use crate::record::buffer::Recorder;
-use crate::record::layer::{IDENTIFY_TARGET, INTERNAL_TARGET, ObserveLayer};
+use crate::record::layer::{ENDED_TARGET, IDENTIFY_TARGET, INTERNAL_TARGET, ObserveLayer};
 use crate::store::Observe;
 use crate::store::prune;
 use crate::store::write::flush;
@@ -85,6 +87,7 @@ where
                     | "laravel::queue"
                     | "laravel::view"
                     | IDENTIFY_TARGET
+                    | ENDED_TARGET
             )
     })
     .with_max_level_hint(LevelFilter::DEBUG);
@@ -141,6 +144,24 @@ impl ServiceProvider for ObserveServiceProvider {
 
         app.logging()
             .layer(layer(recorder, lines, inner_lines, true));
+
+        // Laravel's scheduler says that a task has finished to the application's listeners,
+        // and not in its log. The recorder hears it from here, from inside the task: without
+        // it a task is only over once its span has closed, which waits for every span under
+        // it.
+        app.events()
+            .listen(async |event: Event<ScheduledTaskFinished>| {
+                let result = &event.result;
+                let duration = std::time::Duration::from(result.duration);
+                let failed = result.error.is_some() || result.exit_code != Some(0);
+
+                tracing::debug!(
+                    target: ENDED_TARGET,
+                    duration_ms = duration.as_secs_f64() * 1_000.0,
+                    failed,
+                    "Scheduled task finished"
+                );
+            });
 
         app.ticks()
             .every(seconds.seconds(), flush_tick)

@@ -30,11 +30,37 @@ const STEPS = [MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE, 15 * MINUTE, 30 * MI
 
 /** Tick times on clean local-clock boundaries, and the step between them. */
 export function timeTicks(from, to, target = 6) {
-  const step = STEPS.find((candidate) => (to - from) / candidate <= target) || STEPS[STEPS.length - 1];
-  const offset = new Date(from).getTimezoneOffset() * MINUTE;
-  const first = Math.ceil((from - offset) / step) * step + offset;
   const ticks = [];
-  for (let t = first; t <= to; t += step) ticks.push(t);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return { ticks, step: STEPS[STEPS.length - 1] };
+  // Past the listed steps, whole weeks: as many as keep the number of ticks within the target.
+  const step = STEPS.find((candidate) => (to - from) / candidate <= target) || Math.ceil((to - from) / (7 * DAY) / target) * 7 * DAY;
+  const start = new Date(from);
+
+  if (step >= DAY) {
+    // Count days on the local calendar, so every tick is a local midnight, also in a
+    // window in which the clocks change.
+    const every = step / DAY;
+    let index = Math.ceil(Math.floor(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate()) / DAY) / every) * every;
+    for (let guard = 0; guard < 400; guard += 1, index += every) {
+      const day = new Date(index * DAY);
+      const t = new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()).getTime();
+      if (t > to) break;
+      if (t >= from) ticks.push(t);
+    }
+  } else if (step >= HOUR) {
+    // Whole hours are read off the local clock for the same reason.
+    const every = step / HOUR;
+    const hour = Math.floor(start.getHours() / every) * every;
+    for (let k = 0; k < 400; k += 1) {
+      const t = new Date(start.getFullYear(), start.getMonth(), start.getDate(), hour + k * every).getTime();
+      if (t > to) break;
+      if (t >= from && (!ticks.length || t > ticks[ticks.length - 1])) ticks.push(t);
+    }
+  } else {
+    const offset = start.getTimezoneOffset() * MINUTE;
+    const first = Math.ceil((from - offset) / step) * step + offset;
+    for (let t = first; t <= to && ticks.length < 400; t += step) ticks.push(t);
+  }
   return { ticks, step };
 }
 
@@ -52,9 +78,11 @@ export function timeLabel(t, step) {
 /** Duration ticks (microseconds) from zero to a clean value at or above `max`. */
 export function durationTicks(maxUs, target = 3) {
   const ladders = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000].map((ms) => ms * 1000);
+  if (!(maxUs > 0) || !Number.isFinite(maxUs)) return [0, ladders[0]];
   const rough = maxUs / target;
   const step = ladders.find((candidate) => candidate >= rough) || niceTicks(maxUs, target)[1];
-  const ticks = [];
-  for (let value = 0; value < maxUs + step * 0.999; value += step) ticks.push(value);
+  // The last tick is at or above the largest value, so nothing is drawn above the axis.
+  const ticks = [0];
+  while (ticks[ticks.length - 1] < maxUs && ticks.length < 12) ticks.push(ticks.length * step);
   return ticks;
 }

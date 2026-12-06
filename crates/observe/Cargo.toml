@@ -1,6 +1,6 @@
 [package]
 name = "laravel-observe"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-hosted observability for Laravel Rust: requests, jobs, commands, queries, errors, traces and logs, recorded with no code changes and shown in a dashboard your application serves"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "observability", "apm", "monitoring"]

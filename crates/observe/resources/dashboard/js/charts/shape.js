@@ -6,6 +6,13 @@ import { linear, niceTicks } from '../core/scale.js';
 import { count, duration, percent } from '../core/format.js';
 import { showTip, hideTip } from './tooltip.js';
 
+/** The ink of a label printed inside a fill: the `--on-…` token of a fill given as `var(--…)`. */
+function labelInk(part) {
+  const fallback = part.darkInk ? '#0b0b0b' : '#ffffff';
+  const token = /^var\(--([\w-]+)\)$/.exec(part.color || '');
+  return token ? `var(--on-${token[1]}, ${fallback})` : fallback;
+}
+
 /**
  * One whole split into parts, as a tall segmented bar with its legend.
  * `parts`: `[{ label, color, value, darkInk }]`. Parts at zero draw nothing.
@@ -30,7 +37,7 @@ export function segments(parts, format = duration) {
             'min-width': '3px',
             background: part.color,
             'border-radius': '4px',
-            color: part.darkInk ? '#0b0b0b' : '#ffffff',
+            color: labelInk(part),
             'font-size': 'var(--fs-12)',
             'font-weight': '600',
             'line-height': '28px',
@@ -119,6 +126,8 @@ export function distribution(container, { height = 150 } = {}) {
       svg.appendChild(s('line.gridline', { x1: 4, x2: width - 4, y1: gy, y2: gy }));
       svg.appendChild(s('text', { x: 6, y: gy - 4 }, count(tick)));
     }
+    // Where the figure of the top gridline ends: a mark's label on that line starts after it.
+    const figureEnd = 6 + count(yTicks[yTicks.length - 1]).length * 6.5 + 8;
     svg.appendChild(s('line.baseline', { x1: 4, x2: width - 4, y1: base + 0.5, y2: base + 0.5 }));
 
     // Position of a duration along the buckets, interpolated on a log scale inside its bucket.
@@ -158,22 +167,36 @@ export function distribution(container, { height = 150 } = {}) {
         svg.appendChild(bar);
       }
       const every = Math.ceil(shown.length / Math.max(2, Math.floor(width / 70)));
-      if (i % every === 0 || i === shown.length - 1) svg.appendChild(s('text', { x: 4 + (i + 1) * slotWidth, y: height - 5, 'text-anchor': i === shown.length - 1 ? 'end' : 'middle' }, duration(upper)));
+      const last = i === shown.length - 1;
+      // The last label ends at the chart's edge; one that would run into it, or out of the
+      // chart on the left, is left out.
+      const room = width - 4 - duration(shown[shown.length - 1][0]).length * 6 - 8;
+      const text = duration(upper);
+      const centre = 4 + (i + 1) * slotWidth;
+      const half = (text.length * 6) / 2;
+      const fits = last || (centre + half < room && centre - half >= 2);
+      if ((i % every === 0 && fits) || last) svg.appendChild(s('text', { x: centre, y: height - 5, 'text-anchor': last ? 'end' : 'middle' }, text));
     });
 
-    let lastLabelEnd = -Infinity;
+    // Two rows for the marks' labels. The first also holds the figure of the top gridline.
+    // A label goes on the first row it fits on; with no room on either it moves along the second.
+    const rows = [{ y: top - 6, end: figureEnd - 6 }, { y: top + 9, end: -Infinity }];
     for (const mark of [...marks].sort((a, b) => a.value - b.value)) {
       const x = Math.round(position(mark.value)) + 0.5;
       svg.appendChild(s('line', { x1: x, x2: x, y1: top - 4, y2: base, stroke: 'var(--ink)', 'stroke-width': 1 }));
       const text = `${mark.label} ${duration(mark.value)}`;
-      const anchorEnd = x > width - 120;
-      const start = anchorEnd ? x - 6 - text.length * 5.6 : x + 5;
-      // A label that would run into the one before it drops to a second row.
-      const clear = start > lastLabelEnd + 6;
+      const long = text.length * 5.6;
+      const anchorEnd = x > width - 120 && x - 6 - long > 0;
+      let start = anchorEnd ? x - 6 - long : x + 5;
+      let row = rows.find((candidate) => start > candidate.end + 6);
+      if (!row) {
+        row = rows[1];
+        start = Math.min(row.end + 6, Math.max(4, width - 4 - long));
+      }
+      row.end = start + long;
       svg.appendChild(
-        s('text', { x: anchorEnd ? x - 5 : x + 5, y: clear ? top - 6 : top + 8, 'text-anchor': anchorEnd ? 'end' : 'start', 'paint-order': 'stroke', stroke: 'var(--surface)', 'stroke-width': 4, 'stroke-linejoin': 'round', style: { fill: 'var(--ink)', 'font-weight': '600' } }, text),
+        s('text', { x: start, y: row.y, 'paint-order': 'stroke', stroke: 'var(--surface)', 'stroke-width': 4, 'stroke-linejoin': 'round', style: { fill: 'var(--ink)', 'font-weight': '600' } }, text),
       );
-      if (clear) lastLabelEnd = start + text.length * 5.6;
     }
     if (here !== undefined && here !== null) {
       const x = position(here);

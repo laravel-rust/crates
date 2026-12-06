@@ -2,7 +2,7 @@
 
 import { h, fill, icon } from '../core/dom.js';
 import { get } from '../core/api.js';
-import { href, live } from '../core/router.js';
+import { href, live, remember } from '../core/router.js';
 import { ago, count, dayTime, plural } from '../core/format.js';
 import { rangeWords } from '../core/state.js';
 import { spark, timeBars } from '../charts/time.js';
@@ -48,6 +48,7 @@ export function errors({ outlet, shell, query }) {
       states,
       STATES.map((item) => h('button', { type: 'button', 'aria-pressed': String(state.state === item.key), onclick: () => ((state.state = item.key), reload()) }, item.label)),
     );
+    remember({ state: state.state === 'open' ? null : state.state, search: state.search });
     stop();
     stop = live(
       outlet,

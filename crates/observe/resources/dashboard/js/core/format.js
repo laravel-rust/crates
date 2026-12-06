@@ -7,28 +7,44 @@ function trim(value, digits) {
 }
 
 /** 1,284 below ten thousand, then 12.9K, 4.2M, 1.1B. */
+/**
+ * An operation's name as two parts, its method and the rest, so the method can be shown apart:
+ * `GET /orders` gives `['GET', '/orders']`. A name that does not start with its method, such
+ * as one whose method was too long to keep whole, is shown as it is: `[null, name]`.
+ */
+export function methodAndName(method, name) {
+  return method && name.startsWith(`${method} `) ? [method, name.slice(method.length + 1)] : [null, name];
+}
+
 export function count(n) {
   if (n === null || n === undefined || Number.isNaN(n)) return '–';
   const abs = Math.abs(n);
   if (abs < 10_000) return integer.format(Math.round(n));
-  if (abs < 1_000_000) return `${trim(n / 1_000, abs < 100_000 ? 1 : 0)}K`;
-  if (abs < 1_000_000_000) return `${trim(n / 1_000_000, abs < 100_000_000 ? 1 : 0)}M`;
-  return `${trim(n / 1_000_000_000, 1)}B`;
+  // A figure that rounds up to a thousand of its unit moves to the next unit: 999,500 is 1M, not 1000K.
+  const units = [[1_000, 'K'], [1_000_000, 'M'], [1_000_000_000, 'B']];
+  for (const [size, letter] of units) {
+    const text = trim(n / size, abs / size < 100 ? 1 : 0);
+    if (Math.abs(Number(text)) < 1000 || letter === 'B') return `${text}${letter}`;
+  }
+  return String(n);
 }
 
 /** A duration in microseconds as a value and a unit, so the unit can be set smaller. */
 export function durationParts(us) {
   if (us === null || us === undefined || Number.isNaN(us)) return ['–', ''];
+  // Each limit is where the rounded figure reaches the next unit, so 999.6 ms reads 1 s and
+  // 119.6 s reads 2 min 0 s, never 1000 ms or 1 min 60 s.
   const ms = us / 1000;
   if (ms < 1) return [trim(ms, 2), 'ms'];
-  if (ms < 10) return [trim(ms, 1), 'ms'];
-  if (ms < 1000) return [String(Math.round(ms)), 'ms'];
+  if (ms < 9.95) return [trim(ms, 1), 'ms'];
+  if (ms < 999.5) return [String(Math.round(ms)), 'ms'];
   const sec = ms / 1000;
-  if (sec < 10) return [trim(sec, 2), 's'];
-  if (sec < 60) return [trim(sec, 1), 's'];
-  const min = sec / 60;
-  if (min < 60) return [`${Math.floor(min)} min ${Math.round(sec % 60)}`, 's'];
-  return [`${Math.floor(min / 60)} h ${Math.round(min % 60)}`, 'min'];
+  if (sec < 9.995) return [trim(sec, 2), 's'];
+  if (sec < 59.95) return [trim(sec, 1), 's'];
+  const whole = Math.round(sec);
+  if (whole < 3600) return [`${Math.floor(whole / 60)} min ${whole % 60}`, 's'];
+  const minutes = Math.round(sec / 60);
+  return [`${Math.floor(minutes / 60)} h ${minutes % 60}`, 'min'];
 }
 
 /** "212 ms", "1.24 s", "2 min 5 s". */

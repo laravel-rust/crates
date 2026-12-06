@@ -4,7 +4,7 @@
 import { h, fill, copyButton } from '../core/dom.js';
 import { get } from '../core/api.js';
 import { href, live } from '../core/router.js';
-import { clockMillis, dayTime, duration } from '../core/format.js';
+import { clockMillis, dayTime, duration, methodAndName } from '../core/format.js';
 import { waterfall } from '../charts/waterfall.js';
 import { KINDS, KIND_NOUNS, badge, facts, notice, outcomeBadge, panel } from '../ui/parts.js';
 import { entriesTable } from './operation.js';
@@ -33,6 +33,22 @@ function comparison(entry) {
   return `${verdict}, ${where}. The median is ${duration(typical.p50)} and 95% finish within ${duration(typical.p95)}.`;
 }
 
+/** What the runtime saw: how long the execution was on a thread, and where it kept one. */
+function threadFacts(entry) {
+  const facts = [];
+  if (entry.busy) facts.push(['On a thread', `${duration(entry.busy)} of ${duration(entry.duration)}`]);
+  if (entry.stall) {
+    const blocking = (entry.blocking_ms || 0) * 1000;
+    const span = entry.stall_span ? (entry.spans || []).find((item) => item.id === entry.stall_span) : null;
+    const where = span ? span.name : 'its own code';
+    facts.push([
+      'Longest stretch',
+      [blocking && entry.stall >= blocking ? [badge('critical', 'Blocked'), ' '] : null, `${duration(entry.stall)} on a thread without yielding, in ${where}`],
+    ]);
+  }
+  return facts;
+}
+
 function logLine(log, startedAt) {
   const level = LEVEL_STATE[log.level] ? badge(LEVEL_STATE[log.level], log.level.toLowerCase()) : h('span.tag', log.level.toLowerCase());
   const fields = Object.entries(log.fields || {});
@@ -47,14 +63,24 @@ function logLine(log, startedAt) {
 export function entry({ outlet, shell, params }) {
   shell.title([{ label: 'Traces', path: '/traces' }, { label: 'Loading' }]);
 
+  let fall = null;
+  let drawn = null;
+
   const stop = live(
     outlet,
     (signal) => get(`/entries/${encodeURIComponent(params.id)}`, {}, signal),
     (data) => {
+      // An execution that has ended rarely changes. Drawing it again only when it did
+      // leaves the reader's place, selection and open span alone.
+      const text = JSON.stringify(data);
+      if (text === drawn) return;
+      drawn = text;
+      const chosen = fall ? fall.selected() : null;
+      if (fall) fall.destroy();
       const meta = KINDS[data.kind] || KINDS.request;
       shell.title([
         { label: meta.title, path: meta.path },
-        { label: data.method ? data.name.slice(data.method.length + 1) : data.name, path: `${meta.path}/${data.operation_id}` },
+        { label: methodAndName(data.method, data.name)[1], path: `${meta.path}/${data.operation_id}` },
         { label: dayTime(data.started_at, true) },
       ]);
 
@@ -73,6 +99,7 @@ export function entry({ outlet, shell, params }) {
               ['User', data.user || 'Not signed in'],
               data.instance ? ['Instance', data.instance] : null,
               data.release ? ['Release', data.release] : null,
+              ...threadFacts(data),
               ['Trace', h('span', h('span.mono', data.trace_id), ' ', copyButton(data.trace_id, 'Copy'))],
               ...Object.entries(data.attrs || {})
                 .filter(([key]) => key !== 'context')
@@ -91,7 +118,7 @@ export function entry({ outlet, shell, params }) {
           })
         : null;
 
-      const fall = waterfall(data);
+      fall = waterfall(data, { selected: chosen });
       const dropped = data.dropped_spans ? ` ${data.dropped_spans} more are counted in the figures but not listed.` : '';
       const timeline = h(
         'section.panel',
@@ -111,5 +138,10 @@ export function entry({ outlet, shell, params }) {
     },
   );
 
-  return { destroy: stop };
+  return {
+    destroy() {
+      stop();
+      if (fall) fall.destroy();
+    },
+  };
 }

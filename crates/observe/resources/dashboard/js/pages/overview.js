@@ -53,6 +53,7 @@ export function overview({ outlet, shell }) {
   const busyHost = h('div');
   const timeHost = h('div');
   const errorsHost = h('div');
+  const findingsHost = h('div');
 
   fill(
     outlet,
@@ -63,8 +64,37 @@ export function overview({ outlet, shell }) {
       'div.cols',
       panel({ title: 'Slowest routes', note: 'By the time 95% of their requests finish within', body: slowHost }),
       panel({ title: 'Busiest routes', note: 'By number of requests', body: busyHost }),
-      h('div', { style: { display: 'grid', gap: '1.25rem' } }, panel({ title: 'Where request time goes', body: timeHost }), panel({ title: 'Open errors', body: errorsHost, flush: true })),
+      h(
+        'div',
+        { style: { display: 'grid', gap: '1.25rem' } },
+        panel({ title: 'Where request time goes', body: timeHost }),
+        panel({ title: 'What stands out', body: findingsHost, flush: true }),
+        panel({ title: 'Open errors', body: errorsHost, flush: true }),
+      ),
     ),
+  );
+
+  // Statements and functions that stand out in the window, with the way to them.
+  const stopFindings = live(
+    findingsHost,
+    (signal) => get('/findings', {}, signal),
+    (found) => {
+      const line = (path, text, tally) => h('a', { href: href(path) }, h('span', text), h('span.num', tally ? badge('warning', count(tally)) : h('span.muted', '0')));
+      const quiet = !found.queries.flagged && !found.functions.flagged;
+      fill(
+        findingsHost,
+        quiet
+          ? h('div.panel-body', badge('good', 'Nothing stands out'), h('p.muted', { style: { 'margin-top': '0.375rem' } }, 'No statement is slow, heavy or repeated, and no function is slow or keeps a thread.'))
+          : h(
+              'div.findings',
+              line('/slow-queries', 'Slow statements', found.queries.slow),
+              line('/slow-queries', 'Statements that take a large share of database time', found.queries.heavy),
+              line('/slow-queries', 'Statements run once per row', found.queries.repeated),
+              line('/functions', 'Slow functions and handlers', found.functions.slow),
+              line('/functions', 'Functions and handlers that block the runtime', found.functions.blocking),
+            ),
+      );
+    },
   );
 
   const stop = live(
@@ -108,6 +138,7 @@ export function overview({ outlet, shell }) {
   return {
     destroy() {
       stop();
+      stopFindings();
       volume.destroy();
       speed.destroy();
     },

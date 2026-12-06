@@ -28,8 +28,9 @@ function arrange(spans) {
 
 const HIDDEN_ATTRS = new Set(['db.query.text']);
 
-function detail(span, total) {
+function detail(span, total, blocking) {
   const statement = span.attrs && span.attrs['db.query.text'];
+  const blocked = blocking && span.stall >= blocking;
   const rest = Object.entries(span.attrs || {}).filter(([key]) => !HIDDEN_ATTRS.has(key));
   return h(
     'div.wf-detail',
@@ -38,6 +39,8 @@ function detail(span, total) {
       ['Started', `${duration(span.start)} into the execution`],
       ['Took', `${duration(span.duration)}, ${percent(total ? span.duration / total : 0)} of the whole`],
       span.childCount ? ['Own time', `${duration(span.own)} outside the ${span.childCount === 1 ? 'span' : `${span.childCount} spans`} it opened`] : null,
+      span.busy ? ['On a thread', span.busy >= span.duration * 0.95 ? `${duration(span.busy)}, nearly all of its time.` : `${duration(span.busy)}. The rest of the time it was waiting.`] : null,
+      span.stall ? ['Longest stretch', [blocked ? [badge('critical', 'Blocked'), ' '] : null, `${duration(span.stall)} of its own code on a thread without yielding`]] : null,
       ...rest.map(([key, value]) => [key, h('span.mono', String(value))]),
     ].filter(Boolean)),
     statement
@@ -49,9 +52,13 @@ function detail(span, total) {
 /**
  * Build the waterfall for an execution.
  * `entry`: `{ duration, spans: [{ id, parent, kind, name, start, duration, failed, attrs }], logs: [{ offset, span }] }`.
+ * `selected` is the id of the span whose details start open, as `selected()` of an earlier
+ * waterfall of the same execution returns it.
  */
-export function waterfall(entry) {
+export function waterfall(entry, { selected = null } = {}) {
   const total = Math.max(1, entry.duration);
+  // A stretch on a thread this long, in microseconds, held up the runtime.
+  const blocking = (entry.blocking_ms || 0) * 1000;
   const spans = arrange(entry.spans);
   const logsBySpan = new Map();
   for (const log of entry.logs || []) {
@@ -69,26 +76,45 @@ export function waterfall(entry) {
     h('span.wf-dur', 'Took'),
   );
 
+  // Round ticks that would run into each other, or into the end of the execution, are left
+  // out, at whatever width the waterfall is shown.
+  const ticksHost = axis.querySelector('.wf-ticks');
+  const prune = new ResizeObserver(() => {
+    const ticks = [...ticksHost.children];
+    for (const tick of ticks) tick.hidden = false;
+    const end = ticks[ticks.length - 1].getBoundingClientRect();
+    let edge = -Infinity;
+    for (const tick of ticks.slice(0, -1)) {
+      const box = tick.getBoundingClientRect();
+      tick.hidden = box.left < edge + 6 || box.right > end.left - 6;
+      if (!tick.hidden) edge = box.right;
+    }
+  });
+  prune.observe(ticksHost);
+
   const body = h('div');
   let open = null;
 
   for (const span of spans) {
     const color = KIND_COLORS[span.kind] || KIND_COLORS.other;
-    const left = Math.min(100, (span.start / total) * 100);
-    const width = Math.min(100 - left, (span.duration / total) * 100);
+    // A span may start before the execution or end after it: its bar stays on the track.
+    const left = Math.min(100, Math.max(0, (span.start / total) * 100));
+    const width = Math.max(0, Math.min(100 - left, (span.duration / total) * 100));
+    // At the very end there is no room for the bar's smallest width: it is set from the right.
+    const place = left > 99 ? { right: '0', width: `${Math.max(0, 100 - left)}%` } : { left: `${left}%`, width: `${width}%` };
     const row = h(
       'button.wf-row',
       { type: 'button', 'aria-expanded': 'false' },
-      h('span.wf-name', { style: { 'padding-left': `${span.depth * 14}px` } }, h('i.wf-kind', { style: { background: color } }), h('span', { title: span.name }, span.name), span.failed ? badge('critical', 'Failed') : null),
+      h('span.wf-name', { style: { 'padding-left': `${span.depth * 14}px` } }, h('i.wf-kind', { style: { background: color } }), h('span', { title: span.name }, span.name), span.failed ? badge('critical', 'Failed') : null, blocking && span.stall >= blocking ? badge('critical', 'Blocked') : null),
       h(
         'span.wf-track',
-        h('span.wf-bar', { dataset: { failed: String(Boolean(span.failed)) }, style: { left: `${left}%`, width: `${width}%`, background: color } }),
-        (logsBySpan.get(span.id) || []).map((log) => h('span.wf-log', { title: `Log line at ${duration(log.offset)}`, style: { left: `${Math.min(100, (log.offset / total) * 100)}%` } })),
+        h('span.wf-bar', { dataset: { failed: String(Boolean(span.failed)) }, style: { ...place, background: color } }),
+        (logsBySpan.get(span.id) || []).map((log) => h('span.wf-log', { title: `Log line at ${duration(log.offset)}`, style: { left: `min(calc(100% - 1px), ${Math.min(100, Math.max(0, (log.offset / total) * 100))}%)` } })),
       ),
       h('span.wf-dur.num', duration(span.duration)),
     );
     const slot = h('div', { hidden: true });
-    row.addEventListener('click', () => {
+    const toggle = () => {
       const expand = row.getAttribute('aria-expanded') !== 'true';
       if (open && open.row !== row) {
         open.row.setAttribute('aria-expanded', 'false');
@@ -96,11 +122,13 @@ export function waterfall(entry) {
       }
       row.setAttribute('aria-expanded', String(expand));
       slot.hidden = !expand;
-      if (expand && !slot.firstChild) fill(slot, detail(span, total));
-      open = expand ? { row, slot } : null;
-    });
+      if (expand && !slot.firstChild) fill(slot, detail(span, total, blocking));
+      open = expand ? { row, slot, id: span.id } : null;
+    };
+    row.addEventListener('click', toggle);
     body.appendChild(row);
     body.appendChild(slot);
+    if (selected !== null && span.id === selected) toggle();
   }
 
   const kinds = [...new Set(spans.map((span) => span.kind))];
@@ -110,5 +138,12 @@ export function waterfall(entry) {
     (entry.logs || []).length ? h('span.legend-item', h('i', { style: { width: '1px', height: '0.75rem', background: 'var(--ink)' } }), 'Log line') : null,
   );
 
-  return { node: h('div.wf', { style: { '--wf-step': `${step}%` } }, axis, body), legend, spans };
+  return {
+    node: h('div.wf', { style: { '--wf-step': `${step}%` } }, axis, body),
+    legend,
+    spans,
+    /** The id of the span whose details are open, or null. */
+    selected: () => (open ? open.id : null),
+    destroy: () => prune.disconnect(),
+  };
 }

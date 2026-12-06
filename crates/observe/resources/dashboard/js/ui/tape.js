@@ -67,7 +67,8 @@ export function tape(container) {
       if (!total) return;
       const barHeight = Math.max(1.5, (total / max) * (BARS - 6));
       const state = slotState(total, data.failed[i]);
-      const x = xScale(t) + (slotWidth - barWidth) / 2;
+      // The first and the last interval reach past the ends of the tape: their bars stay on it.
+      const x = Math.min(width - barWidth, Math.max(0, xScale(t) + (slotWidth - barWidth) / 2));
       svg.appendChild(s('rect.tape-bar', { x, y: base - barHeight, width: barWidth, height: barHeight, rx: barWidth >= 4 ? 1.5 : 0, 'data-state': state }));
       // A critical interval also carries a mark above its bar, so it does not rely on colour.
       if (state === 'critical') svg.appendChild(s('rect.tape-bar', { x: x + barWidth / 2 - 1.5, y: TOP - 2, width: 3, height: 3, transform: `rotate(45 ${x + barWidth / 2} ${TOP - 0.5})`, 'data-state': 'critical' }));

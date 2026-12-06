@@ -11,6 +11,8 @@ import { errors } from './pages/errors.js';
 import { error } from './pages/error.js';
 import { traces } from './pages/traces.js';
 import { logs } from './pages/logs.js';
+import { slowQueries } from './pages/slow-queries.js';
+import { functions } from './pages/functions.js';
 
 const frame = shell(document.getElementById('app'));
 const page = (view, extra = {}) => (args) => view({ ...args, ...extra, shell: frame });
@@ -25,5 +27,7 @@ route('/errors/:id', page(error));
 route('/traces', page(traces));
 route('/traces/:id', page(entry));
 route('/logs', page(logs));
+route('/slow-queries', page(slowQueries));
+route('/functions', page(functions));
 
 start(frame.outlet, frame.navigated);

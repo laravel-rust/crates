@@ -5,6 +5,7 @@
 //! email. This layer turns the first group into executions and the second into the spans
 //! inside them, without the application calling anything.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,7 +20,7 @@ use tracing_subscriber::registry::{LookupSpan, SpanRef};
 use super::buffer::Recorder;
 use super::ids;
 use super::model::{
-    Breakdown, Entry, ErrorRecord, Figures, Kind, LogLine, Operation, Outcome, SpanRecord,
+    Breakdown, Entry, ErrorRecord, Figures, Kind, LogLine, Operation, Outcome, SpanRecord, Timing,
 };
 use super::visit::{Collect, clip, float, number, text};
 
@@ -29,6 +30,73 @@ pub(crate) const INTERNAL_TARGET: &str = "laravel_observe::internal";
 
 /// The target of the event that names who is using the application.
 pub(crate) const IDENTIFY_TARGET: &str = "laravel_observe::identify";
+
+/// The target of the event that says the execution it is written in has ended, with
+/// `duration_ms` and `failed`. Laravel says so itself in its log for a request, a command and
+/// a job. For a scheduled task it only tells the application's listeners, and the package's
+/// listener passes it on with this.
+pub(crate) const ENDED_TARGET: &str = "laravel_observe::ended";
+
+/// The target of the spans opened with [`measure`](crate::measure), which carry their name
+/// and the place they were opened as fields.
+pub(crate) const MEASURE_TARGET: &str = "laravel_observe::measure";
+
+/// The hidden context value that carries a trace from an execution to the work it hands to
+/// another process. Laravel sends a context's values along with a queued job, so the job
+/// run finds here which trace it belongs to and which execution dispatched it.
+const TRACE_KEY: &str = "observe.trace";
+
+/// The hidden context value that marks the context a queue worker runs its jobs from. A
+/// job's span starts there, before the job has a context of its own, and what happens under
+/// the span in the worker's context says nothing about the job.
+const OUTSIDE_KEY: &str = "observe.outside";
+
+/// Stretches on a thread shorter than this many microseconds are not kept with a span:
+/// every span has them.
+const STALL_KEPT: u64 = 1_000;
+
+/// More spans inside one another than this are not timed. Something went wrong with the
+/// pairing of enters and exits by then.
+const MAX_FRAMES: usize = 128;
+
+/// One span that this thread is polling.
+struct Frame {
+    span: u64,
+    entered: Instant,
+    /// Microseconds that spans entered inside this poll have taken of it.
+    inside: u64,
+}
+
+thread_local! {
+    /// The spans this thread is inside right now, the outermost first. A future that is
+    /// instrumented with a span enters it for every poll and leaves it when the poll
+    /// returns, so the time between the two is time the span kept this thread.
+    static FRAMES: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What a span that is being polled right now has spent in this poll so far: all of it, and
+/// the part that was its own code.
+fn in_flight(span: &Id) -> (u64, u64) {
+    let span = span.into_u64();
+
+    FRAMES
+        .try_with(|frames| {
+            let frames = frames.borrow();
+            let Some(at) = frames.iter().position(|frame| frame.span == span) else {
+                return (0, 0);
+            };
+            let now = Instant::now();
+            let poll = micros(now.saturating_duration_since(frames[at].entered));
+            // What is entered inside it right now has not been added to it yet.
+            let inside = frames[at].inside
+                + frames.get(at + 1).map_or(0, |next| {
+                    micros(now.saturating_duration_since(next.entered))
+                });
+
+            (poll, poll.saturating_sub(inside))
+        })
+        .unwrap_or((0, 0))
+}
 
 /// Fields that repeat, under an OpenTelemetry name, what another field already says.
 const REPEATED_FIELDS: [&str; 15] = [
@@ -157,6 +225,17 @@ struct RootState {
     breakdown: Breakdown,
     logs: Vec<LogLine>,
     errors: Vec<ErrorRecord>,
+    /// The longest stretch a span under it kept a thread, and which span that was.
+    stall: u64,
+    stall_span: Option<u32>,
+    /// Whether the execution's context has yet to learn which trace this is.
+    untied: bool,
+    /// How many spans of drivers under it are still open.
+    pending: u32,
+    /// What its context shared when it ended, and how long it took: both are only known
+    /// at that moment and in that place.
+    shared: Map<String, Value>,
+    duration: Option<u64>,
 }
 
 /// A span inside an execution, or outside any.
@@ -231,6 +310,276 @@ fn micros(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
+/// The moment an execution that is not tied to its context yet is looked at.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moment {
+    /// Its span has just been made.
+    Created,
+    /// Something happens under its span.
+    Inside,
+}
+
+/// The trace and the execution a context carried along, when it is what an execution
+/// would have written there.
+fn carried(value: &str) -> Option<(String, String)> {
+    let (trace, parent) = value.split_once(':')?;
+    let sound = trace.len() == 32
+        && trace.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && parent.len() == 26
+        && parent.bytes().all(|byte| byte.is_ascii_alphanumeric());
+
+    sound.then(|| (trace.to_owned(), parent.to_owned()))
+}
+
+/// Whether spans of this kind are a driver's: made by Laravel around one piece of work, and
+/// closed as soon as that work is done, if sometimes from a thread of the driver's own.
+const fn is_prompt(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Query | Kind::Cache | Kind::Redis | Kind::Mail | Kind::Sms | Kind::Outgoing
+    )
+}
+
+/// A span that has closed, on its way into its execution.
+struct Closing {
+    index: u32,
+    parent: Option<u32>,
+    kind: Kind,
+    offset: u64,
+    /// Its duration without the spans under it.
+    own: u64,
+    failed: bool,
+    operation: Operation,
+    attrs: Map<String, Value>,
+    outcome: Outcome,
+    timing: Timing,
+}
+
+impl Closing {
+    fn add_to(self, state: &mut RootState) {
+        // An execution started inside another one counts itself.
+        if !self.kind.is_execution() {
+            state
+                .children
+                .entry(self.operation.clone())
+                .or_default()
+                .add(self.outcome, None);
+        }
+
+        state.breakdown.add(self.kind, self.own);
+
+        if self.timing.stall > state.stall {
+            state.stall = self.timing.stall;
+            // A span that isn't listed points at the nearest one above it that is.
+            state.stall_span = if self.index == 0 {
+                self.parent.filter(|parent| *parent != 0)
+            } else {
+                Some(self.index)
+            };
+        }
+
+        if self.index == 0 {
+            state.dropped_spans += 1;
+        } else {
+            state.spans.push(SpanRecord {
+                id: self.index,
+                parent: self.parent,
+                kind: self.kind,
+                name: self.operation.name,
+                start: self.offset,
+                duration: self.outcome.duration,
+                failed: self.failed,
+                busy: self.timing.busy,
+                stall: if self.timing.stall >= STALL_KEPT {
+                    self.timing.stall
+                } else {
+                    0
+                },
+                attrs: self.attrs,
+            });
+        }
+    }
+}
+
+/// An execution that has ended, with what it takes to record it.
+type Kept = (Box<RootState>, Ending, Timing);
+
+/// How long an execution that has ended waits for the spans of drivers under it, before it
+/// is recorded without them.
+pub(crate) const LINGER: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// How many executions wait at once. One more is recorded as it is.
+const MAX_LINGERING: usize = 2_000;
+
+/// What became of a span that closed after its execution ended.
+enum Settled {
+    /// The execution doesn't wait for anything.
+    Absent,
+    /// The span is with its execution, which waits for more.
+    Waiting,
+    /// The span was the last one its execution waited for.
+    Complete(Box<Kept>),
+}
+
+/// Executions that have ended while a driver's span under them was still open.
+#[derive(Default)]
+pub(crate) struct Lingering {
+    kept: std::sync::Mutex<HashMap<String, (Kept, Instant)>>,
+}
+
+impl std::fmt::Debug for Lingering {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Lingering")
+            .field("kept", &self.kept().len())
+            .finish()
+    }
+}
+
+impl Lingering {
+    fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Kept, Instant)>> {
+        // A panic while holding the lock leaves the map usable: every change is one insert
+        // or one removal.
+        self.kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Keep an execution until its spans have closed. Hands it back when too many wait.
+    fn keep(&self, state: Box<RootState>, ending: Ending, timing: Timing) -> Result<(), Kept> {
+        let mut kept = self.kept();
+
+        if kept.len() >= MAX_LINGERING {
+            return Err((state, ending, timing));
+        }
+
+        kept.insert(state.uid.clone(), ((state, ending, timing), Instant::now()));
+
+        Ok(())
+    }
+
+    /// Give a span that has closed to the execution that waits for it.
+    fn settle(&self, uid: &str, closing: &mut Option<Closing>) -> Settled {
+        let mut kept = self.kept();
+        let Some(((state, _, _), _)) = kept.get_mut(uid) else {
+            return Settled::Absent;
+        };
+
+        if let Some(closing) = closing.take() {
+            closing.add_to(state);
+        }
+
+        state.pending = state.pending.saturating_sub(1);
+
+        if state.pending > 0 {
+            return Settled::Waiting;
+        }
+
+        kept.remove(uid).map_or(Settled::Absent, |(kept, _)| {
+            Settled::Complete(Box::new(kept))
+        })
+    }
+
+    /// Record the executions that have waited long enough. Returns how many still wait.
+    pub(crate) fn release(&self, recorder: &Recorder) -> usize {
+        let (due, waiting) = {
+            let mut kept = self.kept();
+            let due: Vec<String> = kept
+                .iter()
+                .filter(|(_, (_, since))| since.elapsed() >= LINGER)
+                .map(|(uid, _)| uid.clone())
+                .collect();
+            let due: Vec<Kept> = due
+                .iter()
+                .filter_map(|uid| kept.remove(uid))
+                .map(|(kept, _)| kept)
+                .collect();
+
+            (due, kept.len())
+        };
+
+        for (state, ending, timing) in due {
+            conclude(recorder, *state, ending, timing);
+        }
+
+        waiting
+    }
+}
+
+/// Hand an execution that has ended to the recorder.
+fn conclude(recorder: &Recorder, mut state: RootState, ending: Ending, timing: Timing) {
+    let duration = state
+        .duration
+        .or(ending.duration)
+        .unwrap_or_else(|| micros(state.started.elapsed()));
+    let status = ending.status.or_else(|| {
+        number(&state.fields, "http.response.status_code").and_then(|code| u16::try_from(code).ok())
+    });
+    let exit_code = number(&state.fields, "process.exit.code");
+    let failed = ending.failed.unwrap_or(false)
+        || state.failed
+        || status.is_some_and(|code| code >= 500)
+        || exit_code.is_some_and(|code| code != 0);
+    let operation = execution_operation(state.kind, &state.fields, status);
+    let path = (state.kind == Kind::Request)
+        .then(|| text(&state.fields, "path"))
+        .flatten();
+    let shared = std::mem::take(&mut state.shared);
+    let user = state
+        .user
+        .take()
+        .or_else(|| USER_KEYS.iter().find_map(|key| text(&shared, key)));
+
+    let mut attrs: Map<String, Value> = state
+        .fields
+        .into_iter()
+        .filter(|(name, _)| {
+            !REPEATED_FIELDS.contains(&name.as_str())
+                && !matches!(name.as_str(), "method" | "path" | "route")
+        })
+        .collect();
+
+    if !shared.is_empty() {
+        attrs.insert("context".to_owned(), Value::Object(shared));
+    }
+
+    state.spans.sort_by_key(|span| (span.start, span.id));
+
+    // The longest stretch on a thread: in the execution's own code, or in a span under it.
+    let (stall, stall_span) = if timing.stall >= state.stall {
+        (timing.stall, None)
+    } else {
+        (state.stall, state.stall_span)
+    };
+
+    recorder.record_entry(
+        Entry {
+            uid: state.uid,
+            trace_id: state.trace_id,
+            parent_uid: state.parent_uid,
+            operation,
+            path,
+            status,
+            failed,
+            client_error: status.is_some_and(|code| (400..500).contains(&code)),
+            started_at: state.started_at,
+            duration,
+            user,
+            attrs,
+            spans: state.spans,
+            dropped_spans: state.dropped_spans,
+            logs: state.logs,
+            errors: state.errors,
+            breakdown: state.breakdown,
+            busy: timing.busy,
+            stall,
+            stall_span: stall_span.filter(|_| stall >= STALL_KEPT),
+            own_stall: timing.stall,
+        },
+        state.children,
+    );
+}
+
 /// How much of an execution is left out.
 enum Skip {
     Nothing,
@@ -256,7 +605,14 @@ struct Ending {
 
 impl<F> ObserveLayer<F> {
     /// Take a place in a live execution: a span identifier and the offset from its start.
-    fn join<S>(&self, context: &Context<'_, S>, root: &Id, at: Instant) -> Option<Joined>
+    /// `kind` is what takes the place, when it is a span that will close.
+    fn join<S>(
+        &self,
+        context: &Context<'_, S>,
+        root: &Id,
+        at: Instant,
+        kind: Option<Kind>,
+    ) -> Option<Joined>
     where
         S: Subscriber + for<'lookup> LookupSpan<'lookup>,
     {
@@ -265,6 +621,10 @@ impl<F> ObserveLayer<F> {
         let Root(Some(state)) = extensions.get_mut::<Root>()? else {
             return None;
         };
+
+        if kind.is_some_and(is_prompt) {
+            state.pending += 1;
+        }
 
         let index = if (state.issued as usize) < self.recorder.settings.max_spans {
             state.issued += 1;
@@ -298,6 +658,86 @@ impl<F> ObserveLayer<F> {
 
         if let Some(Root(Some(state))) = span.extensions_mut().get_mut::<Root>() {
             change(state);
+        }
+    }
+
+    /// Tie an execution to its context, so that the work it hands to another process stays
+    /// on its trace. Laravel sends a context's values along with a queued job: the context
+    /// is told which trace and which execution this is, and a job that finds those in its
+    /// own context joins that trace, under that execution.
+    ///
+    /// Where an execution's context starts is Laravel's choice, and it differs by kind:
+    ///
+    /// - A command and a scheduled task start their span inside their context, so the
+    ///   context is there when the span is made.
+    /// - A request starts its context inside its span. It is the only request context
+    ///   there can be under that span.
+    /// - A job starts its context inside its span too, and the span is made in the
+    ///   worker's context. That one is marked, to tell the two apart later.
+    fn tie<S>(context: &Context<'_, S>, root: &Id, moment: Moment)
+    where
+        S: Subscriber + for<'lookup> LookupSpan<'lookup>,
+    {
+        let Some(span) = context.span(root) else {
+            return;
+        };
+
+        let waiting = match span.extensions().get::<Root>() {
+            Some(Root(Some(state))) if state.untied => {
+                Some((state.kind, state.uid.clone(), state.trace_id.clone()))
+            }
+            _ => None,
+        };
+        let Some((kind, uid, own_trace)) = waiting else {
+            return;
+        };
+
+        // Nothing from here to the end of the function may run while the span's own data
+        // is held: reading and writing a context can log, and a log line looks at the span
+        // it is written in.
+        let Some(current) = laravel::context::Context::current() else {
+            return;
+        };
+
+        let from = match (kind, moment) {
+            (Kind::Command | Kind::Schedule, _) => None,
+            (Kind::Request, Moment::Inside) if current.is_request() => None,
+            (Kind::Job, Moment::Created) => {
+                if laravel::context::get_hidden::<bool>(OUTSIDE_KEY) != Some(true) {
+                    laravel::context::add_hidden(OUTSIDE_KEY, true);
+                }
+
+                return;
+            }
+            (Kind::Job, Moment::Inside) => {
+                if laravel::context::get_hidden::<bool>(OUTSIDE_KEY) == Some(true) {
+                    return;
+                }
+
+                laravel::context::get_hidden::<String>(TRACE_KEY)
+                    .as_deref()
+                    .and_then(carried)
+                    .filter(|(_, parent)| *parent != uid)
+            }
+            _ => return,
+        };
+        let trace = from.as_ref().map_or(own_trace, |(trace, _)| trace.clone());
+
+        laravel::context::add_hidden(TRACE_KEY, format!("{trace}:{uid}"));
+
+        let mut extensions = span.extensions_mut();
+
+        if let Some(Root(Some(state))) = extensions.get_mut::<Root>() {
+            state.untied = false;
+
+            if let Some((trace, parent)) = from {
+                state.trace_id = trace;
+                state.parent_uid = Some(parent);
+            }
+        }
+
+        if let Some(link) = extensions.get_mut::<Link>() {
+            link.trace_id = trace;
         }
     }
 
@@ -340,80 +780,56 @@ impl<F> ObserveLayer<F> {
             return;
         };
 
-        let state = match span.extensions_mut().get_mut::<Root>() {
-            Some(Root(state)) => state.take(),
-            None => None,
+        let (state, mut timing) = {
+            let mut extensions = span.extensions_mut();
+            let state = match extensions.get_mut::<Root>() {
+                Some(Root(state)) => state.take(),
+                None => None,
+            };
+
+            (
+                state,
+                extensions
+                    .get_mut::<Timing>()
+                    .map(|timing| *timing)
+                    .unwrap_or_default(),
+            )
         };
 
-        if let Some(state) = state {
-            self.record(*state, ending);
-        }
-    }
+        // Laravel says an execution has ended from inside it, so the poll that says so is
+        // still going on.
+        let (poll, own) = in_flight(root);
+        timing.busy += poll;
+        timing.stall = timing.stall.max(own);
 
-    fn record(&self, mut state: RootState, ending: Ending) {
-        let duration = ending
-            .duration
-            .unwrap_or_else(|| micros(state.started.elapsed()));
-        let status = ending.status.or_else(|| {
-            number(&state.fields, "http.response.status_code")
-                .and_then(|code| u16::try_from(code).ok())
-        });
-        let exit_code = number(&state.fields, "process.exit.code");
-        let failed = ending.failed.unwrap_or(false)
-            || state.failed
-            || status.is_some_and(|code| code >= 500)
-            || exit_code.is_some_and(|code| code != 0);
-        let operation = execution_operation(state.kind, &state.fields, status);
-        let path = (state.kind == Kind::Request)
-            .then(|| text(&state.fields, "path"))
-            .flatten();
+        let Some(mut state) = state else {
+            return;
+        };
 
-        // The context is where an application keeps who is signed in, when it keeps it at all.
-        let shared = laravel::context::Context::current()
+        // The context is where an application keeps who is signed in, when it keeps it at
+        // all. It is here now, and may be gone by the time the execution is recorded.
+        state.shared = laravel::context::Context::current()
             .map(|_| laravel::context::all())
             .unwrap_or_default();
-        let user = state
-            .user
-            .take()
-            .or_else(|| USER_KEYS.iter().find_map(|key| text(&shared, key)));
-
-        let mut attrs: Map<String, Value> = state
-            .fields
-            .into_iter()
-            .filter(|(name, _)| {
-                !REPEATED_FIELDS.contains(&name.as_str())
-                    && !matches!(name.as_str(), "method" | "path" | "route")
-            })
-            .collect();
-
-        if !shared.is_empty() {
-            attrs.insert("context".to_owned(), Value::Object(shared));
-        }
-
-        state.spans.sort_by_key(|span| (span.start, span.id));
-
-        self.recorder.record_entry(
-            Entry {
-                uid: state.uid,
-                trace_id: state.trace_id,
-                parent_uid: state.parent_uid,
-                operation,
-                path,
-                status,
-                failed,
-                client_error: status.is_some_and(|code| (400..500).contains(&code)),
-                started_at: state.started_at,
-                duration,
-                user,
-                attrs,
-                spans: state.spans,
-                dropped_spans: state.dropped_spans,
-                logs: state.logs,
-                errors: state.errors,
-                breakdown: state.breakdown,
-            },
-            state.children,
+        state.duration = Some(
+            ending
+                .duration
+                .unwrap_or_else(|| micros(state.started.elapsed())),
         );
+
+        // A driver that does its work on a thread of its own, as SQLite's does, lets go of
+        // a statement's span a moment after the statement has answered. An execution that
+        // ends in that moment waits for the span, so that it is recorded with everything
+        // that happened in it.
+        let kept = if state.pending > 0 {
+            self.recorder.lingering.keep(state, ending, timing)
+        } else {
+            Err((state, ending, timing))
+        };
+
+        if let Err((state, ending, timing)) = kept {
+            conclude(&self.recorder, *state, ending, timing);
+        }
     }
 
     /// A span inside an execution has closed.
@@ -423,10 +839,24 @@ impl<F> ObserveLayer<F> {
     {
         let duration = micros(child.started.elapsed());
         let (operation, attrs) = describe(child.kind, span.metadata(), &child.fields);
+        // Only the application's own code is judged by how long it keeps a thread. A database
+        // driver, a mail transport or an HTTP client may do its work on a thread of its own,
+        // inside the span: that is the thread doing its job, not the runtime being held up.
+        let timing = if matches!(child.kind, Kind::Span | Kind::Step) {
+            span.extensions()
+                .get::<Timing>()
+                .copied()
+                .unwrap_or_default()
+        } else {
+            Timing::default()
+        };
         let outcome = Outcome {
             duration,
             failed: child.failed,
             client_error: false,
+            own: duration.saturating_sub(child.children),
+            busy: timing.busy,
+            stalled: self.recorder.settings.stalls(timing.stall),
         };
 
         // The span above learns how long this one took, to know its own share.
@@ -436,38 +866,54 @@ impl<F> ObserveLayer<F> {
             above.children += duration;
         }
 
-        if let Some(root) = child.root.as_ref().and_then(|root| context.span(root))
-            && let Some(Root(Some(state))) = root.extensions_mut().get_mut::<Root>()
+        let prompt = is_prompt(child.kind);
+        let root = child.root.as_ref().and_then(|root| context.span(root));
+        let mut closing = Some(Closing {
+            index: child.index,
+            parent: child.parent,
+            kind: child.kind,
+            offset: child.offset,
+            own: duration.saturating_sub(child.children),
+            failed: child.failed,
+            operation: operation.clone(),
+            attrs,
+            outcome,
+            timing,
+        });
+
+        if let Some(root) = &root {
+            let mut extensions = root.extensions_mut();
+
+            if let Some(Root(Some(state))) = extensions.get_mut::<Root>() {
+                if let Some(closing) = closing.take() {
+                    closing.add_to(state);
+                }
+
+                if prompt {
+                    state.pending = state.pending.saturating_sub(1);
+                }
+
+                return;
+            }
+        }
+
+        // The execution has ended. When it waits for this span, the span still goes where it
+        // belongs, and the execution is recorded once the last one it waits for is there.
+        if prompt
+            && let Some(uid) = root
+                .as_ref()
+                .and_then(|root| root.extensions().get::<Link>().map(|link| link.uid.clone()))
         {
-            // An execution started inside another one counts itself.
-            if !child.kind.is_execution() {
-                state
-                    .children
-                    .entry(operation.clone())
-                    .or_default()
-                    .add(outcome, None);
+            match self.recorder.lingering.settle(&uid, &mut closing) {
+                Settled::Absent => {}
+                Settled::Waiting => return,
+                Settled::Complete(kept) => {
+                    let (state, ending, timing) = *kept;
+                    conclude(&self.recorder, *state, ending, timing);
+
+                    return;
+                }
             }
-
-            state
-                .breakdown
-                .add(child.kind, duration.saturating_sub(child.children));
-
-            if child.index == 0 {
-                state.dropped_spans += 1;
-            } else {
-                state.spans.push(SpanRecord {
-                    id: child.index,
-                    parent: child.parent,
-                    kind: child.kind,
-                    name: operation.name,
-                    start: child.offset,
-                    duration,
-                    failed: child.failed,
-                    attrs,
-                });
-            }
-
-            return;
         }
 
         // A span that outlived its execution still belongs in the figures. One that never
@@ -612,17 +1058,39 @@ fn describe(
                 .take(24)
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect();
-            attrs.insert("code.module".to_owned(), Value::from(metadata.target()));
+            // A span opened with `measure` says its own name and where it was opened.
+            if metadata.target() == MEASURE_TARGET {
+                attrs.remove("name");
+                let name = text(fields, "name").unwrap_or_else(|| "measure".to_owned());
+                let operation =
+                    Operation::new(kind, name.clone()).keyed_by(format!("measure::{name}"));
 
-            if let (Some(file), Some(line)) = (metadata.file(), metadata.line()) {
-                attrs.insert(
-                    "code.location".to_owned(),
-                    Value::from(format!("{file}:{line}")),
-                );
+                return match text(fields, "code.location") {
+                    Some(location) => (operation.with_detail(format!("\n{location}")), attrs),
+                    None => (operation, attrs),
+                };
             }
 
+            let module = metadata.target();
+            let location = match (metadata.file(), metadata.line()) {
+                (Some(file), Some(line)) => Some(format!("{file}:{line}")),
+                _ => None,
+            };
+            attrs.insert("code.module".to_owned(), Value::from(module));
+
+            if let Some(location) = &location {
+                attrs.insert("code.location".to_owned(), Value::from(location.as_str()));
+            }
+
+            // Two functions of one name in two modules are two operations. The detail is the
+            // module, and on a second line the place in the source.
             (
-                Operation::new(kind, metadata.name()).with_detail(metadata.target()),
+                Operation::new(kind, metadata.name())
+                    .with_detail(match &location {
+                        Some(location) => format!("{module}\n{location}"),
+                        None => module.to_owned(),
+                    })
+                    .keyed_by(format!("{module}::{}", metadata.name())),
                 attrs,
             )
         }
@@ -772,6 +1240,12 @@ where
             return;
         }
 
+        // The first thing that happens under an execution is the moment to tie it to its
+        // context: before anything else here looks at which trace it is on.
+        if let Scope::Live { root, .. } = &above {
+            Self::tie(&context, root, Moment::Inside);
+        }
+
         let mut collect = Collect::default();
         attributes.record(&mut collect);
         let fields = collect.fields;
@@ -782,7 +1256,7 @@ where
         let place = |kind: Kind, fields: Map<String, Value>| -> Child {
             let joined = match &above {
                 Scope::Live { root, parent } => self
-                    .join(&context, root, started)
+                    .join(&context, root, started, Some(kind))
                     .map(|joined| (root.clone(), *parent, joined)),
                 _ => None,
             };
@@ -818,7 +1292,9 @@ where
         match class {
             Class::Ignore => {}
             Class::Part(kind) => {
-                span.extensions_mut().insert(place(kind, fields));
+                let mut extensions = span.extensions_mut();
+                extensions.insert(Timing::default());
+                extensions.insert(place(kind, fields));
             }
             Class::Execution(kind) => {
                 match self.skips(kind, &fields) {
@@ -845,6 +1321,14 @@ where
                         .map_or_else(ids::trace_id, |link| link.trace_id.clone()),
                 };
 
+                // An execution that hands work to another process says so through its
+                // context. One that started inside another execution shares that one's
+                // context, and leaves it alone; a scheduled task always has its own.
+                let untied = match kind {
+                    Kind::Request | Kind::Command | Kind::Job => from.is_none(),
+                    Kind::Schedule => true,
+                    _ => false,
+                };
                 let state = RootState {
                     uid: link.uid.clone(),
                     trace_id: link.trace_id.clone(),
@@ -862,14 +1346,27 @@ where
                     breakdown: Breakdown::default(),
                     logs: Vec::new(),
                     errors: Vec::new(),
+                    stall: 0,
+                    stall_span: None,
+                    untied,
+                    pending: 0,
+                    shared: Map::new(),
+                    duration: None,
                 };
 
-                let mut extensions = span.extensions_mut();
-                extensions.insert(link);
-                extensions.insert(Root(Some(Box::new(state))));
+                {
+                    let mut extensions = span.extensions_mut();
+                    extensions.insert(link);
+                    extensions.insert(Timing::default());
+                    extensions.insert(Root(Some(Box::new(state))));
 
-                if let Some(child) = inside.filter(|child| child.root.is_some()) {
-                    extensions.insert(child);
+                    if let Some(child) = inside.filter(|child| child.root.is_some()) {
+                        extensions.insert(child);
+                    }
+                }
+
+                if untied {
+                    Self::tie(&context, id, Moment::Created);
                 }
             }
         }
@@ -899,9 +1396,20 @@ where
             child.fields.extend(collect.fields.clone());
         }
 
-        if let Some(Root(Some(state))) = extensions.get_mut::<Root>() {
-            state.failed |= failed;
-            state.fields.extend(collect.fields);
+        let untied = match extensions.get_mut::<Root>() {
+            Some(Root(Some(state))) => {
+                state.failed |= failed;
+                state.fields.extend(collect.fields);
+                state.untied
+            }
+            _ => false,
+        };
+        drop(extensions);
+
+        // Laravel records a request's route on its span from inside the request: the first
+        // moment, for a request, at which its context is there to be tied.
+        if untied {
+            Self::tie(&context, id, Moment::Inside);
         }
     }
 
@@ -930,6 +1438,10 @@ where
             Scope::Live { root, parent } => Some((root, *parent)),
             _ => None,
         };
+
+        if let Some((root, _)) = live {
+            Self::tie(&context, root, Moment::Inside);
+        }
 
         if target == IDENTIFY_TARGET {
             if let Some((root, _)) = live {
@@ -1012,17 +1524,32 @@ where
 
                 return;
             }
+            ENDED_TARGET => {
+                if let Some((root, _)) = live {
+                    self.finish(
+                        &context,
+                        root,
+                        Ending {
+                            duration: seconds(&fields),
+                            status: None,
+                            failed: fields.get("failed").and_then(Value::as_bool),
+                        },
+                    );
+                }
+
+                return;
+            }
             "laravel::view" if message == "View rendered" => {
                 if let (Some((root, parent)), Some(duration)) = (live, seconds(&fields)) {
                     let name = text(&fields, "view").unwrap_or_else(|| "view".to_owned());
 
-                    if let Some(joined) = self.join(&context, root, Instant::now()) {
+                    if let Some(joined) = self.join(&context, root, Instant::now(), None) {
                         Self::with_root(&context, root, |state| {
                             let operation = Operation::new(Kind::View, name.clone());
                             let outcome = Outcome {
                                 duration,
-                                failed: false,
-                                client_error: false,
+                                own: duration,
+                                ..Outcome::default()
                             };
 
                             state
@@ -1043,6 +1570,8 @@ where
                                     start: joined.offset.saturating_sub(duration),
                                     duration,
                                     failed: false,
+                                    busy: 0,
+                                    stall: 0,
                                     attrs: Map::new(),
                                 });
                             }
@@ -1128,6 +1657,57 @@ where
         self.recorder.record_log(line);
     }
 
+    fn on_enter(&self, id: &Id, _context: Context<'_, S>) {
+        let _ = FRAMES.try_with(|frames| {
+            let mut frames = frames.borrow_mut();
+
+            if frames.len() < MAX_FRAMES {
+                frames.push(Frame {
+                    span: id.into_u64(),
+                    entered: Instant::now(),
+                    inside: 0,
+                });
+            }
+        });
+    }
+
+    fn on_exit(&self, id: &Id, context: Context<'_, S>) {
+        let span = id.into_u64();
+        let left = FRAMES
+            .try_with(|frames| {
+                let mut frames = frames.borrow_mut();
+                // This span's frame is the last one, unless an exit went missing above it.
+                let at = frames.iter().rposition(|frame| frame.span == span)?;
+                frames.truncate(at + 1);
+                let frame = frames.pop()?;
+                let poll = micros(frame.entered.elapsed());
+
+                match frames.last_mut() {
+                    // Entered again inside itself: one stretch of the same span, which the
+                    // outer frame counts.
+                    Some(above) if above.span == span => {
+                        above.inside += frame.inside;
+                        None
+                    }
+                    Some(above) => {
+                        above.inside += poll;
+                        Some((poll, poll.saturating_sub(frame.inside)))
+                    }
+                    None => Some((poll, poll.saturating_sub(frame.inside))),
+                }
+            })
+            .ok()
+            .flatten();
+
+        if let Some((poll, own)) = left
+            && let Some(span) = context.span(id)
+            && let Some(timing) = span.extensions_mut().get_mut::<Timing>()
+        {
+            timing.busy += poll;
+            timing.stall = timing.stall.max(own);
+        }
+    }
+
     fn on_close(&self, id: Id, context: Context<'_, S>) {
         let Some(span) = context.span(&id) else {
             return;
@@ -1143,12 +1723,22 @@ where
             let state = extensions
                 .get_mut::<Root>()
                 .and_then(|Root(state)| state.take());
+            let timing = extensions
+                .get_mut::<Timing>()
+                .map(|timing| *timing)
+                .unwrap_or_default();
 
-            (extensions.remove::<Child>(), state)
+            (
+                extensions.remove::<Child>(),
+                state.map(|state| (state, timing)),
+            )
         };
 
-        if let Some(state) = state {
-            self.record(*state, Ending::default());
+        if let Some((mut state, timing)) = state {
+            state.shared = laravel::context::Context::current()
+                .map(|_| laravel::context::all())
+                .unwrap_or_default();
+            conclude(&self.recorder, *state, Ending::default(), timing);
         }
 
         if let Some(child) = child {

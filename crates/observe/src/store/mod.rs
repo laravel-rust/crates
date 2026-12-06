@@ -2,7 +2,7 @@
 //! clearing out what is too old.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,12 @@ use crate::record::buffer::Recorder;
 
 pub(crate) mod prune;
 pub(crate) mod read;
+pub(crate) mod schema;
 pub(crate) mod write;
+
+/// The table the newest migration creates. Finding it means every migration of this version
+/// has run; an application that updated the package and has not migrated yet lacks it.
+pub(crate) const NEWEST_TABLE: &str = "observe_edges";
 
 /// How long to wait before looking for the tables again when they were missing.
 const RECHECK: Duration = Duration::from_secs(30);
@@ -34,6 +39,10 @@ pub(crate) struct Observe {
     tables: AtomicBool,
     looked: Mutex<Option<Instant>>,
     warned: Mutex<Option<Instant>>,
+    /// What the database said about the application's tables, for a while.
+    schema: Mutex<schema::Known>,
+    /// How much of a text the package's tables turned out to hold: see [`write::Fit`].
+    fit: AtomicU8,
 }
 
 impl Observe {
@@ -45,7 +54,41 @@ impl Observe {
             tables: AtomicBool::new(false),
             looked: Mutex::new(None),
             warned: Mutex::new(None),
+            schema: Mutex::new(schema::Known::default()),
+            fit: AtomicU8::new(0),
         }
+    }
+
+    /// What of a text is written as it is.
+    pub(crate) fn fit(&self) -> write::Fit {
+        match self.fit.load(Ordering::Relaxed) {
+            0 => write::Fit::Everything,
+            1 => write::Fit::Plane,
+            _ => write::Fit::Ascii,
+        }
+    }
+
+    /// Write less of a text as it is from now on, after the database refused characters.
+    /// Says whether there was less to go to.
+    pub(crate) fn narrow(&self) -> bool {
+        let narrowed = self
+            .fit
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |level| {
+                (level < 2).then_some(level + 1)
+            })
+            .is_ok();
+
+        if narrowed {
+            // Said every time: it happens twice in the life of a process at most.
+            tracing::warn!(
+                target: "laravel_observe",
+                "The database refused characters outside the character set of the observe_* \
+                 tables. laravel-observe writes `?` in their place from now on. To keep them, \
+                 convert the tables to utf8mb4 (or the database to UTF-8)."
+            );
+        }
+
+        narrowed
     }
 
     pub(crate) fn application(&self) -> &str {
@@ -72,7 +115,7 @@ impl Observe {
         let found = match laravel::db::default_connection() {
             Ok(connection) => connection
                 .schema()
-                .has_table("observe_rollups")
+                .has_table(NEWEST_TABLE)
                 .await
                 .unwrap_or(false),
             Err(_) => false,
@@ -81,7 +124,7 @@ impl Observe {
         if found {
             self.tables.store(true, Ordering::Relaxed);
         } else {
-            self.warn("laravel-observe is not recording: its tables are missing. Run your application's `migrate` command to create them.");
+            self.warn("laravel-observe is not recording: its tables are missing or older than this version of the package. Run your application's `migrate` command to create them.");
         }
 
         found

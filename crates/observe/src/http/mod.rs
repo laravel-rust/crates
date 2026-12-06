@@ -6,6 +6,7 @@ use laravel::http::middleware::Throttle;
 use crate::ObserveConfig;
 
 pub(crate) mod api;
+pub(crate) mod findings;
 pub(crate) mod gate;
 pub(crate) mod shell;
 
@@ -39,6 +40,9 @@ pub(crate) fn register(app: &mut Registrar, config: &ObserveConfig) {
         route.get(&at("/api/errors/{error}"), api::error);
         route.post(&at("/api/errors/{error}"), api::update_error);
         route.get(&at("/api/logs"), api::logs);
+        route.get(&at("/api/findings"), findings::findings);
+        route.get(&at("/api/slow-queries"), findings::slow_queries);
+        route.get(&at("/api/functions"), findings::functions);
 
         // Every other address under the path is a page of the dashboard, which finds its
         // own way from the address once it has loaded.

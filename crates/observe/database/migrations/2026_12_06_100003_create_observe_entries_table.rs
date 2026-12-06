@@ -4,6 +4,8 @@ use laravel::db::AnyTransaction;
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("observe_entries", |table| {
+            // Any language fits, whatever the database's default (a MySQL and MariaDB setting).
+            table.charset("utf8mb4");
             table.id();
             table.string("uid").length(26).unique();
             table.string("trace_id").length(32).index();
@@ -35,6 +37,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     // What an execution did, kept apart so that lists of executions stay narrow.
     tx.schema()
         .create("observe_entry_details", |table| {
+            // Any language fits, whatever the database's default (a MySQL and MariaDB setting).
+            table.charset("utf8mb4");
             table.id();
             table.string("uid").length(26).unique();
             table.string("application").length(64);
