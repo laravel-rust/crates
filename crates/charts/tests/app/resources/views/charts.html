@@ -1,0 +1,6 @@
+{% extends "layout" %}
+{% block content %}
+{% for item in charts %}
+<section>{{ render_chart(item) }}</section>
+{% endfor %}
+{% endblock %}

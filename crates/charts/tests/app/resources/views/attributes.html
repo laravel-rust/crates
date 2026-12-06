@@ -1,0 +1,5 @@
+{% extends "layout" %}
+{% block content %}
+<section id="classes">{{ render_chart(chart, class="rounded border p-4", aria_label=label, data_turbo_permanent=true, hidden=false, tabindex=0) }}</section>
+<section id="list">{{ render_chart(chart, class=["card", none, "card--wide"], attrs={"x-show": "open", "@click": "pick()", "class": "extra"}) }}</section>
+{% endblock %}

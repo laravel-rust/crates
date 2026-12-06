@@ -1,0 +1,9 @@
+{% extends "layout" %}
+{% block content %}
+{% if what == "text" %}{{ render_chart("sales") }}{% endif %}
+{% if what == "map" %}{{ render_chart({"id": "x"}) }}{% endif %}
+{% if what == "attribute" %}{{ render_chart(chart, attrs={"on click": "x"}) }}{% endif %}
+{% if what == "value" %}{{ render_chart(chart, title=[1, 2]) }}{% endif %}
+{% if what == "container" %}{{ chart_container(none) }}{% endif %}
+{% if what == "script" %}{{ chart_script(42) }}{% endif %}
+{% endblock %}

@@ -1,0 +1,24 @@
+[package]
+name = "laravel-charts"
+version = "0.1.0"
+description = "Charts for Laravel Rust: build a chart in Rust and render it with Chart.js, ECharts, Highcharts, ApexCharts, Billboard.js, Frappe Charts, FusionCharts or Lightweight Charts"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "charts", "chartjs", "echarts"]
+categories = ["web-programming", "visualization"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/resources/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+hmac = "0.13"
+laravel-rust = { workspace = true, features = ["minijinja"] }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2 = "0.11"
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
