@@ -1,0 +1,13 @@
+{{ html().form_open("POST", "/login", form="login") }}
+    {% if error("email", form="login") %}<p class="error">{{ error("email", form="login") }}</p>{% endif %}
+    {{ html().email("email") }}
+    {{ html().checkbox("remember", true) }}
+{{ html().form_close() }}
+{{ html().model_form_open(user, "POST", "/register", form="register") }}
+    {{ html().email("email") }}
+    {{ html().checkbox("newsletter") }}
+    {{ html().checkbox("terms", true) }}
+    {{ html().radio("plan", true, "free") }}
+    {{ html().radio("plan", false, "pro") }}
+{{ html().close_model_form() }}
+<aside>{{ html().email("email", "outside@example.com") }}</aside>

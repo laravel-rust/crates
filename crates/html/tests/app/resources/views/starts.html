@@ -1,0 +1,10 @@
+{{ html().form_open("POST", "/starts") }}
+    {{ html().text("title", "Untitled") }}
+    {{ html().textarea("body", "Write here") }}
+    {{ html().checkbox("publish", true) }}
+    {{ html().radio("visibility", true, "public") }}
+    {{ html().radio("visibility", false, "private") }}
+    {{ html().multiselect("tags", ["rust", "php"], ["rust"]) }}
+    {{ html().select("category", ["news", "guides"], "guides", placeholder="Choose") }}
+    <output>{{ html().value("title", "fallback") }}</output>
+{{ html().form_close() }}

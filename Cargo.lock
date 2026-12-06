@@ -1703,6 +1703,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-html"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "laravel-icons"
 version = "0.1.1"
 dependencies = [

@@ -1,0 +1,5 @@
+{{ html().form_open("PUT", "/profile") }}
+    {{ html().label("E-mail", "email") }}
+    {{ html().email("email", placeholder="you@example.com", required=true) }}
+    {{ html().submit("Save") }}
+{{ html().form_close() }}

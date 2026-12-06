@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head><title>Profile</title></head>
+<body>
+{% if errors %}<p class="errors">{{ errors|length }} to fix</p>{% endif %}
+{{ html().model(user) }}
+{{ html().form_open("PUT", "/profile", class="stack") }}
+    {{ html().label("Name", "name") }}
+    {{ html().text("name", required=true) }}
+    {{ html().email("email", placeholder="you@example.com") }}
+    {{ html().password("password") }}
+    {{ html().textarea("bio", rows=3) }}
+    {{ html().select("country", countries, placeholder="Choose a country") }}
+    {{ html().multiselect("languages", languages) }}
+    {{ html().checkbox("newsletter") }}
+    {{ html().checkbox("terms", false) }}
+    {{ html().radio("plan", false, "free") }}
+    {{ html().radio("plan", false, "pro") }}
+    {{ html().checkbox("roles[]", value="editor", id="role_editor") }}
+    {{ html().checkbox("roles[]", value="admin", id="role_admin") }}
+    {{ html().text("address[city]") }}
+    {{ html().date("birthday") }}
+    {{ html().hidden("source", "web") }}
+    {{ html().submit("Save", class="btn") }}
+{{ html().form_close() }}
+{{ html().end_model() }}
+<p id="after">{{ html().text("name") }}</p>
+</body>
+</html>

@@ -1,0 +1,21 @@
+[package]
+name = "laravel-html"
+version = "0.1.0"
+description = "Painless HTML for Laravel Rust: a fluent element builder, and form fields that fill themselves in from old input, a model or a starting value"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "html", "forms", "templates"]
+categories = ["web-programming", "template-engine"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true, features = ["minijinja"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
