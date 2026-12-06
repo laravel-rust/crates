@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-ldap` are documented here.
 
+## 0.1.1
+
+- Documentation changes only. The code is the same as 0.1.0.
+- The test in *Testing your application* creates the `staff` group that the sign-in rule of *Who may sign in* looks for, so it passes in an application set up as the README says, and the README says which login handler and variables the test expects.
+- The `ldap:import` command of *Keeping users in your database*, and of `import`'s documentation, imports `crate::models::User`, which compiles inside your application; `app::models::User` didn't.
+- The example of signing in with the stored password while the directory is down shows its `Login` form, with the `remember` field it uses, and redirects to `/dashboard`.
+- *Requirements* and *Keeping users in your database* say that a user model needs one of Laravel Rust's database features.
+
 ## 0.1.0
 
 - `LdapServiceProvider`, which reads the `LDAP_*` variables of the PHP package: one connection, or several named in `LDAP_CONNECTIONS`, with several hosts each, StartTLS or LDAP over TLS, a certificate authority of your own, and a timeout.

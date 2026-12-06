@@ -432,12 +432,10 @@ fn explanation(diagnostic: &str) -> Option<&'static str> {
 /// users `from_ldap` kept. Users are read a page at a time.
 ///
 /// ```no_run
+/// # mod models { pub type User = laravel_ldap::openldap::User; }
 /// use laravel::console::{Console, command};
 ///
-/// # mod app { pub mod models {
-/// #   pub type User = laravel_ldap::openldap::User;
-/// # } }
-/// use app::models::User;
+/// use crate::models::User;
 ///
 /// /// Import the directory's users into the database.
 /// #[command("ldap:import")]

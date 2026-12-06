@@ -803,6 +803,15 @@ fn create_as_in_the_readme() -> Application {
         .with_auth(|auth, _| {
             auth.session::<LdapUsers<User>>();
         })
+        // The scopes and rules of the README's "Who may sign in".
+        .with_config(|config, _| {
+            let auth = &mut config.section_mut::<LdapConfig>().auth;
+
+            auth.scope(|query| query.within("ou=People,{base}"))
+                .scope(|query| query.filter(attr("employeeType").ne("contractor")))
+                .only_members_of("cn=staff,ou=Groups,{base}")
+                .rule(|user: Entry| async move { Ok(!user.has_value("description", "suspended")) });
+        })
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.post("/login", readme_login);
@@ -811,11 +820,13 @@ fn create_as_in_the_readme() -> Application {
         .create()
 }
 
-/// The test in the README's *Testing your application*, as it is written there.
+/// The test in the README's *Testing your application*, as it is written there, in an
+/// application with the README's sign-in scopes and rules.
 #[laravel::test(app = create_as_in_the_readme)]
 async fn the_readme_test_passes(app: Application) -> laravel::Result<()> {
     let directory = laravel_ldap::fake();
     OrganizationalUnit::create("ou=People,{base}", [("ou", "People")]).await?;
+    OrganizationalUnit::create("ou=Groups,{base}", [("ou", "Groups")]).await?;
     let user = User::create(
         "uid=jdoe,ou=People,{base}",
         [
@@ -825,6 +836,8 @@ async fn the_readme_test_passes(app: Application) -> laravel::Result<()> {
         ],
     )
     .await?;
+    // The sign-in rule of "Who may sign in" lets in members of staff only.
+    Group::create("cn=staff,ou=Groups,{base}", [("member", user.dn())]).await?;
 
     app.post("/login")
         .form([("username", "jdoe"), ("password", "secret")])

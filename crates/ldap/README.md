@@ -63,6 +63,7 @@ It is the Laravel Rust counterpart of [directorytree/ldaprecord-laravel](https:/
 - Laravel Rust 0.2
 - Rust 1.99 or later
 - An LDAP directory, such as OpenLDAP, Active Directory, 389 Directory Server or FreeIPA, and an account the application can bind as, unless your directory lets anonymous users read it
+- To [keep signed-in users in your database](#keeping-users-in-your-database), one of Laravel Rust's database features, such as `database-postgres`, which new applications have, or `database-sqlite`
 
 ## Installation
 
@@ -665,7 +666,7 @@ Active Directory says why it refused a password it would otherwise accept, such 
 
 ### Keeping users in your database
 
-To keep users in your own `users` table, implement [`LdapAuthenticatable`] for your user model. `from_ldap` gets the directory's user after their password was accepted, and returns your user, created or brought up to date:
+To keep users in your own `users` table, implement [`LdapAuthenticatable`] for your user [model](https://laravel.com/rust/docs/models), which needs one of Laravel Rust's database features, such as `database-postgres` or `database-sqlite`. `from_ldap` gets the directory's user after their password was accepted, and returns your user, created or brought up to date:
 
 ```rust,no_run
 use laravel::auth::{Authenticatable, RememberToken};
@@ -722,9 +723,11 @@ table.string("password").nullable();
 Register the session guard with your model's provider, `auth.session::<model::Users<User>>()`, and sign users in the same way, with `laravel_ldap::attempt(&auth, ..)`. Requests then find the user in your database, so the application keeps working while the directory is down, and *remember me* works. `fallback(true)` lets users in with the hash `from_ldap` kept when the directory can't be reached:
 
 ```rust,no_run
-# use laravel::auth::{Auth, Authenticatable};
-# use laravel::hash::{Password, PasswordHash};
-# use laravel::prelude::*;
+use laravel::auth::Auth;
+use laravel::hash::Password;
+use laravel::prelude::*;
+# use laravel::auth::Authenticatable;
+# use laravel::hash::PasswordHash;
 # use laravel_ldap::LdapAuthenticatable;
 # #[derive(Clone)] pub struct User;
 # impl Authenticatable for User {
@@ -737,26 +740,35 @@ Register the session guard with your model's provider, `auth.session::<model::Us
 #     type Model = laravel_ldap::openldap::User;
 #     async fn from_ldap(_: Self::Model, _: Option<&Password>) -> laravel::Result<Option<Self>> { Ok(None) }
 # }
-# #[laravel::input]
-# #[validate(anyone)]
-# pub struct Login { #[validate(required)] email: String, #[validate(required)] password: Password, #[serde(default)] remember: bool }
-# mod dashboard { pub async fn show() -> &'static str { "" } }
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct Login {
+    #[validate(required)]
+    email: String,
+    #[validate(required)]
+    password: Password,
+    #[serde(default)]
+    remember: bool,
+}
+
 pub async fn login(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redirect> {
     laravel_ldap::attempt(&auth, &form.email, &form.password)
         .remember(form.remember)
         .fallback(true)
         .await?;
 
-    Ok(Redirect::intended(dashboard::show, ()))
+    Ok(Redirect::to("/dashboard"))
 }
 ```
 
 To bring every directory user in ahead of time, as the PHP package's `ldap:import` does, call `import` from a command of yours. It goes through the users the sign-in scopes find, a page at a time, and calls `from_ldap` without a password:
 
 ```rust,no_run
-# mod app { pub mod models { pub type User = laravel_ldap::openldap::User; } }
-use app::models::User;
+# mod models { pub type User = laravel_ldap::openldap::User; }
 use laravel::console::{Console, command};
+
+use crate::models::User;
 
 /// Bring the directory's users into the database.
 #[command("ldap:import")]
@@ -780,17 +792,20 @@ Your tests shouldn't need a directory. `laravel_ldap::fake()` swaps every connec
 ```rust,ignore
 use laravel::testing::prelude::*;
 use laravel_ldap::Model;
-use laravel_ldap::openldap::{OrganizationalUnit, User};
+use laravel_ldap::openldap::{Group, OrganizationalUnit, User};
 
 #[laravel::test]
 async fn users_sign_in_with_their_directory_password(app: Application) -> laravel::Result<()> {
     let directory = laravel_ldap::fake();
     OrganizationalUnit::create("ou=People,{base}", [("ou", "People")]).await?;
+    OrganizationalUnit::create("ou=Groups,{base}", [("ou", "Groups")]).await?;
     let user = User::create(
         "uid=jdoe,ou=People,{base}",
         [("cn", "John Doe"), ("sn", "Doe"), ("userPassword", "secret")],
     )
     .await?;
+    // The sign-in rule of "Who may sign in" lets in members of staff only.
+    Group::create("cn=staff,ou=Groups,{base}", [("member", user.dn())]).await?;
 
     app.post("/login")
         .form([("username", "jdoe"), ("password", "secret")])
@@ -808,6 +823,8 @@ async fn users_sign_in_with_their_directory_password(app: Application) -> larave
     Ok(())
 }
 ```
+
+The test posts to the login handler of [Signing in with directory users](#signing-in-with-directory-users), with `LDAP_LOGIN_ATTRIBUTE=uid` and `LDAP_LOGIN_FIELD=username`, and creates what the sign-in [scopes and rules](#who-may-sign-in) look for: a user in `ou=People` who isn't a contractor, in the `staff` group. Create whatever your own scopes and rules look for, or they turn your test users away as they would turn away anyone else.
 
 A user binds with the `userPassword` you gave them, compared as it is written, or with the password `set_password` gave them.
 

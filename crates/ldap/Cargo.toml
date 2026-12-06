@@ -1,6 +1,6 @@
 [package]
 name = "laravel-ldap"
-version = "0.1.0"
+version = "0.1.1"
 description = "LDAP for Laravel Rust: named connections, a query builder, entries, users and groups, and signing users in against OpenLDAP or Active Directory"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "ldap", "active-directory", "openldap"]
