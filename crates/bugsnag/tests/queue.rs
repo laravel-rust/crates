@@ -204,9 +204,16 @@ async fn attempts_that_are_tried_again_arent_reported(app: Application) -> larav
     assert_eq!(event.context.as_deref(), Some("queue::SyncStock"));
     assert_eq!(event.metadata_value("job", "attempts"), Some(&json!(3)));
 
-    // The attempts that were tried again are on the last one's record as warnings the worker
-    // logged, and nowhere else.
+    // Every attempt has a trail of its own, so the last one's begins with its own start and
+    // has nothing of the two before it.
     assert_eq!(event.breadcrumbs[0].metadata["attempt"], 3);
+    assert_eq!(
+        names(&event)
+            .iter()
+            .filter(|name| **name == "Job started")
+            .count(),
+        1
+    );
 
     Ok(())
 }

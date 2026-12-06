@@ -9,7 +9,7 @@ use laravel::http::client::{Backoff, Client, Error as ClientError, Response};
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
-use crate::client::{Bugsnag, BuildInfo};
+use crate::client::{Bugsnag, BuildInfo, process_type};
 use crate::error::Error;
 use crate::event::Event;
 use crate::{pending, time};
@@ -210,10 +210,18 @@ impl Bugsnag {
             .map(|(minute, sessions)| json!({ "startedAt": minute, "sessionsStarted": sessions }))
             .collect();
 
-        let mut app = json!({
-            "releaseStage": self.0.release_stage,
-            "type": self.0.config.app_type.as_deref().unwrap_or("HTTP"),
-        });
+        let mut app = json!({ "releaseStage": self.0.release_stage });
+        // The server counts requests and a queue worker counts jobs, so the process says
+        // what kind of sessions these are.
+        let kind = self
+            .0
+            .config
+            .app_type
+            .clone()
+            .or_else(|| process_type().map(str::to_owned));
+        if let Some(kind) = kind {
+            app["type"] = Value::from(kind);
+        }
         if let Some(version) = &self.0.config.app_version {
             app["version"] = Value::from(version.as_str());
         }

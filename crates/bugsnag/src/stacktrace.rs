@@ -180,7 +180,13 @@ impl Paths {
             };
         }
 
-        // The compiler writes the application's own files relative to its workspace.
+        // The compiler writes the application's own files relative to its workspace. So do
+        // the C libraries the process is linked to, such as `nptl/pthread_create.c` at the
+        // bottom of every thread's stack, and those aren't the application's.
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            return Place::outside(file);
+        }
+
         Place {
             shown: file.to_owned(),
             in_project: true,
@@ -407,6 +413,29 @@ mod tests {
         );
         assert_eq!(git.file, "thing-1a2b3c/abc1234/src/lib.rs");
         assert!(!git.in_project);
+    }
+
+    #[test]
+    fn the_c_libraries_under_every_stack_are_not_in_the_project() {
+        let paths = paths("/srv/app");
+
+        // The bottom of a thread's stack, as glibc's debug information names it.
+        for file in [
+            "nptl/pthread_create.c",
+            "./nptl/pthread_create.c",
+            "misc/../sysdeps/unix/sysv/linux/x86_64/clone3.S",
+        ] {
+            let frame = paths.frame(file, 447, None, Some("start_thread"));
+            assert!(!frame.in_project, "{file}");
+            assert!(frame.code.is_none(), "{file}");
+        }
+
+        // A workspace member's file is still the application's own.
+        assert!(
+            paths
+                .frame("crates/billing/src/lib.rs", 1, None, None)
+                .in_project
+        );
     }
 
     #[test]

@@ -2,6 +2,13 @@
 
 All notable changes to `laravel-bugsnag` are documented here.
 
+## 0.1.1
+
+- `laravel_bugsnag::fake()` keeps what the application reports whatever its API key and its release stage. Before, an application that names its reporting stages in `BUGSNAG_NOTIFY_RELEASE_STAGES`, as the README advises, reported nothing to the fake, because tests run in the `testing` stage. `Bugsnag::should_notify` is `true` while a fake is active.
+- Session counts say which kind of process counted them: `HTTP` for the server, `Queue` for a queue worker and `Console` for a command. Before, they always said `HTTP`.
+- With backtraces on, the frames of the C library at the bottom of every stack, such as `nptl/pthread_create.c`, are no longer marked as your application's own.
+- The README said that an attempt of a job that is tried again leaves a warning on the trail of the attempt that fails for good. It doesn't: every attempt has a trail of its own.
+
 ## 0.1.0
 
 - `BugsnagServiceProvider`, which reports every error Laravel's error handler reports: errors that fail a request, panics, queued jobs that fail for good, failed commands, scheduled tasks, ticks and background work as unhandled, and errors passed to `laravel::report` as handled.

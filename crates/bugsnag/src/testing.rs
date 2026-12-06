@@ -44,8 +44,9 @@ impl Recorder {
 /// Keeps the events your application reports instead of sending them, so a test can look at
 /// them. [`fake`] makes one.
 ///
-/// While it lives, nothing is sent to Bugsnag, and the application reports even without an
-/// API key. Dropping it puts things back.
+/// While it lives, nothing is sent to Bugsnag, and the application reports whatever its API
+/// key and its release stage: tests run in the `testing` stage, which an application that
+/// names its reporting stages leaves out. Dropping it puts things back.
 ///
 /// A test's application doesn't install its logging, which is what follows requests, jobs and
 /// commands for Bugsnag. So the fake installs [`BugsnagLayer`] for the test's thread, unless

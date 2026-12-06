@@ -712,17 +712,41 @@ fn create_for_other_stages() -> Application {
 #[laravel::test(app = create_for_other_stages)]
 async fn a_release_stage_that_doesnt_report_reports_nothing(app: Application) {
     let http = client::fake();
-    let bugsnag = laravel_bugsnag::fake();
 
     app.get("/fails").await.assert_server_error();
     app.get("/by-hand").await.assert_ok();
+    app.get("/logs").await.assert_ok();
+    app.get("/session").await.assert_ok();
     app.get("/stage").await.assert_see("testing false");
     app.command("orders:explode").await.assert_failed();
+    laravel_bugsnag::flush().await;
 
-    bugsnag.assert_nothing_notified();
-    assert_eq!(bugsnag.sessions_started(), 0);
-    drop(bugsnag);
+    http.assert_nothing_sent();
+}
 
+#[laravel::test(app = create_for_other_stages)]
+async fn the_fake_keeps_events_in_a_release_stage_that_doesnt_report(app: Application) {
+    // Tests run in the `testing` stage, which an application that names its reporting stages
+    // leaves out. A test that fakes Bugsnag still sees what the application reports.
+    let http = client::fake();
+
+    {
+        let bugsnag = laravel_bugsnag::fake();
+
+        app.get("/fails").await.assert_server_error();
+        app.get("/session").await.assert_ok();
+        app.get("/stage").await.assert_see("testing true");
+        app.command("bugsnag:deploy").await.assert_successful();
+
+        bugsnag
+            .assert_notified(|event| event.unhandled && event.app.release_stage == "testing")
+            .assert_notified_count(3);
+        assert_eq!(bugsnag.sessions_started(), 1);
+        assert_eq!(bugsnag.builds().len(), 1);
+    }
+
+    // Without the fake the stage is what it was.
+    app.get("/stage").await.assert_see("testing false");
     app.get("/fails").await.assert_server_error();
     laravel_bugsnag::flush().await;
     http.assert_nothing_sent();
@@ -1228,7 +1252,9 @@ async fn session_counts_are_sent_by_the_tick(app: Application) -> laravel::Resul
 
     assert_eq!(body["notifier"]["name"], "Laravel Rust Bugsnag");
     assert_eq!(body["app"]["releaseStage"], "testing");
-    assert_eq!(body["app"]["type"], "HTTP");
+    // The process says what kind of sessions it counts: `HTTP` for the server, `Queue` for a
+    // queue worker. A test is neither, and says what a one-off command would.
+    assert_eq!(body["app"]["type"], "Console");
     assert!(body["device"]["hostname"].is_string());
 
     let counts = body["sessionCounts"].as_array().unwrap();

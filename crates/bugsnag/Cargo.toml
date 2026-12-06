@@ -1,6 +1,6 @@
 [package]
 name = "laravel-bugsnag"
-version = "0.1.0"
+version = "0.1.1"
 description = "Bugsnag error reporting for Laravel Rust: unhandled errors, panics and failed jobs, with breadcrumbs, request data, sessions and build notifications"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "bugsnag", "error-reporting", "monitoring"]

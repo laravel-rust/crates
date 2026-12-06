@@ -185,7 +185,7 @@ Whatever Laravel's error handler reports reaches Bugsnag. What decides between *
 
 Errors that are an expected answer, such as a `404` or a failed validation, aren't reported, because Laravel doesn't report them either.
 
-A job is reported when it has no attempts left. An attempt that will be tried again only leaves a warning in your log, which is on the trail of the attempt that fails for good.
+A job is reported when it has no attempts left. An attempt that will be tried again isn't reported: the worker shows it as `retrying`, and Bugsnag hears of the job when its last attempt fails. Every attempt has a trail of its own, so that event carries the breadcrumbs of the last attempt only.
 
 ### Reporting an error yourself
 
@@ -397,7 +397,7 @@ laravel_bugsnag::start_session();
 # }
 ```
 
-Counts are added up per minute and sent every 30 seconds by the server and by queue workers, and once more when they shut down.
+Counts are added up per minute and sent every 30 seconds by the server and by queue workers, and once more when they shut down. The server's counts are of the type `HTTP` and a queue worker's of the type `Queue`, unless `BUGSNAG_APP_TYPE` says otherwise.
 
 ### Announcing a build
 
@@ -437,7 +437,7 @@ Unlike reporting an error, this fails loudly: without a key or a version, or whe
 
 ### Stack traces
 
-A Rust error doesn't record a stack trace unless the process is told to. Without one, an event has a single frame: the place in your code where the error became a Laravel error, which is where `?` or `.into()` was written. A panic has the place it happened.
+A Rust error doesn't record a stack trace unless the process is told to. Without one, an event has a single frame: the place in your code where the error became a Laravel error, which is where `?` or `.into()` was written. A panic always has a single frame, the place it happened.
 
 For whole stack traces, run your application with backtraces on:
 
@@ -471,7 +471,7 @@ laravel_bugsnag::flush().await;
 
 Your tests run in the `testing` release stage. Without a key nothing is sent, and with `BUGSNAG_NOTIFY_RELEASE_STAGES` naming your real stages nothing is sent either. If neither is the case, your tests report real errors.
 
-To check what your application reports, fake it. Events are kept instead of sent, and the application reports even without a key:
+To check what your application reports, fake it. Events are kept instead of sent, and the application reports whatever its key and its release stage, so this test passes with the `.env` file above too:
 
 ```rust,ignore
 use laravel::testing::prelude::*;

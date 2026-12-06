@@ -267,9 +267,12 @@ impl Bugsnag {
 
     /// Whether errors are reported at all: there is an API key, and the release stage is one
     /// of `notify_release_stages` or every stage reports.
+    ///
+    /// While a [fake](crate::fake) is active they always are, whatever the key and the
+    /// stage, so that a test sees what its application reports.
     #[must_use]
     pub fn should_notify(&self) -> bool {
-        (self.0.config.api_key.is_some() || self.recorder().is_some()) && self.stage_notifies()
+        self.recorder().is_some() || (self.0.config.api_key.is_some() && self.stage_notifies())
     }
 
     pub(crate) fn stage_notifies(&self) -> bool {
@@ -929,14 +932,22 @@ fn app_type(kind: Kind, in_application: bool) -> Option<&'static str> {
                 return Some("HTTP");
             }
 
-            Some(match laravel::foundation::host() {
-                Some(Host::Server) => "HTTP",
-                Some(Host::Worker { .. }) => "Queue",
-                Some(Host::Command(_)) | None => "Console",
-            })
+            process_type()
         }
         Kind::Tick | Kind::Other => None,
     }
+}
+
+/// What the process is for: the server, a queue worker, or a command. Outside of an
+/// application nothing is known.
+pub(crate) fn process_type() -> Option<&'static str> {
+    Context::current()?;
+
+    Some(match laravel::foundation::host() {
+        Some(Host::Server) => "HTTP",
+        Some(Host::Worker { .. }) => "Queue",
+        Some(Host::Command(_)) | None => "Console",
+    })
 }
 
 /// The processor architecture, in the words Bugsnag knows.
