@@ -15,6 +15,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded |
 | [`laravel-html`](crates/html) | Painless HTML: a fluent element builder, and form fields that fill themselves in from old input, a model or a starting value, in Rust and in templates |
 | [`laravel-icons`](crates/icons) | SVG icons in views: icon sets, default classes and attributes, and an `svg()` template function |
+| [`laravel-ldap`](crates/ldap) | LDAP: named connections, a query builder, entries, users and groups, and signing users in against OpenLDAP or Active Directory |
 | [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks |
 | [`laravel-observe`](crates/observe) | Self-hosted observability: requests, jobs, commands, queries, errors, traces and logs, recorded with no code changes and shown in a dashboard your application serves. Points at slow queries with the indexes they need, and at slow functions and blocked threads |
 | [`laravel-onesignal-channel`](crates/onesignal) | OneSignal notification channel: push to users, devices, segments and tags |
