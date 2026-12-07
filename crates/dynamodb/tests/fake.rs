@@ -3,22 +3,42 @@
 use laravel::prelude::*;
 use laravel::testing::prelude::*;
 use laravel_dynamodb::{
-    AttributeValue, DynamoDbConfig, DynamoDbServiceProvider, KeySchema, KeyType, Model, Schema,
+    AttributeValue, DynamoDbConfig, DynamoDbServiceProvider, Index, KeySchema, KeyType, Model,
+    Schema,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The README's `Article`, as "Defining models" writes it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Article {
     id: String,
     title: String,
+    author_name: String,
     #[serde(default)]
     views: u32,
+    #[serde(with = "laravel_dynamodb::serde_dynamo::string_set", default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
 }
 
 impl Model for Article {
     const TABLE: &'static str = "articles";
     const KEY: KeySchema = KeySchema::hash("id", KeyType::String);
+    const INDEXES: &'static [Index] = &[Index::global(
+        "author_index",
+        KeySchema::hash("author_name", KeyType::String),
+    )];
+}
+
+fn article(id: &str) -> Article {
+    Article {
+        id: id.to_owned(),
+        title: "Hello".to_owned(),
+        author_name: "Bao".to_owned(),
+        views: 0,
+        tags: Vec::new(),
+    }
 }
 
 /// A model on another connection, whose table isn't registered.
@@ -52,8 +72,10 @@ fn create() -> Application {
         .create()
 }
 
+/// The README's handler, as "Testing your application" writes it.
 async fn view(Params(id): Params<String>) -> laravel::Result<Json<Article>> {
     let article = Article::update_by_key(id).increment("views", 1).await?;
+
     Ok(Json(article))
 }
 
@@ -61,13 +83,14 @@ async fn view(Params(id): Params<String>) -> laravel::Result<Json<Article>> {
 #[laravel::test(app = create)]
 async fn viewing_an_article_counts_the_view(app: Application) {
     let dynamodb = laravel_dynamodb::fake();
-    Article::create(Article {
+    let article = Article {
         id: "a-1".to_owned(),
         title: "Hello".to_owned(),
+        author_name: "Bao".to_owned(),
         views: 0,
-    })
-    .await
-    .unwrap();
+        tags: Vec::new(),
+    };
+    Article::create(article).await.unwrap();
 
     app.post("/api/articles/a-1/view")
         .await
@@ -92,13 +115,7 @@ async fn registered_tables_start_empty_and_keep_what_is_written(app: Application
     let dynamodb = laravel_dynamodb::fake();
 
     assert!(dynamodb.items::<Article>().is_empty());
-    Article::create(Article {
-        id: "a-1".to_owned(),
-        title: "Hello".to_owned(),
-        views: 0,
-    })
-    .await
-    .unwrap();
+    Article::create(article("a-1")).await.unwrap();
 
     app.post("/api/articles/a-1/view")
         .await
@@ -130,24 +147,12 @@ async fn a_failure_can_be_staged_for_the_next_request(app: Application) {
     let dynamodb = laravel_dynamodb::fake();
     dynamodb.fail_next("PutItem", "ProvisionedThroughputExceededException");
 
-    let error = Article::create(Article {
-        id: "a-1".to_owned(),
-        title: "Hello".to_owned(),
-        views: 0,
-    })
-    .await
-    .unwrap_err();
+    let error = Article::create(article("a-1")).await.unwrap_err();
     assert!(error.is_throttled());
     dynamodb.assert_missing::<Article>("a-1");
 
     // Only the next one.
-    Article::create(Article {
-        id: "a-1".to_owned(),
-        title: "Hello".to_owned(),
-        views: 0,
-    })
-    .await
-    .unwrap();
+    Article::create(article("a-1")).await.unwrap();
     dynamodb.assert_exists::<Article>("a-1");
 
     let _ = app;

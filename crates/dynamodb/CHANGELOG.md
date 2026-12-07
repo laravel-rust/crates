@@ -2,6 +2,19 @@
 
 All notable changes to `laravel-dynamodb` are documented here.
 
+## 0.1.1
+
+- README corrections, found by installing 0.1.0 from crates.io into a new application and following the README alone. The code is the same as 0.1.0.
+- Installation now adds `serde_json`, which the raw requests use. A new application doesn't depend on it, and those examples didn't compile there.
+- The `Order` of "Defining models" derives `Default` and has the `shipping` map and the `version` number that later examples use. "Creating and saving" built an `Order` without four of its fields, and "Conditional writes" read a `version` it didn't have: neither compiled.
+- "Updating attributes" set and removed paths in `shipping`, a map the orders didn't have, and DynamoDB refused both with `ValidationException`. Every `Order` now has a `shipping` map, even an empty one, and the README says that a path into a map or a list needs the map or the list to exist.
+- The README says that `find`, `save` and the other methods of a model are those of the `Model` trait, which each file that calls them imports.
+- Paging asks `has_more()` before it asks for the next page. When the first page was the last, `after_key(None)` started again from the beginning and the second page repeated the first.
+- The conditional writes say when each of them fails with `Error::ConditionFailed`. The counters count the views of `PageView`, as `Page` is the name of this crate's page of results. The scopes say to write this crate's `Query` in full, as `laravel::prelude` has a `Query` of its own.
+- Every model and function an example uses is defined or described. `Customer` and `Cart` are models of yours, `vault_credentials` is your own way of fetching a key and a secret, and `CredentialSource::custom` takes a closure whose future gives `Result<Credentials, String>`. The scopes show the `Post` they implement `Model` for.
+- One `Article`, defined under "Defining models", serves the sets, the raw requests and "Testing your application". The raw requests read an `articles` table and an `author_index` that nothing defined, and now put their article before they read it. The test section shows the handler it posts to and that handler's route, imports `Model` and `Article`, and builds the article with every field: before, its test didn't compile.
+- Every example defines in hidden lines the `Order` that the README shows, so the doctests compile each example against it. `tests/readme.rs` keeps those hidden models the same as the README's, and the README's test the same as the one `tests/fake.rs` runs.
+
 ## 0.1.0
 
 - `DynamoDbServiceProvider`, which reads the `DYNAMODB_*` variables of the PHP package, with its four connections, `aws`, `aws_iam_role`, `local` and `test`, a table prefix, a timeout and retries.

@@ -7,15 +7,9 @@
 Store the models of a [Laravel Rust](https://laravel.com/rust) application in [Amazon DynamoDB](https://aws.amazon.com/dynamodb/). A model is a serde struct with its table's name and key. You find it by its key, save it, update some of its attributes, and query its table with `where` conditions. The query reads with `GetItem`, `Query` or `Scan`, whichever the conditions allow, on the table or on one of its indexes:
 
 ```rust,no_run
-# use laravel_dynamodb::{Index, KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32 }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-#     const INDEXES: &'static [Index] = &[Index::global("status_index", KeySchema::hash("status", KeyType::String).range("total", KeyType::Number))];
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
 // Query on the `status_index` index, whose sort key is the total.
 let large = Order::query()
@@ -69,11 +63,12 @@ It is the Laravel Rust counterpart of [baopham/laravel-dynamodb](https://github.
 
 ## Installation
 
-Add the crate to your application, with serde to describe your models:
+Add the crate to your application, with serde to describe your models, and serde_json, which the examples of [raw requests](#raw-requests) use:
 
 ```shell
 cargo add laravel-dynamodb
 cargo add serde --features derive
+cargo add serde_json
 ```
 
 Then register the service provider in `src/app.rs`:
@@ -164,18 +159,14 @@ Every request is logged at `debug` on the `laravel_dynamodb` target, with its op
 `DynamoDbConfig` is an ordinary [configuration section](https://laravel.com/rust/docs/configuration), so you can change it in `with_config`. Your application's `with_config` runs after the provider, so what you set there wins over the environment. It is also where you register the tables `dynamodb:migrate` creates:
 
 ```rust,no_run
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
+# #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Customer { pub id: String }
+# impl laravel_dynamodb::Model for Customer { const TABLE: &'static str = "customers"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("id", laravel_dynamodb::KeyType::String); }
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 use laravel_dynamodb::{ConnectionConfig, CredentialSource, Credentials, DynamoDbConfig, DynamoDbServiceProvider};
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Serialize, Deserialize)] struct Order { customer_id: String, order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
-# #[derive(Serialize, Deserialize)] struct Customer { id: String }
-# impl Model for Customer { const TABLE: &'static str = "customers"; const KEY: KeySchema = KeySchema::hash("id", KeyType::String); }
 # async fn vault_credentials() -> Result<(String, String), String> { Ok((String::new(), String::new())) }
 
 pub fn configure() -> ApplicationBuilder {
@@ -200,6 +191,8 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
+`Customer` is another model of yours, and `vault_credentials` your own way of fetching a key and a secret. `CredentialSource::custom` takes a closure whose future gives `Result<Credentials, String>`, the error saying why there are no credentials. Credentials that say when they expire are kept until shortly before then; others are asked for once.
+
 ## Usage
 
 ### Defining models
@@ -207,11 +200,13 @@ pub fn configure() -> ApplicationBuilder {
 A model is a struct that serde can write and read, and the [`Model`] trait says where it is stored:
 
 ```rust
+use std::collections::BTreeMap;
+
 use laravel::time::Timestamp;
 use laravel_dynamodb::{Index, KeySchema, KeyType, Model};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Order {
     pub customer_id: String,
     pub order_id: String,
@@ -220,6 +215,10 @@ pub struct Order {
     pub note: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub shipping: BTreeMap<String, String>,
+    #[serde(default)]
+    pub version: u32,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
@@ -252,17 +251,33 @@ impl Model for Order {
 | `CREATED_AT`, `UPDATED_AT` | `created_at`, `updated_at` | The names of those attributes |
 | `BILLING` | `Billing::PayPerRequest` | How [`Schema`] bills a table it creates |
 
-Fields become attributes through serde: strings are `S`, numbers `N`, booleans `BOOL`, lists `L` and structs and maps `M`. A `None` field is left out of the item when it is saved, so a sparse index never sees a `NULL` key. `#[serde(with = "serde_bytes")]` stores bytes as binary, and the [`serde_dynamo`] helpers this crate re-exports store sets:
+A model's methods, such as `find` and `save`, are those of the `Model` trait: write `use laravel_dynamodb::Model;` in each file that calls them. The examples below use this `Order`.
+
+Fields become attributes through serde: strings are `S`, numbers `N`, booleans `BOOL`, lists `L` and structs and maps `M`. A `None` field is left out of the item when it is saved, so a sparse index never sees a `NULL` key. `#[serde(with = "serde_bytes")]` stores bytes as binary, and the [`serde_dynamo`] helpers this crate re-exports store sets, as the `tags` of this `Article`:
 
 ```rust
+use laravel_dynamodb::{Index, KeySchema, KeyType, Model};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Article {
     pub id: String,
+    pub title: String,
+    pub author_name: String,
+    #[serde(default)]
+    pub views: u32,
     #[serde(with = "laravel_dynamodb::serde_dynamo::string_set", default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+}
+
+impl Model for Article {
+    const TABLE: &'static str = "articles";
+    const KEY: KeySchema = KeySchema::hash("id", KeyType::String);
+    const INDEXES: &'static [Index] = &[Index::global(
+        "author_index",
+        KeySchema::hash("author_name", KeyType::String),
+    )];
 }
 ```
 
@@ -273,14 +288,9 @@ Timestamps are written in UTC to the microsecond, as `2026-12-07T09:30:00.123456
 `find` reads one item with `GetItem`, with strong consistency, as the PHP package does. A composite key is a pair:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32 }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
 let order: Option<Order> = Order::find(("c-1042", "o-7")).await?;
 
@@ -305,20 +315,16 @@ A key is one value for a simple key, a pair for a composite key, or an [`Item`] 
 ### Creating and saving
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32 }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
 let order = Order {
     customer_id: "c-1042".into(),
     order_id: "o-9".into(),
     status: "open".into(),
     total: 120,
+    ..Default::default()
 };
 
 // Refuses to replace an item with the same key, with `Error::ConditionFailed`.
@@ -342,14 +348,9 @@ Order::save_many(&mut more).await?;
 `update` changes some attributes with `UpdateItem` and reads the item back into the model. It changes only an item that exists:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32 }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 # async fn example(mut order: Order) -> Result<(), laravel_dynamodb::Error> {
 order
     .update()
@@ -386,17 +387,12 @@ Order::update_by_key(("c-1042", "o-11"))
 | `upsert()` | Create the item when it doesn't exist |
 | `without_touching()` | Leave `updated_at` as it is |
 
-Paths are written as in the PHP package: `address.city`, `tags[0]`. `remove_attributes` removes several, as `removeAttribute` does, and `refresh` reads the model again:
+Paths are written as in the PHP package: `shipping.city`, `tags[0]`. A path into a map or a list needs the map or the list to exist, which is why every `Order` has a `shipping` map, even an empty one. `remove_attributes` removes several, as `removeAttribute` does, and `refresh` reads the model again:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 # async fn example(mut order: Order) -> Result<(), laravel_dynamodb::Error> {
 order.remove_attributes(["note", "shipping.instructions", "tags[0]"]).await?;
 order.refresh().await?;
@@ -405,28 +401,26 @@ order.refresh().await?;
 
 ### Atomic counters and sets
 
-`increment` and `decrement` change a number in one request, so concurrent requests lose nothing:
+`increment` and `decrement` change a number in one request, so concurrent requests lose nothing. `PageView` is a model with a `path` key and a `views` number:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Page { pub path: String, #[serde(default)] pub views: i64 }
-# impl Model for Page { const TABLE: &'static str = "pages"; const KEY: KeySchema = KeySchema::hash("path", KeyType::String); }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct PageView { pub path: String, #[serde(default)] pub views: i64 }
+# impl laravel_dynamodb::Model for PageView { const TABLE: &'static str = "page_views"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("path", laravel_dynamodb::KeyType::String); }
 use laravel_dynamodb::serde_dynamo::string_set::StringSet;
 
-# async fn example(mut page: Page) -> Result<(), laravel_dynamodb::Error> {
+# async fn example(mut page: PageView) -> Result<(), laravel_dynamodb::Error> {
 page.increment("views", 1).await?;
 assert!(page.views > 0);
 
 // A counter that may not exist yet.
-Page::update_by_key("/pricing").increment("views", 1).upsert().await?;
+PageView::update_by_key("/pricing").increment("views", 1).upsert().await?;
 
 // Sets: add and remove elements.
-Page::update_by_key("/pricing")
+PageView::update_by_key("/pricing")
     .add("referrers", StringSet(vec!["news.ycombinator.com"]))
     .await?;
-Page::update_by_key("/pricing")
+PageView::update_by_key("/pricing")
     .delete_from_set("referrers", StringSet(vec!["news.ycombinator.com"]))
     .await?;
 # Ok(()) }
@@ -435,14 +429,9 @@ Page::update_by_key("/pricing")
 ### Deleting
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 # async fn example(order: Order) -> Result<(), laravel_dynamodb::Error> {
 order.delete().await?;
 Order::destroy(("c-1042", "o-8")).await?;
@@ -457,14 +446,9 @@ Deleting an item that doesn't exist does nothing, unless `.if_exists()` asks for
 Every write takes a condition with `when`, and does nothing when it doesn't hold. Optimistic locking, for example, writes only over the version that was read:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub version: u32 }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 use laravel_dynamodb::{Error, attr};
 
 # async fn example(mut order: Order) -> Result<(), Error> {
@@ -478,7 +462,11 @@ match order.save().when(attr("version").eq(read)).await {
     Err(error) => return Err(error),
 }
 
+// Deletes the order only while it is a draft. Otherwise this fails with
+// `Error::ConditionFailed`, and nothing is deleted.
 order.delete().when(attr("status").eq("draft")).await?;
+
+// Pays an open order under 1000, and fails otherwise.
 Order::update_by_key(("c-1042", "o-7"))
     .when(attr("status").eq("open") & attr("total").lt(1000))
     .set("status", "paid")
@@ -493,14 +481,9 @@ Order::update_by_key(("c-1042", "o-7"))
 `query()` starts a query, and `where_*` methods add conditions, as the PHP package's `where` does:
 
 ```rust,no_run
-# use laravel_dynamodb::{Index, KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32 }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
 let orders = Order::query()
     .where_eq("customer_id", "c-1042")
@@ -537,14 +520,9 @@ let lisbon = Order::query().where_eq("shipping.city", "Lisbon").where_eq("lines[
 Each has an `or_` twin. For more, write conditions with [`attr`] and combine them with `&`, `|` and `!`, as the framework's query builder does:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 use laravel_dynamodb::{AttributeType, Condition, attr};
 
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
@@ -577,15 +555,9 @@ When several keys fit, a key whose sort key is constrained wins over one whose s
 `to_dynamodb_query()` shows the request a query sends, as the PHP package's `toDynamoDbQuery` does, and `operation()` only the operation:
 
 ```rust,no_run
-# use laravel_dynamodb::{Index, KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32 }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-#     const INDEXES: &'static [Index] = &[Index::global("status_index", KeySchema::hash("status", KeyType::String).range("total", KeyType::Number))];
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 use laravel_dynamodb::Operation;
 
 # fn example() -> Result<(), laravel_dynamodb::Error> {
@@ -609,43 +581,38 @@ assert_eq!(Order::query().where_gt("total", 100).operation(), Operation::Scan);
 `limit(n)` returns at most `n` items. Unlike DynamoDB's own `Limit`, which counts the items it reads before the filter, it counts the items that match, and reads on until it has them. A page carries the key the next page starts after, DynamoDB's `LastEvaluatedKey`:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
 let recent = Order::query().where_eq("customer_id", "c-1042").descending().limit(10).get().await?;
 
 let first = Order::query().where_eq("customer_id", "c-1042").page(25).await?;
-let second = Order::query()
-    .where_eq("customer_id", "c-1042")
-    .after_key(first.last_key().cloned())
-    .page(25)
-    .await?;
+if first.has_more() {
+    let second = Order::query()
+        .where_eq("customer_id", "c-1042")
+        .after_key(first.last_key().cloned())
+        .page(25)
+        .await?;
 
-// Or after the last model of the previous page, as `after($model)` does.
-if let Some(last) = second.items().last() {
-    let third = Order::query().where_eq("customer_id", "c-1042").after(last).limit(25).get().await?;
+    // Or after the last model of the previous page, as `after($model)` does.
+    if let Some(last) = second.items().last() {
+        let third = Order::query().where_eq("customer_id", "c-1042").after(last).limit(25).get().await?;
+    }
 }
 # Ok(()) }
 ```
 
+`last_key()` is `None` on the last page, and `after_key(None)` starts again from the beginning, so ask `has_more()` before you ask for the next page.
+
 For an API, a page serializes as `{"data": [..], "next_cursor": ".."}`, and `after_cursor` reads the cursor back from the next request:
 
 ```rust,no_run
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 use laravel::prelude::*;
 use laravel_dynamodb::{Model, Page};
-# use laravel_dynamodb::{KeySchema, KeyType};
-# #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
 
 #[laravel::query]
 pub struct Listing {
@@ -669,14 +636,9 @@ pub async fn index(
 `chunk(n)` streams every match `n` at a time, as `chunk` does, reading each chunk when the stream gets to it:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 use laravel::stream::TryStreamExt;
 
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
@@ -691,13 +653,18 @@ There is no `offset`: DynamoDB can only start after a key.
 
 ### Scopes
 
-A model's `global_scope` is added to every query of it, as the PHP package's global scopes are. A scope of your own is a function that takes a query and returns it:
+A model's `global_scope` is added to every query of it, as the PHP package's global scopes are. A scope of your own is a function that takes a query and returns it. `laravel::prelude` has a `Query` too, the handlers' query string, so in a file that uses both, write this crate's in full, `laravel_dynamodb::Query`:
 
 ```rust,no_run
 use laravel_dynamodb::{KeySchema, KeyType, Model, Query};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Post { pub id: String, pub votes: u32, pub archived: bool }
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Post {
+    pub id: String,
+    pub votes: u32,
+    pub archived: bool,
+}
 
 impl Model for Post {
     const TABLE: &'static str = "posts";
@@ -725,14 +692,9 @@ let everything = Post::query().without_global_scope().get().await?;
 `decorate` changes a request just before it is sent, as the PHP package's `decorate` does. It gets the operation and the body, in DynamoDB's JSON:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 use laravel_dynamodb::{Operation, RawDynamoDbQuery};
 
 # async fn example(order: Order) -> Result<(), laravel_dynamodb::Error> {
@@ -762,19 +724,14 @@ Order::create(order)
 
 ### Batches
 
-`find_many`, `save_many` and `destroy_many` read and write many items of one model, 100 keys or 25 items a request, sending again what DynamoDB leaves unprocessed. `batch_write` mixes models and tables:
+`find_many`, `save_many` and `destroy_many` read and write many items of one model, 100 keys or 25 items a request, sending again what DynamoDB leaves unprocessed. `batch_write` mixes models and tables. Here it saves an order and deletes a cart, `Cart` being a model of yours whose key is a string:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
-# #[derive(Serialize, Deserialize)] struct Cart { id: String }
-# impl Model for Cart { const TABLE: &'static str = "carts"; const KEY: KeySchema = KeySchema::hash("id", KeyType::String); }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
+# #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Cart { pub id: String }
+# impl laravel_dynamodb::Model for Cart { const TABLE: &'static str = "carts"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("id", laravel_dynamodb::KeyType::String); }
 # async fn example(order: Order) -> Result<(), laravel_dynamodb::Error> {
 laravel_dynamodb::batch_write()
     .put(&order)
@@ -787,13 +744,18 @@ The PHP package's `saveAsync` and `deleteAsync` are ordinary futures here: run s
 
 ### Raw requests
 
-For what models don't cover, `table` starts a raw request as the PHP package's `DynamoDb::table` does. Its `set` methods take the fields of DynamoDB's API reference, and an operation method sends it:
+For what models don't cover, `table` starts a raw request as the PHP package's `DynamoDb::table` does. Its `set` methods take the fields of DynamoDB's API reference, and an operation method sends it. These requests use the table of the `Article` model above:
 
 ```rust,no_run
 use laravel_dynamodb::marshal_item;
 use serde_json::json;
 
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
+laravel_dynamodb::table("articles")
+    .set("Item", marshal_item(&json!({ "id": "ae025ed8", "title": "Hello", "author_name": "Bao" }))?)
+    .put_item()
+    .await?;
+
 let found = laravel_dynamodb::table("articles")
     .set("IndexName", "author_index")
     .set("KeyConditionExpression", "#name = :name")
@@ -825,14 +787,9 @@ The answer is DynamoDB's JSON. `marshal_item`, `marshal_value`, `unmarshal_item`
 [`Schema`] creates and drops tables from what a model says about them, and waits until DynamoDB has finished:
 
 ```rust,no_run
-# use laravel_dynamodb::{KeySchema, KeyType, Model};
-# use serde::{Deserialize, Serialize};
-# #[derive(Debug, Clone, Serialize, Deserialize)]
-# pub struct Order { pub customer_id: String, pub order_id: String }
-# impl Model for Order {
-#     const TABLE: &'static str = "orders";
-#     const KEY: KeySchema = KeySchema::hash("customer_id", KeyType::String).range("order_id", KeyType::String);
-# }
+# use laravel_dynamodb::Model as _;
+# #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Order { pub customer_id: String, pub order_id: String, pub status: String, pub total: u32, pub note: Option<String>, #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub shipping: std::collections::BTreeMap<String, String>, #[serde(default)] pub version: u32, pub created_at: Option<laravel::time::Timestamp>, pub updated_at: Option<laravel::time::Timestamp> }
+# impl laravel_dynamodb::Model for Order { const TABLE: &'static str = "orders"; const KEY: laravel_dynamodb::KeySchema = laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("order_id", laravel_dynamodb::KeyType::String); const INDEXES: &'static [laravel_dynamodb::Index] = &[laravel_dynamodb::Index::global("status_index", laravel_dynamodb::KeySchema::hash("status", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number)), laravel_dynamodb::Index::local("customer_total_index", laravel_dynamodb::KeySchema::hash("customer_id", laravel_dynamodb::KeyType::String).range("total", laravel_dynamodb::KeyType::Number))]; const TIMESTAMPS: bool = true; }
 use laravel_dynamodb::Schema;
 
 # async fn example() -> Result<(), laravel_dynamodb::Error> {
@@ -871,18 +828,46 @@ Every fallible call returns [`Error`]. From a handler, `NotFound` answers `404`,
 
 Your tests don't need a DynamoDB. `laravel_dynamodb::fake()` swaps every connection for tables kept in memory until it is dropped. Registered tables exist from the start, empty. The fake reads and applies key conditions, filters, conditions, updates and projections, pages queries and scans with `Limit` and `LastEvaluatedKey`, and refuses what DynamoDB refuses with DynamoDB's error names, such as a reserved word written without a placeholder or a placeholder that isn't used.
 
+Take a handler that counts the views of the `Article` model above:
+
 ```rust,ignore
+// src/http/handlers/articles.rs
+use laravel::prelude::*;
+use laravel_dynamodb::Model;
+
+use crate::models::Article;
+
+pub async fn view(Params(id): Params<String>) -> laravel::Result<Json<Article>> {
+    let article = Article::update_by_key(id).increment("views", 1).await?;
+
+    Ok(Json(article))
+}
+```
+
+Its route is `route.post("/articles/{id}/view", articles::view)` in your API routes, and its table is registered with `table::<Article>()` in [`with_config`](#changing-the-configuration-in-code). This test checks it without a DynamoDB:
+
+```rust,ignore
+// tests/articles.rs
+use app::models::Article;
 use laravel::testing::prelude::*;
-use laravel_dynamodb::AttributeValue;
+use laravel_dynamodb::{AttributeValue, Model};
 
 #[laravel::test]
 async fn viewing_an_article_counts_the_view(app: Application) {
     let dynamodb = laravel_dynamodb::fake();
-    Article::create(Article { id: "a-1".to_owned(), title: "Hello".to_owned(), views: 0 })
-        .await
-        .unwrap();
+    let article = Article {
+        id: "a-1".to_owned(),
+        title: "Hello".to_owned(),
+        author_name: "Bao".to_owned(),
+        views: 0,
+        tags: Vec::new(),
+    };
+    Article::create(article).await.unwrap();
 
-    app.post("/api/articles/a-1/view").await.assert_ok().assert_json_path("views", 1);
+    app.post("/api/articles/a-1/view")
+        .await
+        .assert_ok()
+        .assert_json_path("views", 1);
     app.post("/api/articles/a-2/view").await.assert_status(409);
 
     dynamodb
@@ -891,11 +876,12 @@ async fn viewing_an_article_counts_the_view(app: Application) {
         .assert_sent(|request| request.operation == "UpdateItem")
         .assert_not_sent(|request| request.operation == "Scan");
     assert_eq!(dynamodb.item::<Article>("a-1").unwrap().views, 1);
-    assert_eq!(dynamodb.raw_items::<Article>()[0]["title"], AttributeValue::S("Hello".to_owned()));
+    assert_eq!(
+        dynamodb.raw_items::<Article>()[0]["title"],
+        AttributeValue::S("Hello".to_owned())
+    );
 }
 ```
-
-The test posts to a handler that counts with `Article::update_by_key(id).increment("views", 1)`, for an `Article` model whose table is registered with `table::<Article>()`.
 
 | Method | What it does |
 | --- | --- |
