@@ -1,5 +1,8 @@
 //! The README's examples, copied as they are, in a booted application: what the README says they
 //! do, they do. The README also names the hash of every file in `dist/`.
+//!
+//! `EditInvoice` and `DeleteProject` leave out their `authorize` hooks, which need logged-in
+//! users: the scratch application runs those, and `review.rs` tests the hook itself.
 
 #![allow(
     clippy::unused_self,

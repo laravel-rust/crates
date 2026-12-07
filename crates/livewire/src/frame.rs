@@ -3,7 +3,7 @@
 //! without taking them as arguments.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use laravel::http::Request;
@@ -25,6 +25,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Scope {
     request: OnceLock<Arc<Request>>,
     session: OnceLock<Option<Session>>,
+    /// The update request's method, URI, headers and extensions, for persistent middleware.
+    parts: OnceLock<laravel::axum::http::request::Parts>,
     pub(crate) update: bool,
     state: Mutex<ScopeState>,
 }
@@ -57,6 +59,38 @@ struct ScopeState {
     rendered_styles: bool,
     redirected: bool,
     stubbed: HashMap<String, (String, String)>,
+    /// How deep the component being mounted sits among the components mounting it.
+    depth: usize,
+    /// The components of this request, by ID, so that none comes twice.
+    seen: HashSet<String>,
+    /// The pages whose persistent middleware this request already passed.
+    passed: HashSet<String>,
+}
+
+/// The deepest that components may nest in one render, counting from the component or page
+/// that starts it, as a component that renders itself without end would.
+pub(crate) const MAX_NESTING: usize = 64;
+
+/// Each level of nesting mounts the next while it renders, which takes stack space, so every
+/// this many levels a child mounts on a task of its own, which starts with an empty stack.
+pub(crate) const LEVELS_PER_TASK: usize = 16;
+
+/// Holds one level of nesting while a child mounts; dropping it leaves the level.
+#[derive(Debug)]
+pub(crate) struct Nesting(Arc<Scope>, usize);
+
+impl Nesting {
+    /// How deep the child sits, from 1.
+    pub(crate) const fn depth(&self) -> usize {
+        self.1
+    }
+}
+
+impl Drop for Nesting {
+    fn drop(&mut self) {
+        let mut state = lock(&self.0.state);
+        state.depth = state.depth.saturating_sub(1);
+    }
 }
 
 impl Scope {
@@ -64,6 +98,7 @@ impl Scope {
         Arc::new(Self {
             request: OnceLock::new(),
             session: OnceLock::new(),
+            parts: OnceLock::new(),
             update,
             state: Mutex::new(ScopeState {
                 nonce: laravel::str::random(16),
@@ -94,6 +129,15 @@ impl Scope {
 
     pub(crate) fn request(&self) -> Option<Arc<Request>> {
         self.request.get().cloned()
+    }
+
+    pub(crate) fn set_parts(&self, parts: laravel::axum::http::request::Parts) {
+        let _ = self.parts.set(parts);
+    }
+
+    /// A copy of the update request's parts.
+    pub(crate) fn parts(&self) -> Option<laravel::axum::http::request::Parts> {
+        self.parts.get().cloned()
     }
 
     pub(crate) fn session(&self) -> Option<Session> {
@@ -185,6 +229,37 @@ impl Scope {
     pub(crate) fn stubbed(&self, id: &str) -> Option<(String, String)> {
         lock(&self.state).stubbed.get(id).cloned()
     }
+
+    /// Enters one more level of nesting for a child that is about to mount.
+    ///
+    /// # Errors
+    ///
+    /// Fails past [`MAX_NESTING`] levels, as a component that renders itself without end would.
+    pub(crate) fn nest(self: &Arc<Self>) -> laravel::Result<Nesting> {
+        let mut state = lock(&self.state);
+        if state.depth >= MAX_NESTING {
+            return Err(laravel::Error::msg(format!(
+                "components nest more than {MAX_NESTING} levels deep: does a component render itself without end?"
+            )));
+        }
+        state.depth += 1;
+        Ok(Nesting(Arc::clone(self), state.depth))
+    }
+
+    /// Records that this request updates the component `id`, and whether it already did.
+    pub(crate) fn first_sight(&self, id: &str) -> bool {
+        lock(&self.state).seen.insert(id.to_owned())
+    }
+
+    /// Whether this request already passed the persistent middleware of `page`.
+    pub(crate) fn passed(&self, page: &str) -> bool {
+        lock(&self.state).passed.contains(page)
+    }
+
+    /// Records that this request passed the persistent middleware of `page`.
+    pub(crate) fn mark_passed(&self, page: String) {
+        lock(&self.state).passed.insert(page);
+    }
 }
 
 /// A `dispatch` waiting to go to the browser.
@@ -218,9 +293,14 @@ pub(crate) struct FrameState {
     pub dispatched: Vec<Dispatched>,
     pub redirect: Option<String>,
     pub navigate: bool,
+    /// A URL the component tried to redirect to that isn't a path or an http(s) URL.
+    pub refused_redirect: Option<String>,
     pub skip_render: bool,
     pub js: Vec<String>,
     pub computed: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
+    /// The route parameters a full-page component mounts with, by name, as the route has them:
+    /// models among them are found through the route's binding.
+    pub route_params: Vec<(String, String)>,
 }
 
 /// The component being run.

@@ -82,6 +82,19 @@ impl Payload {
         if payload.components.len() > config.max_components {
             return Err(refused(413, "the update has too many components"));
         }
+        // livewire.js sends each component once: copies of one snapshot would run its actions
+        // again from the same state, so the whole request is refused before any of them runs...
+        let mut ids = std::collections::HashSet::new();
+        for component in &payload.components {
+            let id = serde_json::from_str::<Value>(&component.snapshot)
+                .ok()
+                .and_then(|snapshot| snapshot["memo"]["id"].as_str().map(str::to_owned));
+            if let Some(id) = id
+                && !ids.insert(id)
+            {
+                return Err(refused(400, "the update carries the same component twice"));
+            }
+        }
         let mut components = Vec::with_capacity(payload.components.len());
         for component in payload.components {
             if component.updates.0.len() > config.max_updates {
@@ -124,9 +137,13 @@ pub async fn update(request: Request) -> laravel::Result<Response> {
     let keys = Keys::current()?;
 
     let scope = Scope::new(true);
-    let request = Arc::new(request);
+    let (parts, body) = request.into_http().into_parts();
+    scope.set_parts(parts.clone());
+    let request = Arc::new(Request::from_http(
+        laravel::axum::http::Request::from_parts(parts, body),
+    ));
     scope.set_request(Arc::clone(&request));
-    let responses = Arc::clone(&scope)
+    let result = Arc::clone(&scope)
         .run(async {
             let mut responses = Vec::with_capacity(components.len());
             for component in components {
@@ -134,7 +151,17 @@ pub async fn update(request: Request) -> laravel::Result<Response> {
             }
             Ok::<_, laravel::Error>(responses)
         })
-        .await?;
+        .await;
+    let responses = match result {
+        Ok(responses) => responses,
+        Err(error) => {
+            // A persistent middleware of the page answered for the whole request...
+            return match crate::persistent::take_refusal(&error) {
+                Some(response) => Ok(response),
+                None => Err(error),
+            };
+        }
+    };
 
     // Flashed data shows in this render only, unless a component redirected...
     if !scope.redirected()

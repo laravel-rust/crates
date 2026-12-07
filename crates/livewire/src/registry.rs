@@ -190,7 +190,7 @@ pub(crate) trait AnyComponent: Send + Sync {
         name: &'a str,
         value: Value,
     ) -> BoxFuture<'a, Result<(), InputError>>;
-    fn validate_properties(&self) -> BoxFuture<'_, Result<(), ValidationError>>;
+    fn validate_property(&self, name: &str) -> BoxFuture<'_, Result<(), ValidationError>>;
     fn hook<'a>(&'a mut self, hook: Hook<'a>) -> BoxFuture<'a, laravel::Result<HookOutcome>>;
     fn call<'a>(
         &'a mut self,
@@ -233,8 +233,8 @@ impl<C: Component> AnyComponent for C {
         Properties::set_property(self, name, value)
     }
 
-    fn validate_properties(&self) -> BoxFuture<'_, Result<(), ValidationError>> {
-        Properties::validate_properties(self)
+    fn validate_property(&self, name: &str) -> BoxFuture<'_, Result<(), ValidationError>> {
+        Properties::validate_property(self, name)
     }
 
     fn hook<'a>(&'a mut self, hook: Hook<'a>) -> BoxFuture<'a, laravel::Result<HookOutcome>> {

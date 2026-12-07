@@ -1,0 +1,5 @@
+<div>
+    <p dusk="clicks">Clicks: {{ clicks }}</p>
+    <button dusk="click" wire:click="add">Add</button>
+    {% for name in names %}<div wire:key="row-{{ loop.index0 }}">{{ livewire("review.keyed-row", key=name, name=name) }}</div>{% endfor %}
+</div>

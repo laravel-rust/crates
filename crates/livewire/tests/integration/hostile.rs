@@ -414,20 +414,55 @@ async fn children_claimed_by_the_browser_are_checked(app: Application) {
 
 #[laravel::test(app = create)]
 async fn several_components_update_in_one_request(app: Application) {
-    let counter = counter(&app).await;
-    let form = Livewire::test::<ContactForm>(&app).await;
-    let body = json!({"components": [
-        {"snapshot": counter.snapshot().unwrap(), "updates": {}, "calls": [{"path": "", "method": "increment", "params": []}]},
-        {"snapshot": form.snapshot().unwrap(), "updates": {"name": "Abigail"}, "calls": []},
+    // Two components of one page, in one session, as livewire.js bundles them...
+    let page = app.get("/events").await;
+    page.assert_ok();
+    let html = page.text();
+    let snapshots: Vec<String> = html
+        .split("wire:snapshot=\"")
+        .skip(1)
+        .map(|rest| crate::snapshot_attribute(&format!("wire:snapshot=\"{rest}")))
+        .collect();
+    assert_eq!(snapshots.len(), 2);
+    let body = json!({"_token": "", "components": [
+        {"snapshot": snapshots[0], "updates": {}, "calls": [{"path": "", "method": "notify", "params": []}]},
+        {"snapshot": snapshots[1], "updates": {"last": "Abigail"}, "calls": []},
     ]});
-    let response = post(&app, &counter, body).await;
+    let response = app
+        .post("/livewire/update")
+        .with_cookies_from(&page)
+        .json(body)
+        .await;
     response.assert_ok();
     let components = response.json()["components"].clone();
     assert_eq!(components.as_array().unwrap().len(), 2);
     let first: Value = serde_json::from_str(components[0]["snapshot"].as_str().unwrap()).unwrap();
     let second: Value = serde_json::from_str(components[1]["snapshot"].as_str().unwrap()).unwrap();
-    assert_eq!(first["data"]["count"], 1);
-    assert_eq!(second["data"]["name"], "Abigail");
+    assert_eq!(first["data"]["sent"], 1);
+    assert_eq!(second["data"]["last"], "Abigail");
+
+    // ...but the same component twice is refused before either runs.
+    let body = json!({"_token": "", "components": [
+        {"snapshot": snapshots[0], "updates": {}, "calls": [{"path": "", "method": "notify", "params": []}]},
+        {"snapshot": snapshots[0], "updates": {}, "calls": [{"path": "", "method": "notify", "params": []}]},
+    ]});
+    app.post("/livewire/update")
+        .with_cookies_from(&page)
+        .json(body)
+        .await
+        .assert_status(400);
+
+    // A component of another session is refused too.
+    let other = Livewire::test::<ContactForm>(&app).await;
+    let body = json!({"_token": "", "components": [
+        {"snapshot": snapshots[0], "updates": {}, "calls": []},
+        {"snapshot": other.snapshot().unwrap(), "updates": {"name": "Abigail"}, "calls": []},
+    ]});
+    app.post("/livewire/update")
+        .with_cookies_from(&page)
+        .json(body)
+        .await
+        .assert_status(419);
 }
 
 fn production() -> Application {
@@ -498,7 +533,9 @@ fn sign(data: &Value, memo: &Value) -> String {
     );
     let app_key = "base64:bGl2ZXdpcmUtdGVzdHMta2V5LWZvci1zbmFwc2hvdHM=";
     let mut derive = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(app_key.as_bytes()).unwrap();
-    derive.update(b"laravel-livewire snapshot checksum");
+    derive.update(b"laravel-livewire snapshot checksum\0");
+    // The key also depends on the application's URL, `APP_URL`, here the default...
+    derive.update(b"http://localhost");
     let key = derive.finalize().into_bytes();
     let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(&key).unwrap();
     mac.update(text.as_bytes());

@@ -62,6 +62,15 @@ pub struct LivewireConfig {
 
     /// The most calls one component may receive in one request. `LIVEWIRE_MAX_CALLS`.
     pub max_calls: usize,
+
+    /// The most route keys one list of models may take from the browser, as an action's
+    /// argument. `LIVEWIRE_MAX_MODELS`.
+    pub max_models: usize,
+
+    /// How many minutes a snapshot stays usable after the server made it, or `None` for the
+    /// session's lifetime, `SESSION_LIFETIME`. Every response makes a new one, so only pages left
+    /// alone for longer expire. `LIVEWIRE_SNAPSHOT_LIFETIME`.
+    pub snapshot_lifetime_minutes: Option<u64>,
 }
 
 impl Default for LivewireConfig {
@@ -79,6 +88,8 @@ impl Default for LivewireConfig {
             max_components: 50,
             max_updates: 250,
             max_calls: 50,
+            max_models: 100,
+            snapshot_lifetime_minutes: None,
         }
     }
 }
@@ -132,7 +143,19 @@ impl LivewireConfig {
             max_components: number("LIVEWIRE_MAX_COMPONENTS", defaults.max_components),
             max_updates: number("LIVEWIRE_MAX_UPDATES", defaults.max_updates),
             max_calls: number("LIVEWIRE_MAX_CALLS", defaults.max_calls),
+            max_models: number("LIVEWIRE_MAX_MODELS", defaults.max_models),
+            snapshot_lifetime_minutes: env
+                .get::<u64>("LIVEWIRE_SNAPSHOT_LIFETIME")
+                .filter(|minutes| *minutes > 0),
         }
+    }
+
+    /// How long a snapshot stays usable: `snapshot_lifetime_minutes`, or the session's lifetime.
+    pub(crate) fn snapshot_lifetime(&self) -> std::time::Duration {
+        self.snapshot_lifetime_minutes.map_or_else(
+            || *laravel::config().session.lifetime,
+            |minutes| std::time::Duration::from_secs(minutes.saturating_mul(60)),
+        )
     }
 
     /// The configuration of the current application, or the defaults when it has none.

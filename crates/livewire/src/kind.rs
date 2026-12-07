@@ -16,7 +16,9 @@ use serde_json::{Map, Value};
 
 use crate::BoxFuture;
 use crate::component::{Args, InputError, InvalidValue};
+use crate::config::LivewireConfig;
 use crate::errors::refused;
+use crate::frame::{Frame, Scope};
 use crate::value::{self, from_value};
 
 /// A type that stays on the server and travels as its route key: every `#[model]`.
@@ -64,8 +66,37 @@ async fn find<T: RouteModel>(key: Value) -> laravel::Result<Option<T>> {
     T::find(key).await
 }
 
-async fn find_or_404<T: RouteModel>(key: Value) -> laravel::Result<T> {
+pub(crate) async fn find_or_404<T: RouteModel>(key: Value) -> laravel::Result<T> {
     find::<T>(key).await?.ok_or_else(|| laravel::abort(404))
+}
+
+/// The page request, when `value` is what its route has as the parameter `name` while a
+/// full-page component mounts: such a model is found through the route's binding, which keeps
+/// scoped bindings and custom keys such as `{post:slug}`.
+fn route_binding(name: &str, value: &Value) -> Option<std::sync::Arc<laravel::http::Request>> {
+    let frame = Frame::current()?;
+    let bound = frame
+        .state()
+        .route_params
+        .iter()
+        .any(|(param, raw)| param == name && value.as_str() == Some(raw.as_str()));
+    if !bound {
+        return None;
+    }
+    Scope::current()?.request()
+}
+
+/// The model `value` names: through the route's binding for a full page's route parameter, or
+/// else by its key.
+async fn find_named<T: RouteModel>(
+    value: Value,
+    name: String,
+    route: Option<std::sync::Arc<laravel::http::Request>>,
+) -> laravel::Result<T> {
+    if let Some(request) = route {
+        return request.model::<T>(&name).await;
+    }
+    find_or_404::<T>(key_of(value, &name)?).await
 }
 
 /// A model's key as the browser or a template sends it: text or a number, never a whole model.
@@ -99,7 +130,7 @@ pub trait PlainKind<T> {
     /// The value from the snapshot.
     fn hydrate<'a>(&self, raw: &'a Value) -> BoxFuture<'a, laravel::Result<T>>;
     /// The value from the browser or a template.
-    fn read_input(&self, value: Value) -> BoxFuture<'static, Result<T, InputError>>;
+    fn read_input(&self, value: Value, name: &str) -> BoxFuture<'static, Result<T, InputError>>;
     /// An argument of a call.
     fn read_arg<'a>(
         &self,
@@ -136,7 +167,7 @@ impl<T: Serialize + DeserializeOwned + Send + 'static> PlainKind<T> for Kind<T> 
         Box::pin(std::future::ready(result))
     }
 
-    fn read_input(&self, value: Value) -> BoxFuture<'static, Result<T, InputError>> {
+    fn read_input(&self, value: Value, _name: &str) -> BoxFuture<'static, Result<T, InputError>> {
         let result =
             from_value(value).map_err(|error| InputError::Invalid(InvalidValue::new(error)));
         Box::pin(std::future::ready(result))
@@ -167,7 +198,7 @@ pub trait ModelKind<T> {
     /// The model, found again by its key.
     fn hydrate<'a>(&self, raw: &'a Value) -> BoxFuture<'a, laravel::Result<T>>;
     /// The model whose key a template passes.
-    fn read_input(&self, value: Value) -> BoxFuture<'static, Result<T, InputError>>;
+    fn read_input(&self, value: Value, name: &str) -> BoxFuture<'static, Result<T, InputError>>;
     /// The model whose key the browser passes as an argument.
     fn read_arg<'a>(
         &self,
@@ -208,11 +239,10 @@ impl<T: WireModel> ModelKind<T> for &Kind<T> {
         })
     }
 
-    fn read_input(&self, value: Value) -> BoxFuture<'static, Result<T, InputError>> {
-        Box::pin(async move {
-            let key = key_of(value, T::PARAMETER)?;
-            Ok(find_or_404::<T>(key).await?)
-        })
+    fn read_input(&self, value: Value, name: &str) -> BoxFuture<'static, Result<T, InputError>> {
+        let route = route_binding(name, &value);
+        let name = name.to_owned();
+        Box::pin(async move { Ok(find_named::<T>(value, name, route).await?) })
     }
 
     fn read_arg<'a>(
@@ -222,8 +252,9 @@ impl<T: WireModel> ModelKind<T> for &Kind<T> {
         name: &str,
     ) -> BoxFuture<'static, laravel::Result<T>> {
         let value = args.get(position, name).cloned().unwrap_or(Value::Null);
+        let route = route_binding(name, &value);
         let name = name.to_owned();
-        Box::pin(async move { find_or_404::<T>(key_of(value, &name)?).await })
+        Box::pin(async move { find_named::<T>(value, name, route).await })
     }
 }
 
@@ -240,7 +271,7 @@ pub trait OptionalModelKind<T> {
     /// The model, found again by its key.
     fn hydrate<'a>(&self, raw: &'a Value) -> BoxFuture<'a, laravel::Result<T>>;
     /// The model whose key a template passes, or none for `null` or an empty string.
-    fn read_input(&self, value: Value) -> BoxFuture<'static, Result<T, InputError>>;
+    fn read_input(&self, value: Value, name: &str) -> BoxFuture<'static, Result<T, InputError>>;
     /// The model whose key the browser passes as an argument, or none.
     fn read_arg<'a>(
         &self,
@@ -288,13 +319,18 @@ impl<T: WireModel> OptionalModelKind<Option<T>> for &&Kind<Option<T>> {
         })
     }
 
-    fn read_input(&self, value: Value) -> BoxFuture<'static, Result<Option<T>, InputError>> {
+    fn read_input(
+        &self,
+        value: Value,
+        name: &str,
+    ) -> BoxFuture<'static, Result<Option<T>, InputError>> {
+        let route = route_binding(name, &value);
+        let name = name.to_owned();
         Box::pin(async move {
             if is_empty_key(&value) {
                 return Ok(None);
             }
-            let key = key_of(value, T::PARAMETER)?;
-            Ok(Some(find_or_404::<T>(key).await?))
+            Ok(Some(find_named::<T>(value, name, route).await?))
         })
     }
 
@@ -305,12 +341,13 @@ impl<T: WireModel> OptionalModelKind<Option<T>> for &&Kind<Option<T>> {
         name: &str,
     ) -> BoxFuture<'static, laravel::Result<Option<T>>> {
         let value = args.get(position, name).cloned().unwrap_or(Value::Null);
+        let route = route_binding(name, &value);
         let name = name.to_owned();
         Box::pin(async move {
             if is_empty_key(&value) {
                 return Ok(None);
             }
-            find_or_404::<T>(key_of(value, &name)?).await.map(Some)
+            find_named::<T>(value, name, route).await.map(Some)
         })
     }
 }
@@ -328,7 +365,7 @@ pub trait ModelListKind<T> {
     /// The models found again by their keys; models that are gone are left out.
     fn hydrate<'a>(&self, raw: &'a Value) -> BoxFuture<'a, laravel::Result<T>>;
     /// The models whose keys a template passes.
-    fn read_input(&self, value: Value) -> BoxFuture<'static, Result<T, InputError>>;
+    fn read_input(&self, value: Value, name: &str) -> BoxFuture<'static, Result<T, InputError>>;
     /// The models whose keys the browser passes as an argument.
     fn read_arg<'a>(
         &self,
@@ -338,14 +375,40 @@ pub trait ModelListKind<T> {
     ) -> BoxFuture<'static, laravel::Result<T>>;
 }
 
+/// The models of `keys`, in their order, without those that are gone. A key that comes again is
+/// looked up once.
 async fn find_all<T: RouteModel>(keys: Vec<Value>) -> laravel::Result<Vec<T>> {
+    let mut found: std::collections::HashMap<String, Option<T>> = std::collections::HashMap::new();
     let mut models = Vec::with_capacity(keys.len());
     for key in keys {
-        if let Some(model) = find::<T>(key).await? {
-            models.push(model);
+        let text = key.to_string();
+        if !found.contains_key(&text) {
+            let model = find::<T>(key).await?;
+            found.insert(text.clone(), model);
+        }
+        if let Some(Some(model)) = found.get(&text) {
+            models.push(model.clone());
         }
     }
     Ok(models)
+}
+
+/// The keys of a list of models that the browser sends, at most `LIVEWIRE_MAX_MODELS` of them,
+/// each once.
+fn browser_keys(value: Value, name: &str) -> laravel::Result<Vec<Value>> {
+    let keys = keys_of(value, name)?;
+    let max = LivewireConfig::current().max_models;
+    if keys.len() > max {
+        return Err(refused(
+            413,
+            format!("`{name}` names more than {max} models"),
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    Ok(keys
+        .into_iter()
+        .filter(|key| seen.insert(key.to_string()))
+        .collect())
 }
 
 fn keys_of(value: Value, name: &str) -> laravel::Result<Vec<Value>> {
@@ -392,8 +455,13 @@ impl<T: WireModel> ModelListKind<Vec<T>> for &&&Kind<Vec<T>> {
         })
     }
 
-    fn read_input(&self, value: Value) -> BoxFuture<'static, Result<Vec<T>, InputError>> {
-        Box::pin(async move { Ok(find_all::<T>(keys_of(value, T::PARAMETER)?).await?) })
+    fn read_input(
+        &self,
+        value: Value,
+        name: &str,
+    ) -> BoxFuture<'static, Result<Vec<T>, InputError>> {
+        let keys = keys_of(value, name);
+        Box::pin(async move { Ok(find_all::<T>(keys?).await?) })
     }
 
     fn read_arg<'a>(
@@ -403,7 +471,55 @@ impl<T: WireModel> ModelListKind<Vec<T>> for &&&Kind<Vec<T>> {
         name: &str,
     ) -> BoxFuture<'static, laravel::Result<Vec<T>>> {
         let value = args.get(position, name).cloned().unwrap_or(Value::Null);
-        let name = name.to_owned();
-        Box::pin(async move { find_all::<T>(keys_of(value, &name)?).await })
+        let keys = browser_keys(value, name);
+        Box::pin(async move { find_all::<T>(keys?).await })
     }
 }
+
+/// What a type checks to where a model may not go, when it isn't a model.
+#[derive(Debug)]
+pub struct NotAModel;
+
+/// What a model checks to where a model may not go, such as inside an `Option<Vec<..>>` or a
+/// map. `#[derive(Component)]` expects a [`NotAModel`] there, so the field fails to compile: keep
+/// such a model as a [`ModelKey`](crate::ModelKey), or as a property of its own.
+#[derive(Debug)]
+pub struct UseModelKeyForAModelInsideAnotherType;
+
+/// The type whose model check a call picks, as [`Kind`] does.
+#[derive(Debug)]
+pub struct ModelProbe<T: ?Sized>(PhantomData<fn(&T)>);
+
+impl<T: ?Sized> ModelProbe<T> {
+    /// The probe of `T`.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<T: ?Sized> Default for ModelProbe<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The check of a type that isn't a model.
+pub trait ModelCheckPlain {
+    /// Passes.
+    fn livewire_model_check(&self) -> NotAModel {
+        NotAModel
+    }
+}
+
+impl<T: ?Sized> ModelCheckPlain for ModelProbe<T> {}
+
+/// The check of a model.
+pub trait ModelCheckModel {
+    /// Fails, as a type the derive doesn't expect.
+    fn livewire_model_check(&self) -> UseModelKeyForAModelInsideAnotherType {
+        UseModelKeyForAModelInsideAnotherType
+    }
+}
+
+impl<T: WireModel> ModelCheckModel for &ModelProbe<T> {}

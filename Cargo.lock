@@ -2362,10 +2362,12 @@ dependencies = [
  "laravel-dusk",
  "laravel-livewire-macros",
  "laravel-rust",
+ "laravel-rust-core",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "tower",
 ]
 
 [[package]]

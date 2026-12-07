@@ -10,10 +10,13 @@ mod endpoint;
 mod errors;
 mod frame;
 mod html;
+mod internals;
 mod kind;
 mod lifecycle;
 mod middleware;
+mod model_key;
 mod page;
+mod persistent;
 mod provider;
 mod registry;
 mod snapshot;
@@ -32,6 +35,7 @@ pub use crate::endpoint::update;
 pub use crate::errors::ErrorBag;
 pub use crate::kind::WireModel;
 pub use crate::middleware::HandleComponents;
+pub use crate::model_key::ModelKey;
 pub use crate::page::page;
 pub use crate::provider::LivewireServiceProvider;
 pub use crate::registry::Registration;
@@ -58,7 +62,10 @@ pub mod __private {
     pub use serde_json::Value;
 
     pub use crate::BoxFuture;
-    pub use crate::kind::{Kind, ModelKind, ModelListKind, OptionalModelKind, PlainKind};
+    pub use crate::kind::{
+        Kind, ModelCheckModel, ModelCheckPlain, ModelKind, ModelListKind, ModelProbe, NotAModel,
+        OptionalModelKind, PlainKind, UseModelKeyForAModelInsideAnotherType,
+    };
     pub use crate::registry::{Registration, component_name};
 
     use crate::frame::{Frame, Scope};

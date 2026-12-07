@@ -10,7 +10,7 @@ use crate::component::Component;
 use crate::config::LivewireConfig;
 use crate::frame::Scope;
 use crate::html;
-use crate::lifecycle::{self, Children, redirect_of};
+use crate::lifecycle::{self, Mounting, Origin, Previous, redirect_of};
 use crate::registry::{Registration, Registry};
 
 /// The route handler that renders the component `C` as a whole page, in its layout:
@@ -41,6 +41,7 @@ pub async fn page<C: Component>(request: Request) -> laravel::Result<Response> {
         ))
     })?;
     let mut props = Map::new();
+    let mut route_params = Vec::new();
     let names = C::info()
         .mount_parameters
         .iter()
@@ -49,6 +50,7 @@ pub async fn page<C: Component>(request: Request) -> laravel::Result<Response> {
     for name in names {
         if let Some(value) = request.route(name) {
             props.insert(name.to_owned(), Value::String(value.to_owned()));
+            route_params.push((name.to_owned(), value.to_owned()));
         }
     }
 
@@ -57,7 +59,7 @@ pub async fn page<C: Component>(request: Request) -> laravel::Result<Response> {
         None => (Scope::new(false), true),
     };
     scope.set_request(Arc::new(request));
-    let rendering = render(registration, props, &scope);
+    let rendering = render(registration, props, route_params, &scope);
     let result = if own_scope {
         Arc::clone(&scope).run(rendering).await
     } else {
@@ -75,10 +77,22 @@ pub async fn page<C: Component>(request: Request) -> laravel::Result<Response> {
 async fn render(
     registration: &'static Registration,
     props: Map<String, Value>,
+    route_params: Vec<(String, String)>,
     scope: &Arc<Scope>,
 ) -> laravel::Result<String> {
     let config = LivewireConfig::current();
-    let mounted = lifecycle::mount(registration, props, None, scope).await?;
+    let origin = Origin::of(scope);
+    let mounted = lifecycle::mount(
+        registration,
+        props,
+        Mounting {
+            parent: None,
+            origin: origin.clone(),
+            route_params,
+        },
+        scope,
+    )
+    .await?;
     let layout = registration
         .info()
         .layout
@@ -90,12 +104,13 @@ async fn render(
     scope.collect();
     let rendered = view.render();
     let pending = scope.collected();
-    let (html, _) = lifecycle::resolve_children(
+    let (html, _, _) = lifecycle::resolve_children(
         rendered?.into_string(),
         pending,
         None,
-        &Children::new(),
+        &Previous::default(),
         scope,
+        &origin,
     )
     .await?;
     Ok(inject_assets(html, scope, &config))

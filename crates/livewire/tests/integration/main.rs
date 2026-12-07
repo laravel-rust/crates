@@ -10,6 +10,7 @@ mod features;
 mod hostile;
 mod payloads;
 mod readme;
+mod review;
 
 use laravel::testing::TestResponse;
 use serde_json::{Value, json};

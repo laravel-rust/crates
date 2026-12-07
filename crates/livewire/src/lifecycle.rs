@@ -11,14 +11,26 @@ use crate::BoxFuture;
 use crate::component::{Args, Attempt, Hook, HookOutcome, InputError};
 use crate::config::LivewireConfig;
 use crate::errors::{ErrorBag, refused, within};
-use crate::frame::{Frame, PendingChild, Scope};
+use crate::frame::{Frame, LEVELS_PER_TASK, PendingChild, Scope};
 use crate::html::{root_tag, with_root_attributes};
 use crate::registry::{AnyComponent, Registration, Registry};
-use crate::snapshot::{Keys, Snapshot, SnapshotError};
-use crate::value::{self, REMOVAL};
+use crate::snapshot::{Keys, MAX_CHILD_KEY_BYTES, Snapshot, SnapshotError, encode_child_key};
+use crate::value::{self, MAX_INPUT_DEPTH, MAX_SNAPSHOT_DEPTH, REMOVAL};
 
 /// Children of a render, by key: their tag and ID.
 pub(crate) type Children = IndexMap<String, (String, String)>;
+
+/// The parameters each child was mounted with, by key, as digests that the parent's snapshot
+/// signs.
+pub(crate) type Mounts = IndexMap<String, String>;
+
+/// What a parent's last render left: the children the browser still has, which the browser may
+/// change, and the digests of the parameters its children were mounted with, which it can't.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Previous {
+    pub children: Children,
+    pub mounts: Mounts,
+}
 
 /// A mounted component's HTML, ready for the page.
 #[derive(Debug, Clone)]
@@ -71,22 +83,83 @@ pub(crate) struct ComponentUpdate {
     pub calls: Vec<Call>,
 }
 
-/// What the request's own details add to a snapshot's memo.
+/// The page a component belongs to, as its snapshot's memo remembers it: the request that
+/// rendered the page, and the route that handled it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Origin {
     pub path: String,
     pub method: String,
     pub origin: String,
+    /// The route's URI pattern and domain pattern, or `None` when no route handled the request.
+    pub route: Option<(String, Option<String>)>,
 }
 
 impl Origin {
+    /// The page the current request renders.
     pub(crate) fn of(scope: &Scope) -> Self {
         scope.request().map_or_else(Self::default, |request| Self {
             path: request.path().to_owned(),
             method: request.method().to_string(),
             origin: request.origin(),
+            route: request
+                .current_route()
+                .map(|route| (route.uri().to_owned(), route.domain().map(str::to_owned))),
         })
     }
+
+    /// The page a snapshot belongs to.
+    pub(crate) fn of_snapshot(snapshot: &Snapshot) -> Self {
+        let route = snapshot
+            .memo
+            .get("route")
+            .and_then(Value::as_object)
+            .and_then(|route| {
+                let uri = route.get("uri")?.as_str()?.to_owned();
+                let domain = route
+                    .get("domain")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                Some((uri, domain))
+            });
+        Self {
+            path: snapshot.memo_str("path").unwrap_or_default().to_owned(),
+            method: snapshot.memo_str("method").unwrap_or_default().to_owned(),
+            origin: snapshot.memo_str("origin").unwrap_or_default().to_owned(),
+            route,
+        }
+    }
+
+    fn route_value(&self) -> Value {
+        self.route.as_ref().map_or(Value::Null, |(uri, domain)| {
+            let mut route = Map::new();
+            route.insert("uri".to_owned(), Value::String(uri.clone()));
+            route.insert(
+                "domain".to_owned(),
+                domain.clone().map_or(Value::Null, Value::String),
+            );
+            Value::Object(route)
+        })
+    }
+
+    /// The page, as one string, to pass its persistent middleware once per request.
+    pub(crate) fn page_key(&self) -> String {
+        let (uri, domain) = self.route.as_ref().map_or(("", ""), |(uri, domain)| {
+            (uri.as_str(), domain.as_deref().unwrap_or(""))
+        });
+        format!("{} {} {uri} {domain}", self.method, self.path)
+    }
+}
+
+/// How a component comes to mount: as a page's or a view's own component, or as the child of
+/// another, and with what it knows about the page.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Mounting {
+    /// The parent's ID and the key the parent mounts the child under.
+    pub parent: Option<(String, String)>,
+    /// The page the component belongs to.
+    pub origin: Origin,
+    /// A full-page component's route parameters, by name, as the route has them.
+    pub route_params: Vec<(String, String)>,
 }
 
 /// The view a component renders when it has no `render` method: `livewire.<name>`.
@@ -99,11 +172,10 @@ pub(crate) fn default_view(config: &LivewireConfig, name: &str) -> String {
 }
 
 /// Mounts a component, renders it with its children and returns its HTML with its snapshot.
-/// `parent` is the parent's ID and the key the parent mounts it under.
 pub(crate) fn mount<'a>(
     registration: &'static Registration,
     props: Map<String, Value>,
-    parent: Option<(String, String)>,
+    mounting: Mounting,
     scope: &'a Arc<Scope>,
 ) -> BoxFuture<'a, laravel::Result<Mounted>> {
     Box::pin(async move {
@@ -113,13 +185,14 @@ pub(crate) fn mount<'a>(
             registration.name(),
             ErrorBag::new(),
         );
+        frame.state().route_params = mounting.route_params.clone();
         frame
             .run(mount_in_frame(
                 &mut *component,
                 registration,
                 &frame,
                 props,
-                parent,
+                mounting,
                 scope,
             ))
             .await
@@ -131,7 +204,7 @@ async fn mount_in_frame(
     registration: &'static Registration,
     frame: &Arc<Frame>,
     props: Map<String, Value>,
-    parent: Option<(String, String)>,
+    mounting: Mounting,
     scope: &Arc<Scope>,
 ) -> laravel::Result<Mounted> {
     let name = registration.name();
@@ -163,9 +236,19 @@ async fn mount_in_frame(
         },
     )
     .await?;
+    refuse_unsafe_redirect(frame)?;
 
-    let rendered = render(component, registration, frame, &Children::new(), scope).await?;
+    let rendered = render(
+        component,
+        registration,
+        frame,
+        &Previous::default(),
+        scope,
+        &mounting.origin,
+    )
+    .await?;
     component.hook(Hook::Dehydrate).await?;
+    refuse_unsafe_redirect(frame)?;
     let title = match component.hook(Hook::Title).await? {
         HookOutcome::Title(title) => title,
         _ => registration.info().title.map(str::to_owned),
@@ -179,20 +262,21 @@ async fn mount_in_frame(
         scope.mark_redirected();
     }
 
-    let (html, children) = rendered.unwrap_or_else(|| {
+    let (html, children, mounts) = rendered.unwrap_or_else(|| {
         (
             format!("<div wire:id=\"{}\"></div>", frame.id),
             Children::new(),
+            Mounts::new(),
         )
     });
-    let origin = Origin::of(scope);
     let snapshot = snapshot(
         component,
         registration,
         frame,
-        &children,
-        parent.as_ref(),
-        &origin,
+        &Previous { children, mounts },
+        mounting.parent.as_ref(),
+        &mounting.origin,
+        scope,
     )?;
     let effects = effects(frame, registration, true, None, None);
     let encoded = snapshot.encode();
@@ -228,14 +312,30 @@ async fn authorize(component: &mut dyn AnyComponent, attempt: Attempt) -> larave
     }
 }
 
+/// Fails when the component tried to redirect to something other than a path or an http(s)
+/// URL, such as a `javascript:` URL that a browser would run.
+fn refuse_unsafe_redirect(frame: &Frame) -> laravel::Result<()> {
+    match frame.state().refused_redirect.take() {
+        Some(url) => Err(refused(
+            400,
+            format!(
+                "refused to redirect to `{}`: a redirect goes to a path or an http(s) URL",
+                url.chars().take(80).collect::<String>()
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Renders a component's view, unless it skips rendering, and mounts or keeps its children.
 fn render<'a>(
     component: &'a mut dyn AnyComponent,
     registration: &'static Registration,
     frame: &'a Arc<Frame>,
-    previous: &'a Children,
+    previous: &'a Previous,
     scope: &'a Arc<Scope>,
-) -> BoxFuture<'a, laravel::Result<Option<(String, Children)>>> {
+    origin: &'a Origin,
+) -> BoxFuture<'a, laravel::Result<Option<(String, Children, Mounts)>>> {
     Box::pin(async move {
         if frame.state().skip_render {
             return Ok(None);
@@ -264,74 +364,166 @@ fn render<'a>(
         let html = rendered?.into_string();
         let html = with_root_attributes(&html, &[("wire:id", &frame.id)])
             .map_err(|_| missing_root(registration.name()))?;
-        let (html, children) =
-            resolve_children(html, pending, Some(&frame.id), previous, scope).await?;
+        let (html, children, mounts) =
+            resolve_children(html, pending, Some(&frame.id), previous, scope, origin).await?;
         component.hook(Hook::Rendered(&html)).await?;
         scope.mark_rendered();
-        Ok(Some((html, children)))
+        Ok(Some((html, children, mounts)))
     })
+}
+
+/// What a child is mounted with, as the text its digest signs: its component's name and its
+/// parameters, as canonical JSON.
+fn mount_text(name: &str, props: &Map<String, Value>) -> String {
+    let mut text = String::new();
+    crate::snapshot::canonical(
+        &mut text,
+        &Value::Array(vec![
+            Value::String(name.to_owned()),
+            Value::Object(props.clone()),
+        ]),
+    );
+    text
 }
 
 /// Puts each child where its marker is: a child the parent's last render left in the browser
 /// stays there as an empty element with its ID, and a new one is mounted.
+///
+/// A child that the parent mounted before, but that the browser no longer has, mounts again only
+/// with the parameters it first had: the browser may drop a child from the snapshot's
+/// `children`, which it doesn't sign, and parameters can come from state the browser changes.
 pub(crate) fn resolve_children<'a>(
     mut html: String,
     pending: Vec<PendingChild>,
     parent: Option<&'a str>,
-    previous: &'a Children,
+    previous: &'a Previous,
     scope: &'a Arc<Scope>,
-) -> BoxFuture<'a, laravel::Result<(String, Children)>> {
+    origin: &'a Origin,
+) -> BoxFuture<'a, laravel::Result<(String, Children, Mounts)>> {
     Box::pin(async move {
+        let keys = if parent.is_some() && !pending.is_empty() {
+            Some(Keys::current()?)
+        } else {
+            None
+        };
         let mut children = Children::new();
+        let mut mounts = Mounts::new();
         for (index, child) in pending.into_iter().enumerate() {
-            let key = child.key.clone().unwrap_or_else(|| format!("lw-{index}"));
-            if parent.is_some() && children.contains_key(&key) {
+            let raw = child.key.clone().unwrap_or_else(|| format!("lw-{index}"));
+            if raw.is_empty() || raw.len() > MAX_CHILD_KEY_BYTES {
                 return Err(laravel::Error::msg(format!(
-                    "two child components have the key `{key}`: give each child its own `key`"
+                    "a child's key is empty or longer than {MAX_CHILD_KEY_BYTES} bytes"
                 )));
             }
-            let replacement = match (parent, previous.get(&key)) {
+            let key = encode_child_key(&raw);
+            if parent.is_some() && children.contains_key(&key) {
+                return Err(laravel::Error::msg(format!(
+                    "two child components have the key `{raw}`: give each child its own `key`"
+                )));
+            }
+            let replacement = match (parent, previous.children.get(&key)) {
                 (Some(parent), Some((tag, id))) => {
+                    // The browser keeps a child: one this parent mounted, under this key...
+                    let Some(digest) = previous.mounts.get(&key) else {
+                        return Err(refused(
+                            419,
+                            "the browser claims a child that its parent never mounted",
+                        ));
+                    };
                     scope.stub(id, parent, &key);
-                    children.insert(key, (tag.clone(), id.clone()));
+                    children.insert(key.clone(), (tag.clone(), id.clone()));
+                    mounts.insert(key, digest.clone());
                     format!("<{tag} wire:id=\"{id}\"></{tag}>")
                 }
                 _ => {
+                    let text = mount_text(&child.name, &child.props);
+                    let digest = keys
+                        .as_ref()
+                        .map(|keys| keys.digest("mount", text.as_bytes()));
+                    if let (Some(keys), Some(signed)) = (&keys, previous.mounts.get(&key))
+                        && !keys.verify_digest("mount", text.as_bytes(), signed)
+                    {
+                        return Err(refused(
+                            419,
+                            format!(
+                                "the child under the key `{raw}` would mount again with other parameters"
+                            ),
+                        ));
+                    }
                     let registration = Registry::get().find(&child.name).ok_or_else(|| {
                         laravel::Error::msg(format!(
                             "there's no Livewire component named `{}`",
                             child.name
                         ))
                     })?;
-                    let mounted = mount(
-                        registration,
-                        child.props,
-                        parent.map(|parent| (parent.to_owned(), key.clone())),
-                        scope,
-                    )
-                    .await?;
+                    let nesting = scope.nest()?;
+                    let mounting = Mounting {
+                        parent: parent.map(|parent| (parent.to_owned(), key.clone())),
+                        origin: origin.clone(),
+                        route_params: Vec::new(),
+                    };
+                    let mounted = if nesting.depth() % LEVELS_PER_TASK == 0 {
+                        mount_on_new_task(registration, child.props, mounting, scope).await?
+                    } else {
+                        mount(registration, child.props, mounting, scope).await?
+                    };
+                    drop(nesting);
                     if parent.is_some() {
-                        children.insert(key, (mounted.tag, mounted.id));
+                        children.insert(key.clone(), (mounted.tag, mounted.id));
+                        if let Some(digest) = digest {
+                            mounts.insert(key, digest);
+                        }
                     }
                     mounted.html
                 }
             };
             html = html.replacen(&child.marker, &replacement, 1);
         }
-        Ok((html, children))
+        Ok((html, children, mounts))
     })
+}
+
+/// [`mount`] on a task of its own, with the request's context and scope, so that deep nesting
+/// starts again from an empty stack.
+async fn mount_on_new_task(
+    registration: &'static Registration,
+    props: Map<String, Value>,
+    mounting: Mounting,
+    scope: &Arc<Scope>,
+) -> laravel::Result<Mounted> {
+    let scope = Arc::clone(scope);
+    let task = laravel::task::spawn(async move {
+        Arc::clone(&scope)
+            .run(async { mount(registration, props, mounting, &scope).await })
+            .await
+    });
+    match task.await {
+        Ok(mounted) => mounted,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(error) => Err(laravel::Error::msg(format!(
+            "a child component's task ended: {error}"
+        ))),
+    }
 }
 
 fn snapshot(
     component: &dyn AnyComponent,
     registration: &'static Registration,
     frame: &Frame,
-    children: &Children,
+    previous: &Previous,
     parent: Option<&(String, String)>,
     origin: &Origin,
+    scope: &Scope,
 ) -> laravel::Result<Snapshot> {
     let config = LivewireConfig::current();
+    let keys = Keys::current()?;
     let data = component.dehydrate_properties()?;
+    if value::depth(&Value::Object(data.clone())) > MAX_SNAPSHOT_DEPTH {
+        return Err(laravel::Error::msg(format!(
+            "the state of the `{}` component nests too deeply to send to the browser",
+            registration.name()
+        )));
+    }
     let mut errors = frame.state().errors.clone();
     errors.retain_fields(|property| registration.property(property).is_some());
 
@@ -344,10 +536,12 @@ fn snapshot(
     memo.insert("path".to_owned(), Value::String(origin.path.clone()));
     memo.insert("method".to_owned(), Value::String(origin.method.clone()));
     memo.insert("origin".to_owned(), Value::String(origin.origin.clone()));
+    memo.insert("route".to_owned(), origin.route_value());
     memo.insert(
         "children".to_owned(),
         Value::Object(
-            children
+            previous
+                .children
                 .iter()
                 .map(|(key, (tag, id))| {
                     (
@@ -358,6 +552,16 @@ fn snapshot(
                 .collect(),
         ),
     );
+    memo.insert(
+        "mounts".to_owned(),
+        Value::Object(
+            previous
+                .mounts
+                .iter()
+                .map(|(key, digest)| (key.clone(), Value::String(digest.clone())))
+                .collect(),
+        ),
+    );
     memo.insert("scripts".to_owned(), Value::Array(Vec::new()));
     memo.insert("assets".to_owned(), Value::Array(Vec::new()));
     memo.insert("errors".to_owned(), errors.to_json());
@@ -365,13 +569,32 @@ fn snapshot(
         "release".to_owned(),
         Value::String(config.release_token.clone()),
     );
+    memo.insert("issued".to_owned(), Value::from(now_seconds()));
+    memo.insert(
+        "session".to_owned(),
+        Value::String(keys.digest("session", session_token(scope).as_bytes())),
+    );
     if let Some((parent, key)) = parent {
         memo.insert(
             "parent".to_owned(),
             Value::Array(vec![parent.clone().into(), key.clone().into()]),
         );
     }
-    Ok(Snapshot::sign(data, memo, &Keys::current()?))
+    Ok(Snapshot::sign(data, memo, &keys))
+}
+
+/// The CSRF token of the request's session, which a snapshot is bound to, or an empty string
+/// without a session.
+fn session_token(scope: &Scope) -> String {
+    scope
+        .session()
+        .map(|session| session.token())
+        .unwrap_or_default()
+}
+
+/// The application's time, in seconds since 1970.
+fn now_seconds() -> u64 {
+    u64::try_from(laravel::now().timestamp().as_second()).unwrap_or_default()
 }
 
 fn effects(
@@ -433,7 +656,8 @@ fn effects(
     effects
 }
 
-/// Reads and checks a snapshot from the browser.
+/// Reads and checks a snapshot from the browser: its checksum, the session and the release it
+/// belongs to, its age, the site it comes from, and the component it names.
 pub(crate) fn verified_snapshot(
     text: &str,
     keys: &Keys,
@@ -458,6 +682,22 @@ pub(crate) fn verified_snapshot(
     if snapshot.memo_str("release") != Some(config.release_token.as_str()) {
         return Err(refused(419, "the page was rendered by another release"));
     }
+    let bound = snapshot.memo_str("session").is_some_and(|digest| {
+        keys.verify_digest("session", session_token(scope).as_bytes(), digest)
+    });
+    if !bound {
+        return Err(refused(
+            419,
+            "the page belongs to another session, or to one that ended",
+        ));
+    }
+    let issued = snapshot
+        .memo_u64("issued")
+        .ok_or_else(|| refused(419, "the snapshot has no time"))?;
+    let lifetime = config.snapshot_lifetime().as_secs();
+    if now_seconds().saturating_sub(issued) > lifetime {
+        return Err(refused(419, "the page has expired"));
+    }
     let registration = Registry::get()
         .find(snapshot.name().unwrap_or_default())
         .ok_or_else(|| refused(419, "the snapshot names a component that doesn't exist"))?;
@@ -465,6 +705,9 @@ pub(crate) fn verified_snapshot(
         && snapshot.memo_str("origin") != Some(request.origin().as_str())
     {
         return Err(refused(404, "the snapshot belongs to another site"));
+    }
+    if !scope.first_sight(id) {
+        return Err(refused(400, "the update carries the same component twice"));
     }
     Ok((snapshot, registration))
 }
@@ -478,6 +721,9 @@ pub(crate) async fn update(
 ) -> laravel::Result<Value> {
     let config = LivewireConfig::current();
     let (snapshot, registration) = verified_snapshot(&update.snapshot, keys, scope, &config)?;
+    let origin = Origin::of_snapshot(&snapshot);
+    crate::persistent::pass(&origin, scope).await?;
+
     let mut component = registration.create();
     let frame = Frame::new(
         snapshot.id().unwrap_or_default().to_owned(),
@@ -492,8 +738,34 @@ pub(crate) async fn update(
             snapshot,
             update,
             scope,
+            origin,
         ))
         .await
+}
+
+/// What the browser asks of a component in one request, for its `authorize` hook: the paths it
+/// changes, the actions it calls and the events it sends, with the methods the events run.
+fn attempt_of(update: &ComponentUpdate, registration: &'static Registration) -> Attempt {
+    let info = registration.info();
+    let mut attempt = Attempt::default();
+    for (path, _) in &update.updates {
+        attempt.updates.push(path.clone());
+    }
+    for call in &update.calls {
+        if call.method == "__dispatch" {
+            if let Some(Value::String(event)) = call.params.first() {
+                attempt.events.push(event.clone());
+                for method in info.listeners_of(event) {
+                    if !attempt.calls.iter().any(|call| call == method) {
+                        attempt.calls.push(method.to_owned());
+                    }
+                }
+            }
+        } else if !attempt.calls.contains(&call.method) {
+            attempt.calls.push(call.method.clone());
+        }
+    }
+    attempt
 }
 
 async fn update_in_frame(
@@ -503,49 +775,49 @@ async fn update_in_frame(
     snapshot: Snapshot,
     update: ComponentUpdate,
     scope: &Arc<Scope>,
+    origin: Origin,
 ) -> laravel::Result<Value> {
     let info = registration.info();
     component.hydrate_properties(&snapshot.data).await?;
+    // `authorize` sees the state the browser sent back, with its models read again, and decides
+    // before any hook runs...
+    authorize(component, attempt_of(&update, registration)).await?;
     component.hook(Hook::Boot).await?;
     component.hook(Hook::Hydrate).await?;
     component.hook(Hook::Booted).await?;
-
-    let mut attempt = Attempt::default();
-    for (path, _) in &update.updates {
-        attempt.updates.push(path.clone());
-    }
-    for call in &update.calls {
-        if call.method == "__dispatch" {
-            if let Some(Value::String(event)) = call.params.first() {
-                attempt.events.push(event.clone());
-            }
-        } else {
-            attempt.calls.push(call.method.clone());
-        }
-    }
-    authorize(component, attempt).await?;
 
     apply_updates(component, registration, frame, update.updates).await?;
 
     let mut returns = Vec::with_capacity(update.calls.len());
     for call in update.calls {
-        let (method, arguments) = if call.method == "__dispatch" {
+        if call
+            .params
+            .iter()
+            .any(|param| value::contains_model(param) || value::depth(param) > MAX_INPUT_DEPTH)
+        {
+            return Err(refused(
+                400,
+                "an argument nests too deeply or names a model as the server keeps it",
+            ));
+        }
+        let (methods, arguments) = if call.method == "__dispatch" {
             let [Value::String(event), detail] = call.params.as_slice() else {
                 return Err(refused(400, "an event needs its name and its parameters"));
             };
-            let method = info.listener(event).ok_or_else(|| {
-                refused(
+            let methods: Vec<&'static str> = info.listeners_of(event).collect();
+            if methods.is_empty() {
+                return Err(refused(
                     404,
                     format!("`{}` doesn't listen to `{event}`", registration.name()),
-                )
-            })?;
+                ));
+            }
             let arguments = match detail {
                 Value::Object(named) => Arguments::Named(named.clone()),
                 Value::Array(items) => Arguments::Positional(items.clone()),
                 Value::Null => Arguments::Named(Map::new()),
                 other => Arguments::Positional(vec![other.clone()]),
             };
-            (method, arguments)
+            (methods, arguments)
         } else {
             let method = info
                 .actions
@@ -561,43 +833,48 @@ async fn update_in_frame(
                         ),
                     )
                 })?;
-            (*method, Arguments::Positional(call.params))
+            (vec![*method], Arguments::Positional(call.params))
         };
         let args = match &arguments {
             Arguments::Named(named) => Args::Named(named),
             Arguments::Positional(items) => Args::Positional(items),
         };
-        let result = component.call(method, args).await;
-        let value = guard(component, frame, result).await?;
-        returns.push(value.unwrap_or(Value::Null));
-        if info.renderless.contains(&method) {
-            frame.state().skip_render = true;
+        let mut returned = Value::Null;
+        for method in methods {
+            let result = component.call(method, args).await;
+            let value = guard(component, frame, result).await?;
+            returned = value.unwrap_or(Value::Null);
+            if info.renderless.contains(&method) {
+                frame.state().skip_render = true;
+            }
         }
+        returns.push(returned);
+        refuse_unsafe_redirect(frame)?;
     }
 
-    let previous = snapshot.children().unwrap_or_default();
-    let rendered = render(component, registration, frame, &previous, scope).await?;
+    let previous = Previous {
+        children: snapshot.children().unwrap_or_default(),
+        mounts: snapshot.mounts(),
+    };
+    let rendered = render(component, registration, frame, &previous, scope, &origin).await?;
     component.hook(Hook::Dehydrate).await?;
+    refuse_unsafe_redirect(frame)?;
 
     if frame.state().redirect.is_some() {
         scope.mark_redirected();
     }
-    let (html, children) = match rendered {
-        Some((html, children)) => (Some(html), children),
+    let (html, kept) = match rendered {
+        Some((html, children, mounts)) => (Some(html), Previous { children, mounts }),
         None => (None, previous),
-    };
-    let origin = Origin {
-        path: snapshot.memo_str("path").unwrap_or_default().to_owned(),
-        method: snapshot.memo_str("method").unwrap_or_default().to_owned(),
-        origin: snapshot.memo_str("origin").unwrap_or_default().to_owned(),
     };
     let new_snapshot = crate::lifecycle::snapshot(
         component,
         registration,
         frame,
-        &children,
+        &kept,
         snapshot.parent().as_ref(),
         &origin,
+        scope,
     )?;
     let effects = effects(frame, registration, false, html, Some(returns));
 
@@ -645,7 +922,32 @@ async fn apply_updates(
         if segments.len() == 1 && value.as_str() == Some(REMOVAL) {
             return Err(refused(400, format!("`{root}` can't be removed")));
         }
+        if value::depth(&value) > MAX_INPUT_DEPTH {
+            return Err(refused(
+                400,
+                format!("the value for `{root}` nests more than {MAX_INPUT_DEPTH} levels deep"),
+            ));
+        }
+        if value::contains_model(&value) {
+            return Err(refused(
+                419,
+                "the browser can't send a model as the server keeps it",
+            ));
+        }
         let key = (segments.len() > 1).then(|| segments[1..].join("."));
+
+        let tree = match trees.get(&root) {
+            Some(tree) => tree.clone(),
+            None => component
+                .get_property(&root)
+                .ok_or_else(|| refused(404, format!("no public property `{root}`")))??,
+        };
+        if value::touches_model(&tree, &segments[1..]) {
+            return Err(refused(
+                419,
+                format!("the browser can't change the model in `{path}`"),
+            ));
+        }
 
         let result = component
             .hook(Hook::Updating {
@@ -667,12 +969,7 @@ async fn apply_updates(
             continue;
         }
 
-        let tree = match trees.get(&root) {
-            Some(tree) => tree.clone(),
-            None => component
-                .get_property(&root)
-                .ok_or_else(|| refused(404, format!("no public property `{root}`")))??,
-        };
+        let tree_depth = value::depth(&tree);
         let mut candidate = tree;
         if let Err(error) =
             value::set_path(&mut candidate, &segments[1..], value.clone(), &tombstone)
@@ -689,6 +986,12 @@ async fn apply_updates(
             continue;
         }
         let compacted = value::compact(&candidate, &tombstone);
+        if value::depth(&compacted) > MAX_INPUT_DEPTH.max(tree_depth) {
+            return Err(refused(
+                400,
+                format!("`{path}` would nest more than {MAX_INPUT_DEPTH} levels deep"),
+            ));
+        }
         match component.set_property(&root, compacted).await {
             Ok(()) => {
                 trees.insert(root.clone(), candidate);
@@ -727,20 +1030,22 @@ async fn apply_updates(
             .property(&root)
             .is_some_and(|property| property.validated)
         {
-            let result = validate_only(component, frame, &path).await;
+            let result = validate_only(component, frame, &root, &path).await;
             guard(component, frame, result).await?;
         }
     }
     Ok(())
 }
 
-/// `validate_only` for a component whose type the caller doesn't know.
+/// `validate_only` for a component whose type the caller doesn't know: the rules of the
+/// property `root`, with the messages for `field` kept.
 async fn validate_only(
     component: &dyn AnyComponent,
     frame: &Frame,
+    root: &str,
     field: &str,
 ) -> laravel::Result<()> {
-    let result = component.validate_properties().await;
+    let result = component.validate_property(root).await;
     only(frame, field, result)
 }
 

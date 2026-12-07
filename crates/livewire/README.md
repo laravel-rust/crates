@@ -134,6 +134,8 @@ LIVEWIRE_RELEASE_TOKEN=2026-12-07
 | `LIVEWIRE_MAX_COMPONENTS` | `50` | The most components one update request may carry |
 | `LIVEWIRE_MAX_UPDATES` | `250` | The most property changes one component may receive in one request |
 | `LIVEWIRE_MAX_CALLS` | `50` | The most actions and events one component may receive in one request |
+| `LIVEWIRE_MAX_MODELS` | `100` | The most route keys a list of models may take from the browser, as an action's argument |
+| `LIVEWIRE_SNAPSHOT_LIFETIME` | `SESSION_LIFETIME` | How many minutes a component's state stays usable after the server sent it. Every response sends a new one, so only pages left alone for longer expire |
 
 ### Changing the configuration in code
 
@@ -158,21 +160,28 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
-The update endpoint has the `web` group's middleware. For an application whose components are all behind a login, the provider can add more:
+The update endpoint has the `web` group's middleware. The provider can add more, such as `Throttle` to limit how often a browser sends updates, which nothing limits by default, or `Authenticate` for an application whose components are all behind a login:
 
 ```rust,no_run
 use laravel::Application;
 use laravel::auth::Authenticate;
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::middleware::Throttle;
 use laravel_livewire::LivewireServiceProvider;
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
-            providers.add(LivewireServiceProvider::new().update_middleware(Authenticate));
+            providers.add(
+                LivewireServiceProvider::new()
+                    .update_middleware(Throttle::per_minute(120))
+                    .update_middleware(Authenticate),
+            );
         })
 }
 ```
+
+The middleware of a component's own page, such as `Authenticate` on an admin page, runs again on every update of the component when it is [persistent](#persistent-middleware).
 
 ## Usage
 
@@ -385,9 +394,22 @@ impl EditCustomer {}
 
 Private fields never leave the server, and the browser can't see or change them. They start from their `Default` on every request, so set them in the [`boot` hook](#lifecycle-hooks) when the component needs them.
 
-The browser can't change a `#[locked]` property. A request that tries gets a `419`, which livewire.js shows as an expired page. Your own code can still change it:
+The browser can't change a `#[locked]` property. A request that tries gets a `419`, which livewire.js shows as an expired page. Your own code can still change it. A locked ID only says which record the component is about, though, not that the user may use it, so [`authorize`](#authorization) checks that on every request:
 
 ```rust,no_run
+# use laravel::auth::Authenticatable;
+# #[derive(Clone)] pub struct User { pub id: i64 }
+# impl Authenticatable for User {
+#     type Id = i64;
+#     fn auth_id(&self) -> i64 { self.id }
+#     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+#     fn remember_token(&self) -> Option<&str> { None }
+# }
+# mod billing {
+#     pub async fn can_edit(_user: &crate::User, _invoice_id: i64) -> laravel::Result<bool> { Ok(true) }
+# }
+# fn main() {}
+use laravel::http::Request;
 use laravel_livewire::prelude::*;
 
 #[derive(Default, Component)]
@@ -398,7 +420,14 @@ pub struct EditInvoice {
 }
 
 #[component]
-impl EditInvoice {}
+impl EditInvoice {
+    async fn authorize(&self, request: &Request) -> laravel::Result<bool> {
+        match request.user::<User>().await? {
+            Some(user) => billing::can_edit(&user, self.invoice_id).await,
+            None => Ok(false),
+        }
+    }
+}
 ```
 
 ```html
@@ -433,7 +462,7 @@ impl NewsletterForm {
 
 ### Actions
 
-The page may call the methods marked `#[action]`, and no others. An action's parameters are read from what the page sends, with serde, into the types it declares; a value that doesn't fit fails the request with a `400`. A `&Request` parameter, anywhere in the list, gets the request instead. What the action returns goes back to the page:
+The page may call the methods marked `#[action]`, and no others. An action's parameters are read from what the page sends, with serde, into the types it declares; a value that doesn't fit fails the request with a `400`. A [model](#models) parameter is the record of whatever key the page sends, so check that the user may use it. A `&Request` parameter, anywhere in the list, gets the request instead. What the action returns goes back to the page:
 
 ```rust,no_run
 use laravel::http::Request;
@@ -563,11 +592,11 @@ Methods with these names run at points of a component's life. Each may take fewe
 | `render(&self) -> View` | To choose the view, as [above](#making-a-component) |
 | `rendered(&mut self, html: &str)` | After the component rendered |
 | `dehydrate(&mut self)` | At the end of every request, before the state goes to the browser |
-| `authorize(&self, attempt: &Attempt) -> bool` | After `booted`, before the component renders the first time and before the page's changes and calls. See [Authorization](#authorization) |
+| `authorize(&self, attempt: &Attempt) -> bool` | After `booted` when the component first renders, and as soon as its state is back on every request from the page, before any other hook. See [Authorization](#authorization) |
 | `exception(&mut self, error: &laravel::Error) -> bool` | When an action, a listener, or an `updating` or `updated` hook fails. See [Errors](#errors) |
 | `title(&self) -> String` | For a full-page component's title |
 
-`Value` is `serde_json::Value`. On a request from the page, the order is `boot`, `hydrate`, `booted`, `authorize`, the `updating` and `updated` hooks, the actions, `rendering`, `render`, `rendered` and `dehydrate`. An `updating` hook that returns a validation error leaves that change out:
+`Value` is `serde_json::Value`. On a request from the page, the order is `authorize`, `boot`, `hydrate`, `booted`, the `updating` and `updated` hooks, the actions, `rendering`, `render`, `rendered` and `dehydrate`. An `updating` hook that returns a validation error leaves that change out:
 
 ```rust,no_run
 use laravel::validation::invalid;
@@ -755,7 +784,7 @@ impl CommentCounter {
 }
 ```
 
-A listener's parameters are the event's parameters of the same names, read as an action's parameters are. `#[on("a", "b")]` listens to two events, and a listener may also be `#[renderless]`.
+A listener's parameters are the event's parameters of the same names, read as an action's parameters are. `#[on("a", "b")]` listens to two events, every method that listens to an event runs, and a listener may also be `#[renderless]`. The page can send any event to a component's listeners, so a listener checks what it is told as an action does.
 
 `dispatch` returns a [`Dispatch`], which adds parameters and chooses who gets the event:
 
@@ -801,7 +830,9 @@ A component's view can render other components. In a loop, give each child a `ke
 </div>
 ```
 
-A child mounts once, with the parameters it is given then. When the parent renders again, the children it had keep their state and their HTML, and children with new keys mount. Two children of one parent can't have the same key.
+A child mounts once, with the parameters it is given then. When the parent renders again, the children it had keep their state and their HTML, and children with new keys mount. Two children of one parent can't have the same key, and a key is at most 255 bytes.
+
+A child the browser lost, such as one that Alpine took out of the page, mounts again when the parent renders, but only with the parameters it had the first time: the page could otherwise change the parent's state to mount it with others. Parameters can still come from state the page changes, as a new key's do, so a child checks them in its own `authorize`.
 
 A child talks to its parent with events, or calls its actions with `$parent`:
 
@@ -877,6 +908,19 @@ impl ChecklistItem {
 ### Redirects and flash messages
 
 ```rust,no_run
+# use laravel::auth::Authenticatable;
+# #[derive(Clone)] pub struct User { pub id: i64 }
+# impl Authenticatable for User {
+#     type Id = i64;
+#     fn auth_id(&self) -> i64 { self.id }
+#     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+#     fn remember_token(&self) -> Option<&str> { None }
+# }
+# mod projects {
+#     pub async fn can_delete(_user: &crate::User, _project_id: i64) -> laravel::Result<bool> { Ok(true) }
+# }
+# fn main() {}
+use laravel::http::Request;
 use laravel_livewire::prelude::*;
 
 #[derive(Default, Component)]
@@ -887,6 +931,13 @@ pub struct DeleteProject {
 
 #[component]
 impl DeleteProject {
+    async fn authorize(&self, request: &Request) -> laravel::Result<bool> {
+        match request.user::<User>().await? {
+            Some(user) => projects::can_delete(&user, self.project_id).await,
+            None => Ok(false),
+        }
+    }
+
     #[action]
     fn delete(&mut self) {
         // Delete the project...
@@ -897,7 +948,7 @@ impl DeleteProject {
 }
 ```
 
-`redirect` sends the browser to another page once the request is done, and `redirect_navigate` does it the [`wire:navigate`](#navigation) way, without a full reload. A component that redirects doesn't render again, unless `LIVEWIRE_RENDER_ON_REDIRECT` is `true`. In `mount`, a redirect answers the page's request with the redirect.
+`redirect` sends the browser to another page once the request is done, and `redirect_navigate` does it the [`wire:navigate`](#navigation) way, without a full reload. The URL is a path or an `http` or `https` URL: livewire.js would run a `javascript:` URL in the page, so any other URL fails the request with a `400` instead. A component that redirects doesn't render again, unless `LIVEWIRE_RENDER_ON_REDIRECT` is `true`. In `mount`, a redirect answers the page's request with the redirect.
 
 `flash` puts a value in the session for the next page when the component redirects. Without a redirect, the value is there for the component's own render, and gone after it. Templates read it with `session("status")`.
 
@@ -925,6 +976,7 @@ use laravel_livewire::prelude::*;
 #[model]
 pub struct Project {
     pub id: i64,
+    pub team_id: i64,
     pub name: String,
     pub budget: i64,
 }
@@ -942,8 +994,14 @@ impl ProjectBudget {
     }
 
     #[action]
-    fn compare(&mut self, other: Project) {
+    fn compare(&mut self, other: Project) -> laravel::Result<()> {
+        // The page may send any project's key: compare only with projects of the same team.
+        let same_team = self.project.as_ref().is_some_and(|project| project.team_id == other.team_id);
+        if !same_team {
+            return Err(laravel::abort(404));
+        }
         self.compared.push(other);
+        Ok(())
     }
 }
 ```
@@ -970,11 +1028,57 @@ pub fn routes(route: &mut Router) {
 </div>
 ```
 
-The route's `{project}` parameter, or `livewire("project-budget", project=project.id)` in a view, gives `mount` the record, and `compare` gets the record whose key the page sends. A model is a type that implements `RouteModel`, `RouteParam` and `Serialize`, as a `#[model]` struct does. Properties can be the model, an `Option` of it or a `Vec` of it; the records of a `Vec` are read one by one, and those that are gone are left out. Templates see the model's fields, which never reach the browser unless the template shows them.
+The route's `{project}` parameter gives `mount` the record through the route's binding, as a handler's `Bound<Project>` gets it: with [`scope_bindings`](https://laravel.com/rust/docs/routing) and custom keys such as `{project:slug}`. In a view, `livewire("project-budget", project=project.id)` gives it by key.
+
+An action's model parameter is whatever record's key the page sends, so check that the user may see it, in the action as `compare` does, or in [`authorize`](#authorization). A model is a type that implements `RouteModel`, `RouteParam` and `Serialize`, as a `#[model]` struct does. Properties can be the model, an `Option` of it or a `Vec` of it. The records of a `Vec` are read one by one, and those that are gone are left out, so keep such lists short; an action's `Vec` parameter takes at most `LIVEWIRE_MAX_MODELS` keys. Templates see the model's fields, which never reach the browser unless the template shows them.
+
+#### Models inside your own types
+
+A model inside another type, such as a form object of yours, would travel as JSON, with every field it serializes, and the browser could change it. Keep it as a [`ModelKey`]: the browser gets the key, which it can't change, and [`load`](https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ModelKey.html#method.load) reads the record again when you need it:
+
+```rust,no_run
+# #[laravel::model::model] pub struct Ticket { pub id: i64, pub subject: String }
+use laravel_livewire::ModelKey;
+use laravel_livewire::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ReplyForm {
+    pub ticket: Option<ModelKey<Ticket>>,
+    pub body: String,
+}
+
+#[derive(Default, Component)]
+pub struct ReplyToTicket {
+    pub form: ReplyForm,
+}
+
+#[component]
+impl ReplyToTicket {
+    fn mount(&mut self, ticket: Ticket) {
+        self.form.ticket = Some(ModelKey::new(&ticket));
+    }
+
+    #[action]
+    async fn send(&mut self) -> laravel::Result<String> {
+        let Some(ticket) = &mut self.form.ticket else {
+            return Err(laravel::abort(404));
+        };
+        let subject = ticket.load().await?.subject.clone();
+
+        // Store the reply...
+
+        self.form.body.clear();
+        Ok(format!("Replied to {subject}"))
+    }
+}
+```
+
+The page can't change, replace or remove a `ModelKey`, or anything that holds one, such as a list item. `#[derive(Component)]` refuses a model where it can't keep it by its key, such as in an `Option<Vec<..>>`, a map or a tuple, with an error that names `UseModelKeyForAModelInsideAnotherType`. It can't see inside your own types, so never derive `Deserialize` on a model that component state holds: without it, a struct that holds the model can't be a property either.
 
 ### Authorization
 
-The `authorize` hook runs when a component first renders, after `mount`, and on every request from the page, before its changes and calls. [`Attempt`] says what the request asks: which properties it changes, which actions it calls and which events it sends. Return `false` to refuse the request with a `403`. Here the application's `User` model has a `team_id` and an `admin` field:
+A component's state comes back from the browser with every request, and the page that rendered it may be long gone, so each request needs its own check. The `authorize` hook runs when a component first renders, after `mount`, and on every request from the page, as soon as the component's state is back and before any other hook. [`Attempt`] says what the request asks: which properties it changes, which methods it runs, the actions it calls and the listeners of the events it sends, and which events those are. Return `false` to refuse the request with a `403`. Here the application's `User` model has a `team_id` and an `admin` field:
 
 ```rust,no_run
 # mod models {
@@ -1015,7 +1119,36 @@ impl TeamSettings {
 }
 ```
 
-When the component first renders, `attempt.is_mounting()` is `true`, and `mount` has run, so the hook sees what it loaded. Keep `mount` free of side effects that a refused user mustn't cause. A `#[locked]` property, like `team_id` here, is safe to authorize with, since the page can't change it.
+When the component first renders, `attempt.is_mounting()` is `true`, and `mount` has run, so the hook sees what it loaded. Keep `mount` free of side effects that a refused user mustn't cause. On a request from the page, the hook sees the public properties as the browser sent them back, with their models read again, but private fields have their defaults: `boot` hasn't run yet. A `#[locked]` property, like `team_id` here, is safe to authorize with, since the page can't change it.
+
+`authorize` stands on its own: it doesn't know which page rendered the component or who the user was then. It can't see an action's arguments either, so an action checks what it gets, as [`compare`](#models) does.
+
+#### Persistent middleware
+
+A component's state is tied to the session that rendered it: once the user logs out, or logs in, the old pages' updates are refused with a `419`. Within a session, the middleware of the page's route runs again on every update when it is persistent. `Authenticate`, `RequireVerifiedEmail` and `RedirectIfAuthenticated` are; add your own with the provider:
+
+```rust,no_run
+use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+use laravel::http::{Next, Request, Response, middleware};
+use laravel_livewire::LivewireServiceProvider;
+
+#[middleware]
+pub async fn admins_only(request: Request, next: Next) -> laravel::Result<Response> {
+    let role = request.session()?.get::<String>("role");
+    laravel::abort_unless(role.as_deref() == Some("admin"), 403)?;
+    Ok(next.run(request).await)
+}
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(LivewireServiceProvider::new().persistent_middleware(admins_only));
+        })
+}
+```
+
+An update of a component on a route with `admins_only` then passes it again, with the page's method and path. It runs the middleware given to the provider, with that one's settings, and it doesn't see the page's route parameters, so per-route checks belong in `authorize`. When the middleware answers instead of passing the request on, such as with a redirect to the login page, that answer goes back to the page.
 
 ### Errors
 
@@ -1058,21 +1191,25 @@ livewire.js updates the page by morphing the old HTML into the new, matching ele
 
 The page sends a component's state back with every request, and anyone can change what a browser sends. So:
 
-- The state is signed with HMAC-SHA256, with a key derived from `APP_KEY`; keys in `APP_PREVIOUS_KEYS` still verify. State that was changed is refused with a `419`, which livewire.js shows as an expired page. The signature covers the component's name, so state only brings back the component it was made for, and the page can name no other type than a registered component. The state is signed, not encrypted: anyone can read public properties, so keep secrets in private fields.
+- The state is signed with HMAC-SHA256, with a key derived from `APP_KEY` and `APP_URL`; keys in `APP_PREVIOUS_KEYS` still verify. State that was changed is refused with a `419`, which livewire.js shows as an expired page. The signature covers the component's name, so state only brings back the component it was made for, and the page can name no other type than a registered component. The state is signed, not encrypted: anyone can read public properties, so keep secrets in private fields.
+- The state belongs to the session that rendered it, and expires after `LIVEWIRE_SNAPSHOT_LIFETIME`. After a logout or a login, which give the session a new CSRF token, a page's old state is refused. With the `cookie` session driver, a copy of an old session cookie still works until the cookie expires.
+- [Persistent middleware](#persistent-middleware) of the page's route runs again on every update, and the [`authorize` hook](#authorization) checks the component's own rules, before anything else runs.
 - The page can call `#[action]` methods and the `#[on(..)]` listeners, and nothing else: not hooks, `render`, computed properties or other methods.
-- The page can change public properties that aren't `#[locked]` and aren't models, and nothing else.
-- Values and parameters are read with serde into the types you declared.
-- The update endpoint is in the `web` group, so it checks the session's CSRF token. Its body and the number of components, changes and calls in it are limited.
-- State from another site with the same `APP_KEY`, or from another release, is refused.
-- The [`authorize` hook](#authorization) checks a component's own rules on every request.
+- The page can change public properties that aren't `#[locked]` and aren't models, and nothing else: no [`ModelKey`] either, at any depth.
+- Values and parameters are read with serde into the types you declared. Values nest at most 32 levels deep.
+- The update endpoint is in the `web` group, so it checks the session's CSRF token. Its body, and the number of components, changes, calls and model keys in it, are limited, and each component may come once. Nothing limits how often a browser sends updates: add `Throttle` [to the endpoint](#changing-the-configuration-in-code).
+- A redirect goes to a path or an `http` or `https` URL only, and components nest at most 64 levels deep.
+- State from a deployment with another `APP_URL` or `APP_KEY`, such as staging, or from another release, is refused. State that names another host than the request's is refused too, but a client chooses its own `Host` header, so give each deployment its own `APP_URL` or key.
+
+Component state can't keep a single-use rule on its own: the page can send the same state again, in another request, as often as it likes until it expires. A redeemed coupon or a one-time payment needs a record in the database that the action checks and changes in one step.
 
 | Status | When |
 | --- | --- |
-| `400` | The request or a component's state is malformed, or an action's parameter doesn't fit its type |
-| `403` | `authorize` returned `false` |
-| `404` | The page calls something that isn't an action, sends an event the component doesn't listen to, changes a property that doesn't exist, or sends state from another site |
+| `400` | The request or a component's state is malformed, a component comes twice, a value nests too deeply, an action's parameter doesn't fit its type, or a component redirects to a URL that isn't a path or an http(s) URL |
+| `403` | `authorize` returned `false`, or a persistent middleware refused with it |
+| `404` | The page calls something that isn't an action, sends an event the component doesn't listen to, changes a property that doesn't exist, or sends state that names another host |
 | `413` | The request is larger than the limits allow |
-| `419` | The state was changed, comes from another release or names no component, the page changes a locked or model property, or the CSRF token is missing |
+| `419` | The state was changed, expired, belongs to another session, release or deployment, names no component, or would mount a child again with other parameters; the page changes a locked property or a model; the page's route is gone; or the CSRF token is missing |
 
 ### The JavaScript
 
@@ -1159,12 +1296,15 @@ The test route that mounts components only exists while `APP_ENV` is `testing`, 
 | `$this->redirect('/posts')`, `navigate: true` | `self.redirect("/posts")`, `self.redirect_navigate("/posts")` |
 | `session()->flash('status', '..')` | `self.flash("status", "..")` |
 | Models as properties | The same, by route key |
+| A model inside a `Form` object or an array | [`ModelKey<T>`](#models-inside-your-own-types) |
 | `Livewire::test(Counter::class)` | `Livewire::test::<Counter>(&app).await` |
 | `->set()`, `->call()`, `->assertSet()`, `->assertSee()`, `->assertHasErrors()`, `->assertDispatched()`, `->assertRedirect()` | `.set()`, `.call()`, `.assert_set()`, `.assert_see()`, `.assert_has_errors()`, `.assert_dispatched()`, `.assert_redirect()` |
 | `Livewire::actingAs($user)` | `.acting_as(&user)` before awaiting `Livewire::test` |
 | `php artisan make:livewire` | `laravel make:livewire` |
 | `config/livewire.php` | `LivewireConfig`, from the `LIVEWIRE_*` variables |
 | `Livewire::setUpdateRoute(..)` | `LIVEWIRE_UPDATE_URI`, and `update_middleware` on the provider |
+| `Livewire::addPersistentMiddleware([..])` | `persistent_middleware(..)` on the provider |
+| `$this->authorize('update', $post)` in an action | The `authorize` hook, or the same check in the action |
 
 Some things work differently:
 
@@ -1173,7 +1313,9 @@ Some things work differently:
 - Rules are Laravel Rust's: `assert_has_errors` takes field names, without the rule that failed.
 - `mount` gets its parameters by name, and a `&Request`. Services come from `laravel::resolve`, not from `mount`'s parameters.
 - Event names are fixed: `#[On('post-updated.{post.id}')]` and `getListeners()` have no counterpart.
-- The state's signature is not PHP Livewire's, so pages of a PHP application can't talk to a Rust one.
+- The state's signature is not PHP Livewire's, so pages of a PHP application can't talk to a Rust one. The state also belongs to its session and expires, which PHP's doesn't.
+- `authorize` runs before `boot` and `hydrate` on a request from the page. Persistent middleware runs the provider's copy of the middleware, without the page's route parameters.
+- The derive refuses a model inside a type it can see, such as an array, and a model inside a type of your own needs `ModelKey`, where PHP keeps any model by its key.
 
 Not carried over yet: file uploads, pagination, `#[Url]`, lazy components, `wire:poll`, streaming, `#[Reactive]` and `#[Modelable]`, `Form` classes beyond structs with rules, and Blade's `@script`, `@assets` and `@persist`.
 
@@ -1201,5 +1343,6 @@ Please report a security issue privately through the **Security** tab of the [re
 MIT. See [LICENSE.md](LICENSE.md). livewire.js, in `dist/`, is Livewire's, under its own MIT licence in `dist/LICENSE.md`.
 
 [`Attempt`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Attempt.html
+[`ModelKey`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ModelKey.html
 [`Dispatch`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Dispatch.html
 [`ErrorBag`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ErrorBag.html

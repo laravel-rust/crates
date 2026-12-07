@@ -18,10 +18,99 @@ pub(crate) const MAX_PATH_SEGMENTS: usize = 32;
 /// The longest property path, in bytes.
 pub(crate) const MAX_PATH_BYTES: usize = 512;
 
+/// How deep a value from the browser may nest. A snapshot doubles a value's depth, and JSON is
+/// read at most 128 levels deep, so a deeper value would make the next snapshot unreadable.
+pub(crate) const MAX_INPUT_DEPTH: usize = 32;
+
+/// How deep a component's state may nest once it is wrapped for the snapshot.
+pub(crate) const MAX_SNAPSHOT_DEPTH: usize = 100;
+
+/// The key that marks a [`ModelKey`](crate::ModelKey) in a component's state as JSON:
+/// `{"\u{0}livewire:model": "post", "key": "1"}`. The snapshot keeps it as a model tuple, as
+/// Livewire's model synthesizer does, and the browser can't send it.
+pub(crate) const MODEL_MARKER: &str = "\u{0}livewire:model";
+
+/// The class and key of a model marker, if `value` is one.
+pub(crate) fn as_model_marker(value: &Value) -> Option<(&str, &Value)> {
+    let entries = value.as_object()?;
+    let class = entries.get(MODEL_MARKER)?.as_str()?;
+    if entries.len() != 2 {
+        return None;
+    }
+    Some((class, entries.get("key")?))
+}
+
+/// Whether a model marker sits anywhere in `value`.
+pub(crate) fn contains_model(value: &Value) -> bool {
+    match value {
+        Value::Object(entries) => {
+            entries.contains_key(MODEL_MARKER) || entries.values().any(contains_model)
+        }
+        Value::Array(items) => items.iter().any(contains_model),
+        _ => false,
+    }
+}
+
+/// Whether an update at `path` (the segments after the property's name) of the property `tree`
+/// reaches into a model, or replaces something that holds one.
+pub(crate) fn touches_model(tree: &Value, path: &[&str]) -> bool {
+    let mut node = tree;
+    for segment in path {
+        if node
+            .as_object()
+            .is_some_and(|entries| entries.contains_key(MODEL_MARKER))
+        {
+            return true;
+        }
+        let next = match node {
+            Value::Object(entries) => entries.get(*segment),
+            Value::Array(items) => segment
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| items.get(index)),
+            _ => None,
+        };
+        match next {
+            Some(next) => node = next,
+            // A new key or item holds nothing yet...
+            None => return false,
+        }
+    }
+    contains_model(node)
+}
+
+/// How many arrays and objects `value` nests, counting itself.
+pub(crate) fn depth(value: &Value) -> usize {
+    let mut deepest = 0;
+    let mut stack = vec![(value, 1)];
+    while let Some((value, level)) = stack.pop() {
+        match value {
+            Value::Array(items) => {
+                deepest = deepest.max(level);
+                stack.extend(items.iter().map(|item| (item, level + 1)));
+            }
+            Value::Object(entries) => {
+                deepest = deepest.max(level);
+                stack.extend(entries.values().map(|item| (item, level + 1)));
+            }
+            _ => {}
+        }
+    }
+    deepest
+}
+
 /// Wraps every array and object in a snapshot tuple, `[value, {"s": "arr"}]`, as Livewire's
 /// array synthesizer does. The browser unwraps any array of two whose second item is an object
-/// with an `s` key, so a list such as `["a", {"s": 1}]` must never reach it bare.
+/// with an `s` key, so a list such as `["a", {"s": 1}]` must never reach it bare. A model marker
+/// becomes a model tuple, `[null, {"s": "mdl", "class": "post", "key": "1"}]`.
 pub(crate) fn dehydrate(value: Value) -> Value {
+    if let Some((class, key)) = as_model_marker(&value) {
+        let mut meta = Map::new();
+        meta.insert("s".to_owned(), Value::String("mdl".to_owned()));
+        meta.insert("class".to_owned(), Value::String(class.to_owned()));
+        meta.insert("key".to_owned(), key.clone());
+        return Value::Array(vec![Value::Null, Value::Object(meta)]);
+    }
     match value {
         Value::Array(items) => tuple(
             Value::Array(items.into_iter().map(dehydrate).collect()),
@@ -62,8 +151,18 @@ pub(crate) fn meta(value: &Value) -> Option<&Map<String, Value>> {
     }
 }
 
-/// The plain value of a snapshot value, with every tuple unwrapped.
+/// The plain value of a snapshot value, with every tuple unwrapped, and every model tuple a
+/// model marker again.
 pub(crate) fn extract(value: &Value) -> Value {
+    if let Some(meta) = meta(value)
+        && meta.get("s").and_then(Value::as_str) == Some("mdl")
+        && let (Some(Value::String(class)), Some(key)) = (meta.get("class"), meta.get("key"))
+    {
+        let mut marker = Map::new();
+        marker.insert(MODEL_MARKER.to_owned(), Value::String(class.clone()));
+        marker.insert("key".to_owned(), key.clone());
+        return Value::Object(marker);
+    }
     let inner = if is_synthetic(value) {
         &value[0]
     } else {

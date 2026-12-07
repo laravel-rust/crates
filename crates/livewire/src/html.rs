@@ -81,6 +81,40 @@ pub(crate) fn with_root_attributes(
 pub(crate) struct MissingRoot;
 
 /// The marker that holds the place of child number `index` of a render.
+/// Whether a browser sent to `url` stays on the web: a path or a relative URL, or an `http` or
+/// `https` URL. livewire.js assigns a redirect to `window.location.href`, which runs a
+/// `javascript:` URL in the page, so a redirect may not have any other scheme.
+///
+/// The URL is read as browsers read it: without tabs and line breaks anywhere, and without the
+/// control characters and spaces around it.
+pub(crate) fn is_safe_redirect(url: &str) -> bool {
+    let cleaned: String = url
+        .chars()
+        .filter(|character| !matches!(character, '\t' | '\n' | '\r'))
+        .collect();
+    let cleaned = cleaned.trim_matches(|character: char| character <= ' ');
+    if cleaned.is_empty() {
+        return false;
+    }
+    // A scheme is letters, digits, `+`, `-` and `.` after a letter, ending at the first `:`. A
+    // relative URL has a `/`, `?` or `#` before any `:`.
+    let Some(colon) = cleaned.find(':') else {
+        return true;
+    };
+    let scheme = &cleaned[..colon];
+    let is_scheme = scheme
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && scheme.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
+        });
+    if !is_scheme {
+        return true;
+    }
+    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+}
+
 pub(crate) fn marker(nonce: &str, index: usize) -> String {
     format!("<!--livewire:{nonce}:{index}-->")
 }
@@ -184,5 +218,37 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn redirects_stay_on_the_web() {
+        for safe in [
+            "/posts",
+            "posts?page=2",
+            "?page=2",
+            "#top",
+            "https://example.com/a",
+            "HTTP://example.com",
+            "//example.com/path",
+            "/a:b",
+            "./javascript:alert(1)",
+        ] {
+            assert!(is_safe_redirect(safe), "{safe}");
+        }
+        for unsafe_url in [
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            " javascript:alert(1)",
+            "\u{1}javascript:alert(1)",
+            "java\tscript:alert(1)",
+            "java\nscript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "file:///etc/passwd",
+            "",
+            "   ",
+        ] {
+            assert!(!is_safe_redirect(unsafe_url), "{unsafe_url:?}");
+        }
     }
 }

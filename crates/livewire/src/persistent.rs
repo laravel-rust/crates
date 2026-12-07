@@ -1,0 +1,190 @@
+//! Persistent middleware: the middleware of a page's route that every update of the page's
+//! components passes again, as Livewire's `addPersistentMiddleware` does in PHP.
+
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use laravel::auth::{Authenticate, RedirectIfAuthenticated, RequireVerifiedEmail};
+use laravel::axum::Router;
+use laravel::axum::body::Body;
+use laravel::axum::http::{self, Method, StatusCode, Uri, header};
+use laravel::axum::response::IntoResponse as _;
+use laravel::http::{IntoMiddleware, MiddlewareGroup, Response};
+use laravel::routing::CurrentRoute;
+use tower::ServiceExt as _;
+
+use crate::errors::refused;
+use crate::frame::Scope;
+use crate::lifecycle::Origin;
+
+/// The middleware that updates pass again when the route of their page has it, set with
+/// [`LivewireServiceProvider::persistent_middleware`](crate::LivewireServiceProvider::persistent_middleware).
+#[derive(Clone)]
+pub(crate) struct PersistentMiddleware {
+    entries: Vec<MiddlewareGroup>,
+}
+
+impl Default for PersistentMiddleware {
+    fn default() -> Self {
+        Self {
+            entries: vec![
+                Authenticate.into_group(),
+                RequireVerifiedEmail.into_group(),
+                RedirectIfAuthenticated.into_group(),
+            ],
+        }
+    }
+}
+
+impl fmt::Debug for PersistentMiddleware {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.entries.iter().flat_map(|entry| entry.names()))
+            .finish()
+    }
+}
+
+impl PersistentMiddleware {
+    pub(crate) fn add(&mut self, middleware: impl IntoMiddleware) {
+        self.entries.push(middleware.into_group());
+    }
+
+    /// The persistent middleware among `names`, the route's middleware, in the route's order.
+    fn applicable(&self, names: &[String]) -> MiddlewareGroup {
+        let mut group = MiddlewareGroup::new();
+        let mut taken = vec![false; self.entries.len()];
+        for name in names {
+            for (index, entry) in self.entries.iter().enumerate() {
+                if !taken[index] && entry.names().any(|entry_name| name.as_str() == entry_name) {
+                    taken[index] = true;
+                    group.append(entry.clone());
+                }
+            }
+        }
+        group
+    }
+}
+
+/// A persistent middleware's own answer to an update, such as a redirect to the login page,
+/// which the update endpoint answers with.
+pub(crate) struct Refusal(Mutex<Option<Response>>);
+
+impl fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Refusal")
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the middleware of the component's page refused the update")
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// The response a persistent middleware answered an update with, if that is what `error` is.
+pub(crate) fn take_refusal(error: &laravel::Error) -> Option<Response> {
+    error
+        .downcast_ref::<Refusal>()?
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
+/// What the end of the probe answers, which the middleware passes on when it lets the request
+/// through.
+#[derive(Clone)]
+struct Passed(String);
+
+/// Runs the persistent middleware of the route `origin` names on a copy of the update request
+/// with the page's method and path, once for each page in a request.
+///
+/// # Errors
+///
+/// Fails with the middleware's own response when it doesn't let the request through, and with a
+/// `419` when the page's route no longer exists.
+pub(crate) async fn pass(origin: &Origin, scope: &Arc<Scope>) -> laravel::Result<()> {
+    let Some((uri, domain)) = &origin.route else {
+        // Rendered where no route matched: no route middleware ran then, so none runs now...
+        return Ok(());
+    };
+    let page = origin.page_key();
+    if scope.passed(&page) {
+        return Ok(());
+    }
+    let persistent = laravel::config()
+        .get::<PersistentMiddleware>()
+        .cloned()
+        .unwrap_or_default();
+    let names = crate::internals::with_routes(|routes| {
+        routes
+            .iter()
+            .find(|route| {
+                route.uri == *uri
+                    && route.domain == *domain
+                    && route
+                        .methods
+                        .iter()
+                        .any(|method| *method == origin.method || method == "ANY")
+            })
+            .map(|route| route.middleware.clone())
+    })
+    .flatten();
+    let Some(names) = names else {
+        return Err(refused(419, "the route of the component's page is gone"));
+    };
+    let group = persistent.applicable(&names);
+    if group.is_empty() {
+        scope.mark_passed(page);
+        return Ok(());
+    }
+
+    let probe = probe(origin, scope)?;
+    let token = laravel::str::random(32);
+    let answer = token.clone();
+    let end = Router::new().fallback(move || {
+        let answer = answer.clone();
+        async move {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            response.extensions_mut().insert(Passed(answer));
+            response
+        }
+    });
+    let response = crate::internals::behind(&group, end)
+        .oneshot(probe)
+        .await
+        .unwrap_or_else(|never| match never {});
+    if response
+        .extensions()
+        .get::<Passed>()
+        .is_some_and(|passed| passed.0 == token)
+    {
+        scope.mark_passed(page);
+        return Ok(());
+    }
+    let status = response.status().as_u16();
+    Err(laravel::Error::new(
+        status,
+        Refusal(Mutex::new(Some(Response::from_http(response)))),
+    ))
+}
+
+/// A copy of the update request, with the page's method and path, and without a body or the
+/// update endpoint's route.
+fn probe(origin: &Origin, scope: &Scope) -> laravel::Result<http::Request<Body>> {
+    let mut parts = scope
+        .parts()
+        .ok_or_else(|| laravel::Error::msg("the update request's parts weren't kept"))?;
+    parts.method = Method::from_bytes(origin.method.as_bytes())
+        .map_err(|_| refused(419, "the snapshot names no HTTP method"))?;
+    parts.uri = origin
+        .path
+        .parse::<Uri>()
+        .map_err(|_| refused(419, "the snapshot names no path"))?;
+    parts.extensions.remove::<CurrentRoute>();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.remove(header::CONTENT_TYPE);
+    Ok(http::Request::from_parts(parts, Body::empty()))
+}

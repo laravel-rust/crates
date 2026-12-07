@@ -15,6 +15,8 @@ include = ["/src/", "/dist/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELO
 [dependencies]
 laravel-rust = { workspace = true, features = ["minijinja"] }
 laravel-livewire-macros = { path = "../livewire-macros", version = "0.1.0" }
+# For the application's route table, which the framework keeps for its own crates (src/internals.rs).
+laravel_core = { package = "laravel-rust-core", version = "0.2", default-features = false }
 hex = "0.4"
 hmac = "0.13"
 indexmap = { version = "2", features = ["serde"] }
@@ -23,6 +25,7 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2 = "0.11"
 tokio = { version = "1", default-features = false, features = ["rt"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 
 [dev-dependencies]
 # The tests store models in SQLite and drive Chrome.

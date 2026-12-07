@@ -56,7 +56,17 @@ pub async fn mount(Params(token): Params<String>, request: Request) -> laravel::
         None => (Scope::new(false), true),
     };
     scope.set_request(Arc::new(request));
-    let mounting = lifecycle::mount(registration, props, None, &scope);
+    let origin = lifecycle::Origin::of(&scope);
+    let mounting = lifecycle::mount(
+        registration,
+        props,
+        lifecycle::Mounting {
+            parent: None,
+            origin,
+            route_params: Vec::new(),
+        },
+        &scope,
+    );
     let result = if own_scope {
         Arc::clone(&scope).run(mounting).await
     } else {

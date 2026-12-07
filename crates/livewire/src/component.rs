@@ -88,6 +88,10 @@ pub trait Properties: Default + Send + Sync + 'static {
 
     /// Checks the properties' `#[validate(..)]` rules.
     fn validate_properties(&self) -> BoxFuture<'_, Result<(), ValidationError>>;
+
+    /// Checks the `#[validate(..)]` rules of the property `name` alone, or every property's when
+    /// its rules name other fields, as `same(..)` and `required_with(..)` do.
+    fn validate_property(&self, name: &str) -> BoxFuture<'_, Result<(), ValidationError>>;
 }
 
 /// Why a value couldn't be set on a property.
@@ -204,6 +208,14 @@ impl ComponentInfo {
             .map(|(_, method)| *method)
     }
 
+    /// The methods that listen to `event`, in the order they are declared.
+    pub fn listeners_of<'a>(&'a self, event: &'a str) -> impl Iterator<Item = &'static str> + 'a {
+        self.listeners
+            .iter()
+            .filter(move |(name, _)| *name == event)
+            .map(|(_, method)| *method)
+    }
+
     /// The events the component listens to.
     pub fn events(&self) -> impl Iterator<Item = &'static str> + '_ {
         let mut seen = Vec::new();
@@ -260,7 +272,8 @@ impl Attempt {
         &self.updates
     }
 
-    /// The actions the browser calls.
+    /// The methods the request runs: the actions the browser calls, and the methods that listen
+    /// to the events it sends.
     #[must_use]
     pub fn calls(&self) -> &[String] {
         &self.calls
@@ -280,7 +293,8 @@ impl Attempt {
             .any(|path| crate::errors::within(property, path))
     }
 
-    /// Whether the browser calls `action`.
+    /// Whether the request runs the method `action`: as an action the browser calls, or as the
+    /// listener of an event the browser sends.
     #[must_use]
     pub fn calls_action(&self, action: &str) -> bool {
         self.calls.iter().any(|call| call == action)
@@ -413,26 +427,19 @@ pub trait Component: Properties {
     }
 
     /// Sends the browser to `url` once the request is done. The component doesn't render again.
+    ///
+    /// `url` is a path, such as `/posts` or `posts?page=2`, or an `http` or `https` URL. Any
+    /// other URL, such as `javascript:..`, fails the request with a `400` instead.
     #[track_caller]
     fn redirect(&self, url: impl Into<String>) {
-        let frame = Frame::expect("redirect()");
-        let render = crate::config::LivewireConfig::current().render_on_redirect;
-        let mut state = frame.state();
-        state.redirect = Some(url.into());
-        state.navigate = false;
-        state.skip_render = state.skip_render || !render;
+        set_redirect(&Frame::expect("redirect()"), url.into(), false);
     }
 
     /// Sends the browser to `url` with `wire:navigate`, which swaps the page in without a full
-    /// reload.
+    /// reload. `url` is a path or an `http` or `https` URL, as for [`redirect`](Self::redirect).
     #[track_caller]
     fn redirect_navigate(&self, url: impl Into<String>) {
-        let frame = Frame::expect("redirect_navigate()");
-        let render = crate::config::LivewireConfig::current().render_on_redirect;
-        let mut state = frame.state();
-        state.redirect = Some(url.into());
-        state.navigate = true;
-        state.skip_render = state.skip_render || !render;
+        set_redirect(&Frame::expect("redirect_navigate()"), url.into(), true);
     }
 
     /// Leaves the component's HTML in the browser as it is for this request.
@@ -509,12 +516,14 @@ pub trait Component: Properties {
     }
 
     /// Checks the rules of one field, such as `form.email`, keeping the other fields' errors.
+    /// Only the rules of the field's property run, unless they name other fields.
     #[track_caller]
     fn validate_only<'a>(&'a self, field: &'a str) -> BoxFuture<'a, laravel::Result<()>> {
         let frame = Frame::expect("validate_only()");
-        Box::pin(
-            async move { crate::lifecycle::only(&frame, field, self.validate_properties().await) },
-        )
+        let property = field.split('.').next().unwrap_or(field);
+        Box::pin(async move {
+            crate::lifecycle::only(&frame, field, self.validate_property(property).await)
+        })
     }
 
     /// Sets public properties back to their default values, or every one of them when
@@ -572,6 +581,18 @@ pub trait Component: Properties {
             .state()
             .computed
             .remove(name);
+    }
+}
+
+fn set_redirect(frame: &Frame, url: String, navigate: bool) {
+    let render = crate::config::LivewireConfig::current().render_on_redirect;
+    let mut state = frame.state();
+    if crate::html::is_safe_redirect(&url) {
+        state.redirect = Some(url);
+        state.navigate = navigate;
+        state.skip_render = state.skip_render || !render;
+    } else {
+        state.refused_redirect = Some(url);
     }
 }
 

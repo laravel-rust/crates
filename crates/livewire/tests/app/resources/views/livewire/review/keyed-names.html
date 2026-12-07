@@ -1,0 +1,4 @@
+<div>
+    <p>Clicks: {{ clicks }}</p>
+    {% for name in names %}<div wire:key="row-{{ loop.index0 }}">{{ livewire("review.keyed-line", key=name, name=name) }}</div>{% endfor %}
+</div>

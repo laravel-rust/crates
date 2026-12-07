@@ -5,6 +5,7 @@
 mod support;
 
 mod capture;
+mod review;
 
 use laravel::Application;
 use laravel_dusk::prelude::*;

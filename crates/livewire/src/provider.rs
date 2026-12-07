@@ -11,6 +11,7 @@ use laravel::http::{IntoMiddleware, MiddlewareGroup};
 use crate::assets::NAMESPACE;
 use crate::config::LivewireConfig;
 use crate::middleware::HandleComponents;
+use crate::persistent::PersistentMiddleware;
 use crate::registry::Registry;
 
 /// Registers Livewire with an application: the update endpoint, livewire.js, the template
@@ -30,6 +31,7 @@ use crate::registry::Registry;
 #[derive(Debug, Default)]
 pub struct LivewireServiceProvider {
     update_middleware: Mutex<Option<MiddlewareGroup>>,
+    persistent: Mutex<PersistentMiddleware>,
 }
 
 impl LivewireServiceProvider {
@@ -37,6 +39,23 @@ impl LivewireServiceProvider {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Adds persistent middleware: when the route of a component's page has this middleware,
+    /// every update of the component passes it again, with the page's method and path, before
+    /// the component does anything. `Authenticate`, `RequireVerifiedEmail` and
+    /// `RedirectIfAuthenticated` are persistent already. Call it more than once to add more.
+    ///
+    /// The update runs the middleware given here, not the route's own copy, so it suits
+    /// middleware without per-route settings. It sees the page's method, path and headers, but
+    /// not the page's route parameters.
+    #[must_use]
+    pub fn persistent_middleware(self, middleware: impl IntoMiddleware) -> Self {
+        self.persistent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add(middleware);
+        self
     }
 
     /// Adds middleware to the update endpoint, such as `Authenticate` for an application whose
@@ -58,6 +77,12 @@ impl LivewireServiceProvider {
 impl ServiceProvider for LivewireServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.set(LivewireConfig::from_env(env));
+        config.set(
+            self.persistent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        );
     }
 
     fn register(&self, app: &mut Registrar) {

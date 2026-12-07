@@ -7,7 +7,7 @@ use laravel::http::{IntoResponse, Middleware, Next, Redirect, Request, Response,
 
 use crate::config::LivewireConfig;
 use crate::frame::Scope;
-use crate::lifecycle::{self, Children, redirect_of};
+use crate::lifecycle::{self, Origin, Previous, redirect_of};
 use crate::page::inject_assets;
 
 /// Lets any view in a `web` route mount components with `{{ livewire("name") }}`, and adds
@@ -58,13 +58,22 @@ impl Middleware for HandleComponents {
             laravel::axum::http::Request::from_parts(saved, Body::empty()),
         )));
         let pending = scope.take_loose();
+        let origin = Origin::of(&scope);
         let resolved = Arc::clone(&scope)
             .run(async {
-                lifecycle::resolve_children(page, pending, None, &Children::new(), &scope).await
+                lifecycle::resolve_children(
+                    page,
+                    pending,
+                    None,
+                    &Previous::default(),
+                    &scope,
+                    &origin,
+                )
+                .await
             })
             .await;
         let page = match resolved {
-            Ok((page, _)) => page,
+            Ok((page, _, _)) => page,
             Err(error) => {
                 return match redirect_of(&error) {
                     Some(url) => Ok(Redirect::to(url).into_response()),
