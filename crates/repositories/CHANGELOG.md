@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-repositories` are documented here.
 
+## 0.1.1
+
+Fixes in the README, from installing 0.1.0 from crates.io into a new application, following the README, and running the application on SQLite, PostgreSQL 16 and MySQL 8:
+
+- The `PostRepositoryEloquent` of the trait and binding example implements `Default`, as the one `make:entity` writes does. Copied into an application, it failed `cargo clippy -- -D warnings` with `new_without_default`.
+- RequestCriteria says how each database compares case: `like` ignores case on all three, and `=` ignores it only with MySQL's default collations.
+- The `find_where` example no longer imports `laravel::db` without using it.
+
 ## 0.1.0
 
 - `Repository<M>`: searchable fields with their conditions, including fields of related models, declared relations, a validator, a presenter, cache settings and criteria. Its methods return changed copies, so one repository can serve every request.

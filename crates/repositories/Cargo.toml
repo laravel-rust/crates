@@ -1,6 +1,6 @@
 [package]
 name = "laravel-repositories"
-version = "0.1.0"
+version = "0.1.1"
 description = "Repositories for Laravel Rust models: criteria, a RequestCriteria that searches, filters, sorts and eager-loads from the query string, cached reads that clear themselves on writes, validators, presenters and transformers, and generators"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "repository", "criteria", "orm"]

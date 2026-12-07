@@ -245,6 +245,7 @@ pub struct PostRepositoryEloquent {
 }
 
 impl PostRepositoryEloquent {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             repository: Repository::new()
@@ -252,6 +253,12 @@ impl PostRepositoryEloquent {
                 .searchable("title", Post::title, Operator::Like)
                 .push_criteria(RequestCriteria::new()),
         }
+    }
+}
+
+impl Default for PostRepositoryEloquent {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -338,7 +345,6 @@ let sorted = posts.scope_query(|query| query.order_by(Post::votes.desc())).all()
 `find_where` takes the framework's typed conditions, where the PHP package takes an array of conditions. `&` joins them, as the array does:
 
 ```rust,no_run
-# use laravel::db;
 # use laravel::model::{HasMany, model};
 # use laravel::time::civil::{Date, date};
 # use laravel_repositories::Repository;
@@ -519,7 +525,7 @@ With the repository of [Defining a repository](#defining-a-repository), these re
 /posts?filter=id;title&with=comments&withCount=comments
 ```
 
-A list parameter is separated by `;`, or sent as an array: `searchFields[]=title&searchFields[]=id`. A value for every field (`search=rust`) applies to each field whose type it fits, except `in` and `between` fields; a field it doesn't fit can't match. An entry `field:value` names a field only when `field` is searchable, so `search=12:30` searches for `12:30`. With `like`, the value matches anywhere in the field, and `%` and `_` in it match only themselves.
+A list parameter is separated by `;`, or sent as an array: `searchFields[]=title&searchFields[]=id`. A value for every field (`search=rust`) applies to each field whose type it fits, except `in` and `between` fields; a field it doesn't fit can't match. An entry `field:value` names a field only when `field` is searchable, so `search=12:30` searches for `12:30`. With `like`, the value matches anywhere in the field, ignoring case, and `%` and `_` in it match only themselves. `=` compares as the database does: it ignores case with MySQL's default collations, and not on PostgreSQL or SQLite.
 
 A relation in `orderBy` is a declared relation, by its name or its table, as in the PHP package's `posts|title`. The join's keys are the relation's own foreign key, or the ones the parameter names: `author:user_id|name`, `author:user_id,id|name`. The column must be searchable through that relation (`author.name` above).
 
@@ -872,7 +878,7 @@ Some things work differently:
 - The cache is cleared by a per-model generation token, for every repository of the model, and the cache keys include the relations a read loads, which the PHP package's keys leave out. `REPOSITORY_CACHE_CLEAN_ON_*` take effect; the PHP listener reads them under the wrong names (`created` instead of `create`), so they never do there.
 - `update_or_create` dispatches `RepositoryEntityCreated` when it creates. The PHP package dispatches `RepositoryEntityUpdated` either way.
 - The validator checks the input as its JSON, not the model's attributes after a fill.
-- A searchable field's condition is one of `=`, `!=`, `<`, `<=`, `>`, `>=`, `like`, `in` and `between`. `like` ignores case on every database, as the framework's `like` does (PostgreSQL compares with `ilike`), so `ilike` is read as `like`.
+- A searchable field's condition is one of `=`, `!=`, `<`, `<=`, `>`, `>=`, `like`, `in` and `between`. `like` ignores case on every database, as the framework's `like` does: PostgreSQL compares with `ilike`, MySQL's default collations ignore case, and SQLite ignores the case of ASCII letters. So `ilike` is read as `like`. In the PHP package, `like` tells case apart on PostgreSQL.
 - `make:criteria Published` writes `PublishedCriteria`; PHP writes `PublishedCriteria` too, but `make:criteria PublishedCriteria` writes `PublishedCriteriaCriteria` there, and only `PublishedCriteria` here.
 
 Not carried over: `lists` (the old name of `pluck`) and `pluck`'s key column; the model's own presenter (`Presentable` and `PresentableTrait`), since a model holds only its columns; Fractal's JSON API serializer, include parameters such as `comments:limit(5|1)` and excludes; the controller's HTML views, since the generated handlers answer JSON; the Lumen provider. `simple_paginate` isn't cached.
