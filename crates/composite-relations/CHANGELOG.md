@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0
+
+- `CompositeHasMany`, `CompositeHasOne` and `CompositeBelongsTo`: relations on keys of one or more pairs of typed columns, of the same type or with one side an `Option`, with conditions and an ordering in the definition.
+- `get` for one parent, `of` as a scope for a query of the related model, and `load` for a list of parents with one query for each thousand distinct keys, using row values, with clauses, nested relations of the related model and `limit_per_parent`; `nest` to put loaded models beside their parents in a response.
+- `exists`, `exists_where`, `count` and `count_where` as conditions and orderings for a query of the parent model, and `count_for` for a list of parents.
+- NULL key columns as in the PHP package: NULL matches NULL in a pair of nullable columns, and a key that is NULL in every column matches nothing without a query; `nulls_never_match` for SQL's rules.
+- Writes that set every key column: `keys` as a fill for `create!`, `row!` and `update!`, `create`, `save`, `associate` and `dissociate`, and the factory helpers `state_for` and `creating`.
+- Self relations, whose existence conditions and counts read the related rows from a derived table.
+- Tested on SQLite, PostgreSQL 16, MySQL 8.0 and MariaDB 10.11.

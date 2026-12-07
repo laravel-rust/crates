@@ -1847,6 +1847,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-composite-relations"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "laravel-cookie-consent"
 version = "0.1.1"
 dependencies = [

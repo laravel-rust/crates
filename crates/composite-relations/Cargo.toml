@@ -1,0 +1,43 @@
+[package]
+name = "laravel-composite-relations"
+version = "0.1.0"
+description = "Relations on keys of more than one column for Laravel Rust models: has-one, has-many and belongs-to with eager loading, existence queries, counts and writes that set every key column"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "orm", "relations", "composite-key"]
+categories = ["database", "web-programming"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true, features = ["database"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+# Builds the crate on its own, for docs.rs. Laravel's database layer needs a driver, and an
+# application picks its own by enabling `database-postgres`, `database-mysql` or
+# `database-sqlite` on `laravel-rust`.
+docsrs = ["laravel-rust/database-sqlite"]
+
+[package.metadata.docs.rs]
+features = ["docsrs"]
+
+[package.metadata.release]
+# Without a database driver the crate can't be compiled alone, which is how `cargo publish`
+# verifies a crate. The release workflow tests the packaged crate instead.
+verify = false
+
+[dev-dependencies]
+# The tests run every relation on SQLite, and on PostgreSQL, MySQL and MariaDB when their URLs
+# are set.
+laravel-rust = { workspace = true, features = ["database-sqlite", "database-postgres", "database-mysql"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
