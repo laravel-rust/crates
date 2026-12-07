@@ -277,7 +277,10 @@ pub async fn members() -> laravel::Result<Json<Vec<Member>>> {
 
     let rows: Vec<Row> = sheet.get().await?;
     for row in &rows {
-        println!("{} <{}>", row["name"], row["mail"]);
+        // A cell is a `serde_json::Value`, which prints as JSON, in quotes. `as_str` gives its text.
+        let name = row["name"].as_str().unwrap_or_default();
+        let mail = row["mail"].as_str().unwrap_or_default();
+        println!("{name} <{mail}>");
     }
 
     let members: Vec<Member> = sheet.get().await?;
@@ -534,7 +537,7 @@ A spreadsheet that a service account creates belongs to the service account: sha
 
 ### Calling Google as your users
 
-With Laravel Rust's [social login](https://laravel.com/rust/docs/social-login), people sign in with Google, and the token it gets lets the application call Google as them. `authorize` sends them to Google asking for the configured [scopes](#scopes), with `access_type=offline` and `prompt=consent select_account`, so that Google issues a refresh token:
+With Laravel Rust's [social login](https://laravel.com/rust/docs/social-login), people sign in with Google, and the token it gets lets the application call Google as them. `authorize` sends them to Google asking for the configured [scopes](#scopes), besides the `openid`, `email` and `profile` scopes that social login asks for, with `access_type=offline` and `prompt=consent select_account`, so that Google issues a refresh token:
 
 ```rust,no_run
 use laravel::auth::social::{self, Provider};
@@ -583,7 +586,20 @@ pub async fn my_spreadsheets(session: Session) -> laravel::Result<Json<Vec<Drive
 }
 ```
 
-Google's access tokens last an hour. When the user's token has expired, or Google says it is no longer valid, it is refreshed with its refresh token and `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and the call goes on. The new token keeps the refresh token. It is given to the `on_refresh` callback so that you can store it, and kept in the cache, so that until you have, calls with the old token use it, and give it to their callback, without refreshing again. Each refresh also dispatches a `TokenRefreshed` event. When the refresh token was revoked, the call fails with `Error::Authentication` and Google's `invalid_grant`, and the person has to connect again. A token without a refresh token is used as it is, and Google decides whether it still works.
+Google's access tokens last an hour. When the user's token has expired, or Google says it is no longer valid, it is refreshed with its refresh token and `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and the call goes on. The new token keeps the refresh token. It is given to the `on_refresh` callback so that you can store it, and kept in the cache, so that until you have, calls with the old token use it, and give it to their callback, without refreshing again. When the refresh token was revoked, the call fails with `Error::Authentication` and Google's `invalid_grant`, and the person has to connect again. A token without a refresh token is used as it is, and Google decides whether it still works.
+
+Each refresh also dispatches a `TokenRefreshed` event, with the new `token` and the `previous` one, so that a [listener](https://laravel.com/rust/docs/events#defining-listeners) can store or log refreshed tokens wherever the calls are made, without a callback on each client:
+
+```rust,no_run
+use laravel::event::{Event, listener};
+use laravel_google_sheets_api::TokenRefreshed;
+
+#[listener]
+pub async fn google_token_refreshed(event: Event<TokenRefreshed>) {
+    println!("Refreshed a Google token, which now expires at {:?}", event.token.expires_at());
+}
+# fn main() {}
+```
 
 `AccessToken` reads and writes the PHP package's token array, `access_token`, `refresh_token`, `expires_in` and `created`, so tokens your PHP application stored keep working. To read the token in use, as the PHP package's `getAccessToken()`, ask the client:
 

@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-google-sheets-api` are documented here.
 
+## 0.1.1
+
+Fixes in the README, from installing 0.1.0 from crates.io into a new application, following the README, and running every example as a route against a local stand-in for Google:
+
+- The example of rows keyed by the header row printed each name and address in JSON's quotes, as `"name1" <"mail1">`, since a cell is a `serde_json::Value`. It now prints their text with `as_str`.
+- How to listen for the `TokenRefreshed` event, and what it holds, with a listener example. The event's API docs use the same example, without `tracing`, which the installation doesn't add.
+- `authorize()` asks for the `openid`, `email` and `profile` scopes of social login besides the configured ones, as the README now says.
+
 ## 0.1.0
 
 - `SheetsServiceProvider`, which reads the PHP package's `GOOGLE_*` variables, binds the `Sheets` client, and checks the configuration and the service account's key at boot.

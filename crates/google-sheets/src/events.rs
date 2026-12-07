@@ -10,12 +10,14 @@ use crate::token::AccessToken;
 /// new token, or to log refreshes:
 ///
 /// ```no_run
-/// use laravel::event::Event;
+/// use laravel::event::{Event, listener};
 /// use laravel_google_sheets_api::TokenRefreshed;
 ///
-/// pub async fn log_refresh(event: Event<TokenRefreshed>) {
-///     tracing::info!(expires_at = ?event.token.expires_at(), "Refreshed a Google token");
+/// #[listener]
+/// pub async fn google_token_refreshed(event: Event<TokenRefreshed>) {
+///     println!("Refreshed a Google token, which now expires at {:?}", event.token.expires_at());
 /// }
+/// # fn main() {}
 /// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
