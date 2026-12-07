@@ -2326,6 +2326,330 @@ fn the_largest_messages_cost_milliseconds() {
     assert!(spent < Duration::from_secs(2), "{spent:?}");
 }
 
+// --- From the second review (finding_* and compat_* failed before the fixes) ----------------------
+
+/// The code a refused message got.
+#[track_caller]
+fn code(result: Checked) -> &'static str {
+    match result {
+        Ok(accepted) => panic!("accepted as `{}`", accepted.name_id),
+        Err((code, _)) => code,
+    }
+}
+
+/// Sign the element with this ID as the `acme` identity provider.
+fn idp_sign(xml: &str, id: &str) -> String {
+    __private::sign(
+        xml,
+        id,
+        &support::key("idp.key"),
+        Some(&support::key("idp.crt")),
+        SignatureAlgorithm::RsaSha256,
+        DigestAlgorithm::Sha256,
+    )
+    .expect("signs")
+}
+
+/// The range of the first `<ds:Signature ...>...</ds:Signature>`.
+fn first_signature(xml: &str) -> Range<usize> {
+    let start = xml.find("<ds:Signature").expect("signed");
+    let end = xml[start..]
+        .find("</ds:Signature>")
+        .expect("the signature ends")
+        + start
+        + "</ds:Signature>".len();
+    start..end
+}
+
+/// A Response whose assertion carries the identity provider's valid signature, copied from a
+/// response the attacker legitimately got, with `children` elements that use a prefix whose
+/// `uri_len`-byte namespace URI is declared once, on an element that doesn't use it. Returns it
+/// and the size of its canonical form.
+fn amplified(children: usize, uri_len: usize) -> (String, usize) {
+    let own = Response::new(Some("_attackers_own_login")).xml();
+    let assertion_id = support::id_of(&own[own.find("<saml:Assertion").expect("an assertion")..]);
+    let signature = own[first_signature(&own)].to_owned();
+    let uri = format!("urn:{}", "u".repeat(uri_len));
+    let bomb = format!(
+        concat!(
+            "<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" ",
+            "xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r\" Version=\"2.0\" ",
+            "IssueInstant=\"2026-12-07T10:00:00Z\"><saml:Issuer>https://idp.test/acme</saml:Issuer>",
+            "<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>",
+            "<saml:Assertion ID=\"{id}\" Version=\"2.0\" IssueInstant=\"2026-12-07T10:00:00Z\">",
+            "<saml:Issuer>https://idp.test/acme</saml:Issuer>{signature}",
+            "<x xmlns:p=\"{uri}\">{children}</x></saml:Assertion></samlp:Response>"
+        ),
+        id = assertion_id,
+        signature = signature,
+        uri = uri,
+        children = "<p:c/>".repeat(children),
+    );
+    // Exclusive canonicalization renders xmlns:p on every child: what the digest is taken over.
+    let canonical = children * (" xmlns:p=\"\"".len() + uri.len());
+    (bomb, canonical)
+}
+
+#[test]
+fn sound_without_a_valid_signature_the_bomb_is_refused_before_canonicalization() {
+    let (bomb, _) = amplified(19_000, 1_000);
+    let forged = bomb.replacen("<ds:SignatureValue>", "<ds:SignatureValue>AAAA", 1);
+    let started = Instant::now();
+    let (code, reason) = check_acme(&forged, &acme(), &[]).map(|_| ()).unwrap_err();
+    assert_eq!(code, "invalid_signature", "{reason}");
+    assert!(
+        reason.contains("isn't valid for the identity provider's certificate"),
+        "{reason}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn finding_a_reused_signature_makes_canonicalization_allocate_gigabytes() {
+    // The review's scaled bomb: 77 KB in, ~131 MB canonical form, from a 64 KiB namespace URI.
+    // Namespace URIs are now at most 1 KiB, so the parser's first pass refuses it.
+    let (bomb, canonical) = amplified(2_000, 64 * 1024);
+    let started = Instant::now();
+    let (code, reason) = check_acme(&bomb, &acme(), &[]).map(|_| ()).unwrap_err();
+    eprintln!(
+        "{} bytes in, ~{} MB canonical form: {code} in {:?}",
+        bomb.len(),
+        canonical / 1_000_000,
+        started.elapsed()
+    );
+    assert_eq!(code, "xml", "{reason}");
+    assert!(reason.contains("namespace URI"), "{reason}");
+
+    // The review's full size, ~390 KB of URI and 19,980 children (~7.8 GB), likewise.
+    let (bomb, canonical) = amplified(19_980, 385 * 1024);
+    assert!(bomb.len() <= 512 * 1024 && canonical > 7_800_000_000);
+    assert_eq!(code_of(&bomb), "xml");
+
+    // As much as the limits now allow: a 1,000-byte URI and 19,000 children, 120 KB in and
+    // ~19 MB canonical. The canonical form goes into the digest as it is written, and stops at
+    // twice the message and 64 KiB, so the genuine SignedInfo signature gets the attacker
+    // a few hundred KB of work.
+    for (children, uri) in [(19_000, 1_000), (2_000, 1_000), (19_000, 100)] {
+        let (bomb, canonical) = amplified(children, uri);
+        let started = Instant::now();
+        let result = check_acme(&bomb, &acme(), &[]);
+        let spent = started.elapsed();
+        let (code, reason) = result.map(|_| ()).unwrap_err();
+        eprintln!(
+            "{} bytes in, ~{} KB canonical form: {code} in {spent:?}",
+            bomb.len(),
+            canonical / 1_000
+        );
+        assert_eq!(code, "invalid_signature", "{reason}");
+        assert!(canonical > 2 * bomb.len() + 64 * 1024);
+        assert!(
+            reason.contains("the canonical form of the signed <Assertion> would be longer than"),
+            "the verifier canonicalized all of it: {reason}"
+        );
+        assert!(
+            spent < Duration::from_millis(500),
+            "a {} byte message took {spent:?}",
+            bomb.len()
+        );
+    }
+
+    // Below the limit, the digest is computed and doesn't match.
+    let (bomb, canonical) = amplified(50, 100);
+    assert!(canonical < 2 * bomb.len());
+    let (code, reason) = check_acme(&bomb, &acme(), &[]).map(|_| ()).unwrap_err();
+    assert_eq!(code, "invalid_signature");
+    assert!(
+        reason.contains("the digest of the signed <Assertion> doesn't match"),
+        "{reason}"
+    );
+}
+
+fn code_of(xml: &str) -> &'static str {
+    code(check_acme(xml, &acme(), &[]))
+}
+
+/// An assertion as Okta and OpenSAML (Shibboleth) write attribute values: each value declares
+/// xs and xsi itself. Signed by the identity provider.
+fn okta_style(values: usize) -> String {
+    let mut response = Response::new(Some("_req"));
+    response.sign_assertion = false;
+    let xml = response.xml();
+    let values: String = (0..values)
+        .map(|index| {
+            format!(
+                concat!(
+                    "<saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ",
+                    "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">",
+                    "cn=group-{:05},ou=groups,dc=example,dc=org</saml:AttributeValue>"
+                ),
+                index
+            )
+        })
+        .collect();
+    let statement_start = xml.find("<saml:AttributeStatement>").expect("attributes");
+    let statement_end = xml.find("</saml:AttributeStatement>").expect("attributes")
+        + "</saml:AttributeStatement>".len();
+    let xml = format!(
+        "{}<saml:AttributeStatement><saml:Attribute Name=\"groups\">{values}</saml:Attribute></saml:AttributeStatement>{}",
+        &xml[..statement_start],
+        &xml[statement_end..]
+    );
+    idp_sign(&xml, &response.assertion_id)
+}
+
+#[test]
+fn compat_large_group_lists_in_okta_style() {
+    let config = acme();
+    let accepted = check_acme(&okta_style(2_000), &config, &["_req"]).expect("2,000 groups");
+    assert_eq!(accepted.attributes["groups"].len(), 2_000);
+
+    // The review's: 2,100 values were refused for their 4,200 namespace declarations.
+    let more = okta_style(2_100);
+    let accepted = check_acme(&more, &config, &["_req"]).expect("2,100 groups");
+    assert_eq!(accepted.attributes["groups"].len(), 2_100);
+
+    // As many as fit in 512 KiB, which the README says.
+    let most = okta_style(2_500);
+    eprintln!("2,500 groups as Okta writes them: {} bytes", most.len());
+    assert!(most.len() <= 512 * 1024, "{}", most.len());
+    let accepted = check_acme(&most, &config, &["_req"]).expect("2,500 groups");
+    assert_eq!(accepted.attributes["groups"].len(), 2_500);
+}
+
+#[test]
+fn fixed_f1_in_response_to_on_both_elements_and_signatures_elsewhere() {
+    let config = acme();
+
+    // Both elements name a pending request: an ordinary login.
+    let ordinary = Response::new(Some("_mine")).xml();
+    let accepted = check_acme(&ordinary, &config, &["_mine"]).expect("ordinary login");
+    assert_eq!(accepted.in_response_to.as_deref(), Some("_mine"));
+    assert_eq!(accepted.response_id, None, "the Response isn't signed");
+
+    // The assertion answers the victim's request; the unsigned Response says the attacker's.
+    let victims = Response::new(Some("_victims")).xml();
+    assert!(
+        victims
+            .find("InResponseTo=\"_victims\"")
+            .expect("on the Response")
+            < victims.find("<saml:Assertion").expect("an assertion")
+    );
+    let relabelled = victims.replacen("InResponseTo=\"_victims\"", "InResponseTo=\"_mine\"", 1);
+    assert_eq!(
+        code(check_acme(&relabelled, &config, &["_mine"])),
+        "wrong_in_response_to"
+    );
+
+    // A Response the identity provider signed, with InResponseTo only on the Response: counts.
+    let unsolicited = Response::new(None);
+    let body = unsolicited.xml().replacen(
+        "<samlp:Response ",
+        "<samlp:Response InResponseTo=\"_mine\" ",
+        1,
+    );
+    let signed = idp_sign(&body, &unsolicited.response_id);
+    let accepted =
+        check_acme(&signed, &config, &["_mine"]).expect("signed Response's InResponseTo");
+    assert_eq!(accepted.in_response_to.as_deref(), Some("_mine"));
+    assert_eq!(
+        accepted.response_id.as_deref(),
+        Some(unsolicited.response_id.as_str())
+    );
+
+    // The assertion's valid signature copied, or moved, under the Response: it signs another
+    // element, so the Response doesn't count as signed (and the message is refused).
+    let signature = body[first_signature(&body)].to_owned();
+    let issuer_end = body.find("</saml:Issuer>").expect("an issuer") + "</saml:Issuer>".len();
+    let copied = format!("{}{signature}{}", &body[..issuer_end], &body[issuer_end..]);
+    assert!(check_acme(&copied, &config, &["_mine"]).is_err(), "copied");
+    let range = first_signature(&body);
+    let without = format!("{}{}", &body[..range.start], &body[range.end..]);
+    let moved = format!(
+        "{}{signature}{}",
+        &without[..issuer_end],
+        &without[issuer_end..]
+    );
+    assert!(check_acme(&moved, &config, &["_mine"]).is_err(), "moved");
+}
+
+#[test]
+fn fixed_f2_cbc_only_inside_a_signed_response() {
+    let with_cbc = || {
+        let mut config = acme();
+        config.security.allow_cbc = true;
+        config
+    };
+    // The content's CipherValue (the last one), with its bytes changed.
+    let change_content = |xml: &str, flip: usize| {
+        let start = xml.rfind("<xenc:CipherValue>").expect("a cipher") + "<xenc:CipherValue>".len();
+        let end = start + xml[start..].find("</xenc:CipherValue>").expect("it ends");
+        let mut bytes = base64::engine::general_purpose::STANDARD
+            .decode(&xml[start..end])
+            .expect("base64");
+        bytes[flip] ^= 1;
+        format!(
+            "{}{}{}",
+            &xml[..start],
+            base64::engine::general_purpose::STANDARD.encode(&bytes),
+            &xml[end..]
+        )
+    };
+
+    let mut cbc = Response::new(Some("_req"));
+    cbc.encrypt = Some(EncryptionAlgorithm::Aes128Cbc);
+    let unsigned = cbc.xml();
+
+    // Off by default, and refused without a Response signature even when on.
+    assert_eq!(
+        code(check_acme(&unsigned, &acme(), &["_req"])),
+        "encryption_algorithm_not_allowed"
+    );
+    assert_eq!(
+        code(check_acme(&unsigned, &with_cbc(), &["_req"])),
+        "encryption_algorithm_not_allowed"
+    );
+    // Changed ciphertexts get the same answer, before any decryption.
+    for flip in [0, 15, 31] {
+        let changed = change_content(&unsigned, flip);
+        assert_eq!(
+            code(check_acme(&changed, &with_cbc(), &["_req"])),
+            "encryption_algorithm_not_allowed"
+        );
+    }
+
+    // Inside a Response the identity provider signed: decrypted.
+    let mut signed = cbc.clone();
+    signed.sign_response = true;
+    let signed = signed.xml();
+    check_acme(&signed, &with_cbc(), &["_req"]).expect("CBC inside a signed Response");
+
+    // The signed Response with its ciphertext changed: its signature fails first.
+    let changed = change_content(&signed, 3);
+    assert_eq!(
+        code(check_acme(&changed, &with_cbc(), &["_req"])),
+        "invalid_signature"
+    );
+
+    // A second EncryptedAssertion hidden in the Response's signature (which the digest leaves
+    // out): refused by the one-assertion rule.
+    let range = first_signature(&signed);
+    let encrypted_start = signed.find("<saml:EncryptedAssertion").expect("encrypted");
+    let encrypted_end = signed.find("</saml:EncryptedAssertion>").expect("it ends")
+        + "</saml:EncryptedAssertion>".len();
+    let close = range.end - "</ds:Signature>".len();
+    let hidden = format!(
+        "{}{}{}",
+        &signed[..close],
+        &signed[encrypted_start..encrypted_end],
+        &signed[close..]
+    );
+    assert!(check_acme(&hidden, &with_cbc(), &["_req"]).is_err());
+}
+
 // --- Helpers -----------------------------------------------------------------------------------
 
 /// Change one base64 character at `percent` of the way through, keeping the length.

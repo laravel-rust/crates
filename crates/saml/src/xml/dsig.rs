@@ -9,7 +9,7 @@
 use roxmltree::{Document, Node};
 
 use super::c14n::{self, Method};
-use super::{NS_DS, NS_EXC_C14N, count_ids, elements, is, only_elements};
+use super::{MAX_NAMESPACES_IN_SCOPE, NS_DS, NS_EXC_C14N, count_ids, elements, is, only_elements};
 use crate::crypto::{
     Certificate, DigestAlgorithm, PrivateKey, SignatureAlgorithm, base64_decode, base64_encode,
     constant_time_eq,
@@ -261,9 +261,24 @@ pub(crate) fn verify(
         ));
     }
 
+    // The canonical forms may be no larger than twice the message and 64 KiB: see the c14n
+    // module for the shape that would make them thousands of times larger.
+    let limit = c14n::limit_for(document);
+    let too_large = |element: Node<'_, '_>, too_large: c14n::TooLarge| {
+        Invalid::new(
+            "invalid_signature",
+            format!(
+                "the canonical form of the signed <{}> would be longer than {} KiB, twice the message's size and 64 KiB, which no signed message needs",
+                element.tag_name().name(),
+                too_large.limit / 1024
+            ),
+        )
+    };
+
     // The signature over SignedInfo first: it is small, so a message nobody signed is refused
     // before the signed element, which may be large, is canonicalized.
-    let canonical_info = c14n::canonicalize(signed_info, None, &signed_info_method);
+    let canonical_info = c14n::canonicalize_within(signed_info, None, &signed_info_method, limit)
+        .map_err(|error| too_large(signed_info, error))?;
     if !certificates
         .iter()
         .any(|certificate| certificate.verify(algorithm, &canonical_info, &signature_bytes))
@@ -277,17 +292,22 @@ pub(crate) fn verify(
         ));
     }
 
-    // Then the digest of the signed element, without this signature.
+    // Then the digest of the signed element, without this signature. A genuine signature
+    // copied from another message gets here with whatever element now has its ID, so the
+    // canonical form is fed to the digest as it is written, and stops at the limit.
     let target = if uri.is_empty() {
         document.root()
     } else {
         signed
     };
-    let actual = digest.digest(&c14n::canonicalize(
+    let actual = c14n::digest(
         target,
         Some(signature.id()),
         &reference_method,
-    ));
+        digest,
+        limit,
+    )
+    .map_err(|error| too_large(signed, error))?;
     if !constant_time_eq(&actual, &expected) {
         return Err(Invalid::new(
             "invalid_signature",
@@ -320,6 +340,16 @@ fn c14n_method(element: Node<'_, '_>) -> Result<Method, Invalid> {
         [] => {}
         [inclusive] if method.exclusive && is(*inclusive, NS_EXC_C14N, "InclusiveNamespaces") => {
             method = method.with_prefix_list(inclusive.attribute("PrefixList").unwrap_or_default());
+            // Each element looks at every prefix listed; no more can be in scope than this.
+            if method.inclusive_prefixes.len() > MAX_NAMESPACES_IN_SCOPE + 1 {
+                return Err(Invalid::new(
+                    "wrong_signature",
+                    format!(
+                        "the canonicalization's PrefixList names more than {} prefixes",
+                        MAX_NAMESPACES_IN_SCOPE + 1
+                    ),
+                ));
+            }
         }
         _ => {
             return Err(Invalid::new(

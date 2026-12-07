@@ -1,18 +1,19 @@
 //! The routes: metadata, login, logout, the assertion consumer service and the single logout
 //! service.
 
+use laravel::axum::http::Method;
 use laravel::axum::http::request::Parts;
+use laravel::context::Context;
 use laravel::http::{IntoResponse as _, Redirect, Request, Response, StatusCode};
 use laravel::routing::Params;
 use laravel::session::Session;
 use laravel::time::ToSpan as _;
 use laravel::view::Html;
 use percent_encoding::percent_decode_str;
-use serde::{Deserialize, Serialize};
 
-use crate::binding::{self, Kind, Received};
+use crate::binding::{self, Kind};
 use crate::config::Binding;
-use crate::crypto::{DigestAlgorithm, hex, random_bytes};
+use crate::crypto::{DigestAlgorithm, hex};
 use crate::error::{Error, Failure, Invalid};
 use crate::events::{LogoutOrigin, RequestHandle, SamlLogin, SamlLogout};
 use crate::idp::Idp;
@@ -21,10 +22,10 @@ use crate::response::{self, Expected, attribute_maps};
 use crate::state::{self, Saml, StoredLogin};
 use crate::user::SamlUser;
 
-/// How long a posted message waits for the browser to come back for it.
-const HANDOFF_SECONDS: i64 = 60;
-/// The query parameter that names a posted message.
-const HANDOFF: &str = "saml_handoff";
+/// The query parameter of the page that posts the identity provider's form again: the
+/// framework's method spoofing (`SpoofMethods`) routes that second post as a `PUT`, to the
+/// route of the same path in the `web` group.
+const POSTED_AGAIN: &str = "_method";
 
 /// A login request to an identity provider, made with [`Idp::login`]: the PHP package's
 /// `Saml2Auth::login($returnTo, $parameters, $forceAuthn, $isPassive, $stay, $setNameIdPolicy)`.
@@ -252,7 +253,14 @@ fn send(
                 xml.to_owned()
             };
             Ok(no_store(
-                Html::raw(binding::post_form(endpoint, kind, &xml, relay_state)).into_response(),
+                Html::raw(binding::post_form(
+                    endpoint,
+                    kind,
+                    &xml,
+                    relay_state,
+                    csp_nonce().as_deref(),
+                ))
+                .into_response(),
             ))
         }
     }
@@ -260,6 +268,14 @@ fn send(
 
 fn no_store(response: Response) -> Response {
     response.with_header("cache-control", "no-store")
+}
+
+/// The request's Content Security Policy nonce, for the script of a page that posts a form.
+fn csp_nonce() -> Option<String> {
+    Context::current()
+        .is_some()
+        .then(laravel::view::csp_nonce)
+        .flatten()
 }
 
 /// A URL that users may be redirected to, ready for a `Location` header: a path on this
@@ -437,25 +453,30 @@ pub async fn logout(
     )?)
 }
 
-/// A message posted by the identity provider, decoded, waiting for the browser to come back for
-/// it.
-#[derive(Debug, Serialize, Deserialize)]
-struct Handoff {
-    idp: String,
-    request: bool,
-    xml: String,
-    relay_state: Option<String>,
-}
-
-/// Keep a posted message and send the browser back for it with a `GET`, which carries the
-/// session cookie that a cross-site `POST` doesn't (`SameSite=Lax`).
+/// Answer the identity provider's cross-site `POST` with a page that posts the same message
+/// again, to the same path, from the application's own site.
+///
+/// Browsers don't send a `SameSite=Lax` session cookie with a `POST` from another site, but do
+/// with this second one, which the framework's method spoofing routes as a `PUT` to the route
+/// of the same path in the `web` group. So nothing is kept between the two: the posted message
+/// only goes back to the browser that posted it. A page rather than a redirect, because a
+/// redirect turns the `POST` into a `GET`, whose URL can't hold the message.
 ///
 /// Only a form with exactly one `SAMLResponse` or `SAMLRequest`, which decodes to a message no
-/// larger than the limit, is kept, decoded, for a minute. Anything else is answered `400` here,
-/// where there is no session to report it in.
-async fn hand_off(idp: String, request: Request) -> laravel::Result<Response> {
+/// larger than the limit, gets the page. Anything else is answered `400` here, where there is no
+/// session to report it in.
+async fn post_again(idp: String, request: Request) -> laravel::Result<Response> {
     let saml = Saml::current()?;
     let idp = saml.idp(&idp)?;
+    if query_value(&request, POSTED_AGAIN).is_some() {
+        // The page's own post came back to this route, so method spoofing didn't route it:
+        // posting it again would never end.
+        tracing::warn!(
+            idp = idp.name(),
+            "A SAML form posted again by the application reached the POST route; method spoofing (SpoofMethods) must run for the SAML routes"
+        );
+        return Err(laravel::abort(400));
+    }
     let body = request
         .content()
         .and_then(|content| std::str::from_utf8(content).ok())
@@ -468,55 +489,32 @@ async fn hand_off(idp: String, request: Request) -> laravel::Result<Response> {
         }
     };
 
-    let token = hex(&random_bytes(32));
-    let handoff = Handoff {
-        idp: idp.name().to_owned(),
-        request: received.kind == Kind::Request,
-        xml: received.xml,
-        relay_state: received.relay_state,
-    };
-    laravel::cache::put(&handoff_key(&token), handoff, HANDOFF_SECONDS.seconds()).await?;
-    let target = format!("{}?{HANDOFF}={token}", request.uri().path());
-    Ok(no_store(Redirect::to(target).status(303).into_response()))
+    let action = format!("{}?{POSTED_AGAIN}=PUT", request.uri().path());
+    let page = binding::post_form(
+        &action,
+        received.kind,
+        &received.xml,
+        received.relay_state.as_deref(),
+        csp_nonce().as_deref(),
+    );
+    Ok(no_store(Html::raw(page).into_response()))
 }
 
-fn handoff_key(token: &str) -> String {
-    format!("saml2:handoff:{token}")
-}
-
-/// The posted message the browser came back for.
-async fn take_handoff(idp: &str, token: &str) -> laravel::Result<Result<Received, Invalid>> {
-    let handoff: Option<Handoff> = laravel::cache::pull(&handoff_key(token)).await?;
-    let Some(handoff) = handoff.filter(|handoff| handoff.idp == idp) else {
-        return Ok(Err(Invalid::new(
-            "expired",
-            "the identity provider's message was already used or waited too long",
-        )));
-    };
-    Ok(Ok(Received {
-        kind: if handoff.request {
-            Kind::Request
-        } else {
-            Kind::Response
-        },
-        xml: handoff.xml,
-        relay_state: handoff.relay_state,
-        query_signature: None,
-        redirect: false,
-    }))
-}
-
-/// `POST {prefix}/{idp}/acs`: the identity provider posts its response here.
+/// `POST {prefix}/{idp}/acs`: the identity provider's page posts its response here, from its
+/// own site, so without the session cookie. The answer is a page that posts the same form again
+/// to the same path, as a `PUT` (see [`acs`]).
 ///
 /// # Errors
 ///
 /// Answers `404` for an unknown identity provider, and `400` for a form without one SAML
 /// message of the allowed size.
 pub async fn acs_post(Params(idp): Params<String>, request: Request) -> laravel::Result<Response> {
-    hand_off(idp, request).await
+    post_again(idp, request).await
 }
 
-/// `GET {prefix}/{idp}/acs`: check the response, dispatch [`SamlLogin`], and redirect.
+/// `PUT {prefix}/{idp}/acs`, posted again from the application's own page with the session
+/// cookie: check the response, dispatch [`SamlLogin`], and redirect. `GET` logs in the fake's
+/// user in tests, and is refused otherwise.
 ///
 /// # Errors
 ///
@@ -546,7 +544,7 @@ pub async fn acs(
         return log_in(&saml, &idp, &session, parts, user, None).await;
     }
 
-    let Some(token) = query_value(&request, HANDOFF) else {
+    if *request.method() != Method::PUT {
         return Ok(failed(
             &saml,
             idp.name(),
@@ -555,39 +553,37 @@ pub async fn acs(
                 "the response must be posted (HTTP-POST binding)",
             ),
         ));
-    };
-    let received = match take_handoff(idp.name(), &token).await? {
-        Ok(received) => received,
-        Err(invalid) => return Ok(failed(&saml, idp.name(), &invalid)),
-    };
-    if received.kind != Kind::Response {
-        return Ok(failed(
-            &saml,
-            idp.name(),
-            &Invalid::new(
-                "invalid_binding",
-                "a SAMLRequest was posted to the assertion consumer service",
-            ),
-        ));
     }
 
-    // Parsing and checking take CPU time: off the async workers.
+    // Decoding, parsing and checking take CPU time: off the async workers, a few at a time.
     let now = crate::time::now();
     let request_ids = state::pending_requests(&session, idp.name(), now);
-    let (xml, relay_state) = (received.xml, received.relay_state);
+    let body = request.content().cloned().unwrap_or_default();
     let checking = idp.clone();
-    let (xml, validated) = laravel::task::spawn_blocking(move || {
+    let permit = saml.check_permit().await?;
+    let checked = laravel::task::spawn_blocking(move || {
+        let _permit = permit;
+        let received = binding::read_post(
+            std::str::from_utf8(&body).unwrap_or_default(),
+            checking.inner().limits.bytes,
+        )?;
+        if received.kind != Kind::Response {
+            return Err(Invalid::new(
+                "invalid_binding",
+                "a SAMLRequest was posted to the assertion consumer service",
+            ));
+        }
         let expected = Expected {
             idp: &checking,
             request_ids: &request_ids,
             now,
         };
-        let validated = response::validate(&xml, &expected);
-        (xml, validated)
+        let validated = response::validate(&received.xml, &expected)?;
+        Ok((received.xml, received.relay_state, validated))
     })
     .await?;
-    let validated = match validated {
-        Ok(validated) => validated,
+    let (xml, relay_state, validated) = match checked {
+        Ok(checked) => checked,
         Err(invalid) => return Ok(failed(&saml, idp.name(), &invalid)),
     };
 
@@ -695,14 +691,16 @@ async fn log_in(
     Ok(no_store(Redirect::to(redirect_to).into_response()))
 }
 
-/// `POST {prefix}/{idp}/sls`: the identity provider posts logout messages here (HTTP-POST).
+/// `POST {prefix}/{idp}/sls`: the identity provider's page posts logout messages here
+/// (HTTP-POST), from its own site. The answer is a page that posts the same form again to the
+/// same path, as a `PUT` (see [`sls`]).
 ///
 /// # Errors
 ///
 /// Answers `404` for an unknown identity provider, and `400` for a form without one SAML
 /// message of the allowed size.
 pub async fn sls_post(Params(idp): Params<String>, request: Request) -> laravel::Result<Response> {
-    hand_off(idp, request).await
+    post_again(idp, request).await
 }
 
 /// What the `sls` route read, checked.
@@ -711,8 +709,9 @@ enum Logout {
     Response(messages::IncomingLogoutResponse, Option<String>),
 }
 
-/// `GET {prefix}/{idp}/sls`: a logout request from the identity provider, or its answer to the
-/// application's. A logout request that names the user logged in here dispatches
+/// `GET {prefix}/{idp}/sls` with HTTP-Redirect, or `PUT`, posted again from the application's
+/// own page with the session cookie: a logout request from the identity provider, or its answer
+/// to the application's. A logout request that names the user logged in here dispatches
 /// [`SamlLogout`].
 ///
 /// # Errors
@@ -749,26 +748,22 @@ pub async fn sls(
         ));
     }
 
-    let posted = match query_value(&request, HANDOFF) {
-        Some(token) => match take_handoff(idp.name(), &token).await? {
-            Ok(received) => Some(received),
-            Err(invalid) => return Ok(failed(&saml, idp.name(), &invalid)),
-        },
-        None => None,
-    };
+    let posted =
+        (*request.method() == Method::PUT).then(|| request.content().cloned().unwrap_or_default());
     let query = request.uri().query().unwrap_or_default().to_owned();
     let expected = state::take_logout(&session, idp.name(), now);
 
-    // Decoding, parsing and checking take CPU time: off the async workers.
+    // Decoding, parsing and checking take CPU time: off the async workers, a few at a time.
     let checking = idp.clone();
+    let permit = saml.check_permit().await?;
     let read = laravel::task::spawn_blocking(move || {
+        let _permit = permit;
+        let limit = checking.inner().limits.bytes;
         let received = match posted {
-            Some(received) => received,
-            None => binding::read_redirect(
-                &query,
-                checking.config().security.allow_sha1,
-                checking.inner().limits.bytes,
-            )?,
+            Some(body) => {
+                binding::read_post(std::str::from_utf8(&body).unwrap_or_default(), limit)?
+            }
+            None => binding::read_redirect(&query, checking.config().security.allow_sha1, limit)?,
         };
         match received.kind {
             Kind::Response => {

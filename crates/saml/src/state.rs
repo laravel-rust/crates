@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use laravel::context::Context;
 use laravel::session::Session;
 use serde::{Deserialize, Serialize};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::config::SamlConfig;
 use crate::error::Error;
@@ -35,6 +36,8 @@ struct Inner {
     config: SamlConfig,
     idps: BTreeMap<String, Result<Idp, Error>>,
     fake: Mutex<Option<Arc<FakeState>>>,
+    /// Turns to check a message: `max_concurrent_checks` of them.
+    checks: Arc<Semaphore>,
 }
 
 impl std::fmt::Debug for Saml {
@@ -59,11 +62,25 @@ impl Saml {
                 )
             })
             .collect();
+        let checks = config
+            .max_concurrent_checks
+            .clamp(1, Semaphore::MAX_PERMITS);
         Self(Arc::new(Inner {
             config,
             idps,
             fake: Mutex::new(None),
+            checks: Arc::new(Semaphore::new(checks)),
         }))
+    }
+
+    /// Wait for a turn to check a message from an identity provider. At most
+    /// `max_concurrent_checks` are checked at once, each on a blocking thread, so a flood of
+    /// large messages takes a bounded share of the CPU and memory however many arrive.
+    pub(crate) async fn check_permit(&self) -> laravel::Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.0.checks)
+            .acquire_owned()
+            .await
+            .map_err(|_| laravel::abort(503))
     }
 
     /// The state of the application this code runs in.
@@ -221,4 +238,32 @@ pub(crate) fn take_logout(session: &Session, idp: &str, now: i64) -> Option<Stri
 /// The SAML login of this session.
 pub(crate) fn stored_login(session: &Session) -> Option<StoredLogin> {
     session.get(LOGIN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_are_checked_a_few_at_a_time() {
+        let saml = |checks: usize| {
+            let config = SamlConfig {
+                max_concurrent_checks: checks,
+                ..SamlConfig::default()
+            };
+            Saml::new(config, "http://localhost", std::path::Path::new("."))
+        };
+
+        let two = saml(2);
+        let first = Arc::clone(&two.0.checks).try_acquire_owned().unwrap();
+        let second = Arc::clone(&two.0.checks).try_acquire_owned().unwrap();
+        assert!(Arc::clone(&two.0.checks).try_acquire_owned().is_err());
+        drop(first);
+        let third = Arc::clone(&two.0.checks).try_acquire_owned().unwrap();
+        drop((second, third));
+
+        // At least one, whatever the setting says.
+        assert_eq!(saml(0).0.checks.available_permits(), 1);
+        assert!(SamlConfig::default().max_concurrent_checks >= 1);
+    }
 }

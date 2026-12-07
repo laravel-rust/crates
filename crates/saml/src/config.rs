@@ -71,6 +71,9 @@ pub struct SamlConfig {
     /// The most XML nodes (elements, text, comments) a message may have:
     /// `SAML2_MAX_MESSAGE_NODES`, 20,000 by default.
     pub max_message_nodes: u32,
+    /// How many messages from identity providers are checked at once; the others wait their
+    /// turn: `SAML2_MAX_CONCURRENT_CHECKS`, the number of CPUs by default.
+    pub max_concurrent_checks: usize,
 }
 
 impl Default for SamlConfig {
@@ -85,6 +88,8 @@ impl Default for SamlConfig {
             request_lifetime: Duration::from_secs(3600),
             max_message_size: crate::xml::Limits::MESSAGES.bytes,
             max_message_nodes: crate::xml::Limits::MESSAGES.nodes,
+            max_concurrent_checks: std::thread::available_parallelism()
+                .map_or(2, std::num::NonZero::get),
         }
     }
 }
@@ -102,6 +107,7 @@ impl fmt::Debug for SamlConfig {
             .field("request_lifetime", &self.request_lifetime)
             .field("max_message_size", &self.max_message_size)
             .field("max_message_nodes", &self.max_message_nodes)
+            .field("max_concurrent_checks", &self.max_concurrent_checks)
             .finish()
     }
 }
@@ -146,16 +152,15 @@ impl SamlConfig {
             max_message_nodes: env
                 .get("SAML2_MAX_MESSAGE_NODES")
                 .unwrap_or(defaults.max_message_nodes),
+            max_concurrent_checks: env
+                .get("SAML2_MAX_CONCURRENT_CHECKS")
+                .unwrap_or(defaults.max_concurrent_checks),
         }
     }
 
     /// The limits messages from identity providers are parsed with.
     pub(crate) fn limits(&self) -> crate::xml::Limits {
-        crate::xml::Limits {
-            bytes: self.max_message_size,
-            nodes: self.max_message_nodes,
-            ..crate::xml::Limits::MESSAGES
-        }
+        crate::xml::Limits::messages(self.max_message_size, self.max_message_nodes)
     }
 
     /// The identity provider with this name.
@@ -177,8 +182,10 @@ pub struct RoutesConfig {
     /// More middleware for the routes, set in `with_config`.
     pub middleware: MiddlewareGroup,
     /// How many requests a minute each client (an IP address, or a logged-in user) may make
-    /// to the routes, all of them together: `SAML2_ROUTES_THROTTLE`, 120 by default. `0` turns
-    /// the limit off, for when your own middleware limits them.
+    /// to each kind of route, counted apart: `metadata`; `login` and `logout`; the two `acs`
+    /// routes; the two `sls` routes. `SAML2_ROUTES_THROTTLE`, 600 by default. A login counts
+    /// once against `login` and twice against `acs`, so everyone behind one address shares 300
+    /// logins a minute. `0` turns the limits off, for when your own middleware limits the routes.
     pub throttle: u32,
 }
 
@@ -188,7 +195,7 @@ impl Default for RoutesConfig {
             enabled: true,
             prefix: "/saml2".to_owned(),
             middleware: MiddlewareGroup::new(),
-            throttle: 120,
+            throttle: 600,
         }
     }
 }
@@ -868,7 +875,8 @@ mod tests {
             (config.max_message_size, config.max_message_nodes),
             (512 * 1024, 20_000)
         );
-        assert_eq!(config.routes.throttle, 120);
+        assert_eq!(config.routes.throttle, 600);
+        assert!(config.max_concurrent_checks >= 1);
     }
 
     #[test]

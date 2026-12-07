@@ -315,3 +315,56 @@ pub fn to_sls(
         .expect("a URL of the application")
         .to_owned()
 }
+
+/// The form of a page that posts itself, as a browser submits it: its action and fields,
+/// unescaped.
+#[derive(Debug, Clone)]
+pub struct PostedAgain {
+    pub action: String,
+    pub fields: Vec<(String, String)>,
+}
+
+impl PostedAgain {
+    pub fn field(&self, name: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// Read the form of a page that posts itself (the HTTP-POST binding's page).
+pub fn posted_again(page: impl AsRef<str>) -> PostedAgain {
+    let page = page.as_ref();
+    let start = page.find("<form ").expect("a form");
+    let end = page[start..].find("</form>").expect("the form ends") + start;
+    let form = &page[start..end];
+    let action = attribute(&form[..form.find('>').expect("a tag")], "action").expect("an action");
+    let fields = form
+        .split("<input ")
+        .skip(1)
+        .filter_map(|input| {
+            let tag = &input[..input.find('>').expect("a tag")];
+            let name = attribute(tag, "name")?;
+            Some((name, attribute(tag, "value").unwrap_or_default()))
+        })
+        .collect();
+    PostedAgain { action, fields }
+}
+
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let end = tag[start..].find('"')? + start;
+    Some(unescape(&tag[start..end]))
+}
+
+fn unescape(text: &str) -> String {
+    text.replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&#10;", "\n")
+        .replace("&#13;", "\r")
+        .replace("&#9;", "\t")
+        .replace("&amp;", "&")
+}

@@ -32,11 +32,17 @@ pub(crate) struct Limits {
 impl Limits {
     /// Messages from identity providers, unless the application sets other sizes:
     /// `SAML2_MAX_MESSAGE_SIZE` and `SAML2_MAX_MESSAGE_NODES`.
-    pub(crate) const MESSAGES: Self = Self {
-        bytes: 512 * 1024,
-        nodes: 20_000,
-        declarations: 4096,
-    };
+    pub(crate) const MESSAGES: Self = Self::messages(512 * 1024, 20_000);
+
+    /// The limits of messages from identity providers of at most `bytes` and `nodes`: one
+    /// namespace declaration for each [`BYTES_PER_DECLARATION`] bytes.
+    pub(crate) const fn messages(bytes: usize, nodes: u32) -> Self {
+        Self {
+            bytes,
+            nodes,
+            declarations: bytes / BYTES_PER_DECLARATION,
+        }
+    }
 
     /// The application's own files and XML: identity provider metadata files, and what it
     /// signs itself.
@@ -47,9 +53,16 @@ impl Limits {
     };
 }
 
+/// How many bytes of a message's size limit allow one namespace declaration. Okta and
+/// OpenSAML (Shibboleth) declare two on every attribute value, which takes about 200 bytes with
+/// the value, so this leaves them room to spare: 8,192 declarations in 512 KiB.
+pub(crate) const BYTES_PER_DECLARATION: usize = 64;
 /// The most attributes on one element, namespace declarations included. roxmltree compares
 /// each attribute of an element with every earlier one, so this bounds that work.
 pub(crate) const MAX_ATTRIBUTES: usize = 64;
+/// The longest namespace URI, in bytes as written. Canonicalization may write a URI again on
+/// many elements, so a long one would multiply; SAML's are under a hundred bytes.
+pub(crate) const MAX_NAMESPACE_URI: usize = 1024;
 /// The most namespace declarations in scope at one element: its own and its ancestors'.
 /// roxmltree copies them for each element that declares one more, and canonicalization looks
 /// them up.
@@ -65,7 +78,8 @@ pub(crate) fn parse(text: &str) -> Result<Document<'_>, Invalid> {
 /// Parse a document. Documents with a DTD (`<!DOCTYPE`) or entity declarations are refused
 /// before parsing, so neither external entities nor entity expansion can happen. A linear scan
 /// then refuses documents over the limits before roxmltree reads them, so no shape of document
-/// costs more than a pass over its bytes before it is refused.
+/// costs more than a pass over its bytes before it is refused. (What canonicalization may cost
+/// afterwards has its own limit: see the c14n module.)
 pub(crate) fn parse_with(text: &str, limits: Limits) -> Result<Document<'_>, Invalid> {
     if text.len() > limits.bytes {
         return Err(Invalid::new(
@@ -158,6 +172,14 @@ fn prescan(text: &str, limits: Limits) -> Result<(), Invalid> {
                     ),
                 ));
             }
+            if tag.longest_uri > MAX_NAMESPACE_URI {
+                return Err(Invalid::new(
+                    "xml",
+                    format!(
+                        "a namespace URI of the XML message is longer than {MAX_NAMESPACE_URI} bytes"
+                    ),
+                ));
+            }
             if open.len() + 1 > MAX_DEPTH {
                 return Err(Invalid::new(
                     "xml",
@@ -178,6 +200,8 @@ fn prescan(text: &str, limits: Limits) -> Result<(), Invalid> {
 struct StartTag {
     attributes: usize,
     declarations: usize,
+    /// The length of its longest namespace declaration's value, as written.
+    longest_uri: usize,
     self_closing: bool,
     /// Just after its `>`.
     end: usize,
@@ -194,6 +218,7 @@ fn start_tag(bytes: &[u8], mut index: usize) -> Option<StartTag> {
     let mut tag = StartTag {
         attributes: 0,
         declarations: 0,
+        longest_uri: 0,
         self_closing: false,
         end: 0,
     };
@@ -237,10 +262,12 @@ fn start_tag(bytes: &[u8], mut index: usize) -> Option<StartTag> {
         if quote != b'"' && quote != b'\'' {
             return None;
         }
-        index += 1 + bytes[index + 1..].iter().position(|byte| *byte == quote)? + 1;
+        let value_length = bytes[index + 1..].iter().position(|byte| *byte == quote)?;
+        index += 1 + value_length + 1;
         tag.attributes += 1;
         if name == b"xmlns" || name.starts_with(b"xmlns:") {
             tag.declarations += 1;
+            tag.longest_uri = tag.longest_uri.max(value_length);
         }
     }
 }
@@ -496,6 +523,13 @@ mod tests {
             "siblings don't add up"
         );
 
+        // Namespace URIs are at most 1 KiB, as written; other values may be longer.
+        let uri = |length: usize| format!("<r xmlns:p=\"{}\"/>", "u".repeat(length));
+        assert!(parse(&uri(MAX_NAMESPACE_URI)).is_ok());
+        assert!(parse(&uri(MAX_NAMESPACE_URI + 1)).is_err());
+        assert!(parse(&format!("<r xmlns=\"{}\"/>", "u".repeat(2000))).is_err());
+        assert!(parse(&format!("<r a=\"{}\"/>", "u".repeat(100_000))).is_ok());
+
         // What looks like markup inside comments, CDATA, instructions and values is skipped.
         let hidden = r#"<r a="x>y" b='>'><!-- <x y="1" z="2"> --><![CDATA[<x>]]><?pi <x>?></r>"#;
         assert!(parse(hidden).is_ok());
@@ -510,6 +544,27 @@ mod tests {
         ] {
             assert!(parse(broken).is_err(), "{broken}");
         }
+    }
+
+    #[test]
+    fn declarations_per_message_follow_the_size_limit() {
+        // Two declarations on each of many elements, as Okta writes attribute values.
+        let values = |count: usize| -> String {
+            let values: String = (0..count)
+                .map(|index| {
+                    format!(
+                        "<v xmlns:xs=\"urn:xs\" xmlns:xsi=\"urn:xsi\" xsi:type=\"xs:string\">{index}</v>"
+                    )
+                })
+                .collect();
+            format!("<r>{values}</r>")
+        };
+        assert_eq!(Limits::MESSAGES.declarations, 8192);
+        assert!(parse(&values(4096)).is_ok());
+        assert!(parse(&values(4097)).is_err());
+        let larger = Limits::messages(1024 * 1024, 40_000);
+        assert_eq!(larger.declarations, 16_384);
+        assert!(parse_with(&values(5000), larger).is_ok());
     }
 
     #[test]

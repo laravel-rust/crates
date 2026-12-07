@@ -1,6 +1,6 @@
-//! The crate inside a booted application: the routes, the hand-off from the identity
-//! provider's POST, the events, the session guard, logout, metadata, settings errors and the
-//! fake.
+//! The crate inside a booted application: the routes, the page that posts the identity
+//! provider's form again, the events, the session guard, logout, metadata, settings errors
+//! and the fake.
 
 mod support;
 
@@ -12,15 +12,17 @@ use laravel::auth::{Authenticatable, Authenticated, RememberToken};
 use laravel::event::Event;
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
+use laravel::http::MiddlewareGroup;
+use laravel::http::middleware::LimitBody;
 use laravel::model::{self, create, model};
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::testing::{TestRequest, TestResponse};
 use laravel::time::Timestamp;
 use laravel_saml::{
     EncryptionAlgorithm, LogoutOrigin, SamlConfig, SamlLogin, SamlLogout, SamlServiceProvider,
     SamlUser,
 };
-use support::{Response, id_of, key_path};
+use support::{PostedAgain, Response, id_of, key_path};
 
 laravel::db::migrations!(fn migrations = "tests/app/database/migrations");
 
@@ -264,35 +266,43 @@ async fn start_login(app: &Application, path: &str) -> (TestResponse, String, Op
     (login, id_of(&request), relay_state)
 }
 
-/// Post a response to `idp` as the identity provider's page does, without the application's
-/// cookies, and return where the hand-off sends the browser.
-async fn hand_off(app: &Application, idp: &str, posted: &str, relay_state: Option<&str>) -> String {
+/// Post a response to `idp` as the identity provider's page does: from another site, so without
+/// the application's cookies. The application answers with a page that posts the same form
+/// again, from its own site; return that form.
+async fn hand_off(
+    app: &Application,
+    idp: &str,
+    posted: &str,
+    relay_state: Option<&str>,
+) -> PostedAgain {
     let mut form = vec![("SAMLResponse", posted.to_owned())];
     if let Some(relay_state) = relay_state {
         form.push(("RelayState", relay_state.to_owned()));
     }
-    let handed_off = app.post(format!("/saml2/{idp}/acs")).form(form).await;
-    handed_off.assert_status(303);
-    let location = handed_off
-        .header("location")
-        .expect("the hand-off")
-        .to_owned();
-    assert!(
-        location.starts_with(&format!("/saml2/{idp}/acs?saml_handoff=")),
-        "{location}"
-    );
-    location
+    let page = app.post(format!("/saml2/{idp}/acs")).form(form).await;
+    page.assert_ok();
+    assert!(page.header("location").is_none());
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    let again = support::posted_again(page.text());
+    assert_eq!(again.action, format!("/saml2/{idp}/acs?_method=PUT"));
+    again
 }
 
-/// Post a response, then come back with the session cookie.
+/// Submit the form of the application's page, as its script does: a same-site post, which
+/// carries the session cookie when the browser has one (`with_cookies_from`).
+fn submit(app: &Application, form: &PostedAgain) -> TestRequest {
+    app.post(&form.action).form(&form.fields)
+}
+
+/// Post a response, then post it again from the application's page with the session cookie.
 async fn post_response(
     app: &Application,
     session: &TestResponse,
     posted: &str,
     relay_state: Option<&str>,
 ) -> TestResponse {
-    let location = hand_off(app, "acme", posted, relay_state).await;
-    app.get(&location).with_cookies_from(session).await
+    let form = hand_off(app, "acme", posted, relay_state).await;
+    submit(app, &form).with_cookies_from(session).await
 }
 
 /// Log in through `acme` as `name_id`.
@@ -511,24 +521,20 @@ async fn responses_must_answer_this_browsers_request(app: Application) -> larave
 async fn an_assertion_is_used_once(app: Application) -> laravel::Result<()> {
     let mut response = Response::new(None);
     response.name_id = "unsolicited-login".to_owned();
-    let first = app
-        .get(
-            &hand_off(
-                &app,
-                "acme",
-                &response.posted(),
-                Some("/dashboard?from=portal"),
-            )
-            .await,
-        )
-        .await;
+    let form = hand_off(
+        &app,
+        "acme",
+        &response.posted(),
+        Some("/dashboard?from=portal"),
+    )
+    .await;
+    let first = submit(&app, &form).await;
     first.assert_redirect_to("/dashboard?from=portal");
     first.assert_authenticated();
 
     // The same response, posted again from another browser.
-    let second = app
-        .get(&hand_off(&app, "acme", &response.posted(), None).await)
-        .await;
+    let form = hand_off(&app, "acme", &response.posted(), None).await;
+    let second = submit(&app, &form).await;
     assert!(
         failure_after(&app, &second)
             .await
@@ -537,17 +543,14 @@ async fn an_assertion_is_used_once(app: Application) -> laravel::Result<()> {
     second.assert_guest();
 
     // Allowing unsolicited responses doesn't allow answers to other browsers' requests.
-    let other = app
-        .get(
-            &hand_off(
-                &app,
-                "acme",
-                &Response::new(Some("_someone-else")).posted(),
-                None,
-            )
-            .await,
-        )
-        .await;
+    let form = hand_off(
+        &app,
+        "acme",
+        &Response::new(Some("_someone-else")).posted(),
+        None,
+    )
+    .await;
+    let other = submit(&app, &form).await;
     assert!(
         failure_after(&app, &other)
             .await
@@ -617,9 +620,8 @@ async fn a_real_response_logs_in_once(app: Application) -> laravel::Result<()> {
             std::fs::read_to_string(format!("{fixtures}/{name}.xml"))?.as_bytes(),
         ))
     };
-    let first = app
-        .get(&hand_off(&app, "ssp-both", &posted("ssp-both-unsolicited")?, None).await)
-        .await;
+    let form = hand_off(&app, "ssp-both", &posted("ssp-both-unsolicited")?, None).await;
+    let first = submit(&app, &form).await;
     first.assert_redirect_to("/dashboard");
     app.get("/dashboard")
         .with_cookies_from(&first)
@@ -627,9 +629,8 @@ async fn a_real_response_logs_in_once(app: Application) -> laravel::Result<()> {
         .assert_ok()
         .assert_see("jdoe@example.test");
 
-    let replayed = app
-        .get(&hand_off(&app, "ssp-both", &posted("ssp-both-unsolicited")?, None).await)
-        .await;
+    let form = hand_off(&app, "ssp-both", &posted("ssp-both-unsolicited")?, None).await;
+    let replayed = submit(&app, &form).await;
     assert!(
         failure_after(&app, &replayed)
             .await
@@ -637,9 +638,8 @@ async fn a_real_response_logs_in_once(app: Application) -> laravel::Result<()> {
     );
 
     // A response to a request this application never sent.
-    let solicited = app
-        .get(&hand_off(&app, "ssp-both", &posted("ssp-both")?, None).await)
-        .await;
+    let form = hand_off(&app, "ssp-both", &posted("ssp-both")?, None).await;
+    let solicited = submit(&app, &form).await;
     assert!(
         failure_after(&app, &solicited)
             .await
@@ -648,9 +648,8 @@ async fn a_real_response_logs_in_once(app: Application) -> laravel::Result<()> {
 
     // An hour later, the response has expired.
     app.travel(std::time::Duration::from_secs(3600));
-    let late = app
-        .get(&hand_off(&app, "ssp-both", &posted("ssp-both-unsolicited")?, None).await)
-        .await;
+    let form = hand_off(&app, "ssp-both", &posted("ssp-both-unsolicited")?, None).await;
+    let late = submit(&app, &form).await;
     assert!(
         failure_after(&app, &late)
             .await
@@ -709,43 +708,88 @@ fn percent_encode(text: &str) -> String {
 }
 
 #[laravel::test(app = create)]
-async fn a_hand_off_is_used_once(app: Application) -> laravel::Result<()> {
+async fn the_posted_form_comes_back_from_the_applications_page(
+    app: Application,
+) -> laravel::Result<()> {
+    // The identity provider's cross-site post gets a page that posts the same form again, to
+    // the same path, with every value escaped; nothing of it is kept.
     let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
-    let location = hand_off(
-        &app,
-        "acme",
-        &Response::new(Some(&request_id)).posted(),
-        None,
-    )
-    .await;
-    app.get(&location)
-        .with_cookies_from(&session)
-        .await
-        .assert_redirect_to("/dashboard");
-    let again = app.get(&location).with_cookies_from(&session).await;
+    let posted = Response::new(Some(&request_id)).posted();
+    let page = app
+        .post("/saml2/acme/acs")
+        .form([
+            ("SAMLResponse", posted.as_str()),
+            (
+                "RelayState",
+                "/dashboard?a=1&b=\"><script>alert(1)</script>",
+            ),
+        ])
+        .await;
+    page.assert_ok();
+    let html = page.text();
+    assert!(html.contains("<script>document.forms[0].submit()</script>"));
+    assert!(html.contains("<noscript><button type=\"submit\">Continue</button></noscript>"));
+    assert!(!html.contains("<script>alert"), "the RelayState is escaped");
+    let form = support::posted_again(html);
+    assert_eq!(form.action, "/saml2/acme/acs?_method=PUT");
+    assert_eq!(form.field("SAMLResponse"), Some(posted.as_str()));
+    assert_eq!(
+        form.field("RelayState"),
+        Some("/dashboard?a=1&b=\"><script>alert(1)</script>")
+    );
+
+    // Posted again with the session cookie: the login goes through.
+    let done = submit(&app, &form).with_cookies_from(&session).await;
+    assert!(
+        done.header("location")
+            .is_some_and(|location| location.starts_with("/dashboard?a=1&b=")),
+        "{:?}",
+        done.header("location")
+    );
+    done.assert_authenticated();
+    // And again, in the same browser: the request it answers was answered (and the assertion
+    // used: see `an_assertion_is_used_once`).
+    let again = submit(&app, &form).with_cookies_from(&done).await;
     assert!(
         failure_after(&app, &again)
             .await
-            .starts_with("acme failed: expired:")
+            .starts_with("acme failed: wrong_in_response_to:")
     );
 
-    // A hand-off is for the identity provider it was posted to.
-    let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
-    let location = hand_off(
+    // Without the session cookie, as when the second post comes from another browser, the
+    // response answers no request of that browser.
+    let (_, request_id, _) = start_login(&app, "/saml2/acme/login").await;
+    let form = hand_off(
         &app,
         "acme",
         &Response::new(Some(&request_id)).posted(),
         None,
     )
     .await;
-    let elsewhere = app
-        .get(location.replacen("/acme/", "/okta/", 1))
-        .with_cookies_from(&session)
-        .await;
+    let elsewhere = submit(&app, &form).await;
     assert!(
         failure_after(&app, &elsewhere)
             .await
-            .starts_with("okta failed: expired:")
+            .starts_with("acme failed: wrong_in_response_to:")
+    );
+
+    // A logout request posted to the assertion consumer service.
+    let request = support::logout_request("_lr-at-acs", "anyone", None);
+    let page = app
+        .post("/saml2/acme/acs")
+        .form([(
+            "SAMLRequest",
+            laravel_saml::__private::base64(request.as_bytes()),
+        )])
+        .await;
+    page.assert_ok();
+    let wrong = submit(&app, &support::posted_again(page.text()))
+        .with_cookies_from(&session)
+        .await;
+    assert!(
+        failure_after(&app, &wrong)
+            .await
+            .starts_with("acme failed: invalid_binding:")
     );
 
     // The assertion consumer service only takes posted responses.
@@ -759,8 +803,15 @@ async fn a_hand_off_is_used_once(app: Application) -> laravel::Result<()> {
             .starts_with("acme failed: invalid_binding:")
     );
 
-    // Only a form with one SAML message of the allowed size is kept; anything else is
-    // answered 400 at once, and nothing is kept.
+    // A post that method spoofing leaves alone, but that says it was posted again, isn't
+    // posted again: that could loop.
+    app.post("/saml2/acme/acs?_method=GET")
+        .form([("SAMLResponse", posted.as_str())])
+        .await
+        .assert_status(400);
+
+    // Only a form with one SAML message of the allowed size gets the page; anything else is
+    // answered 400 at once.
     for form in [
         vec![("other", "x".to_owned())],
         vec![("SAMLResponse", "not base64!".to_owned())],
@@ -779,7 +830,7 @@ async fn a_hand_off_is_used_once(app: Application) -> laravel::Result<()> {
     ] {
         let posted = app.post("/saml2/acme/acs").form(form).await;
         posted.assert_status(400);
-        assert!(posted.header("location").is_none());
+        assert!(!posted.text().contains("<form"));
     }
     Ok(())
 }
@@ -1051,6 +1102,53 @@ async fn configuration_in_code_wins_over_the_environment(app: Application) -> la
     Ok(())
 }
 
+/// A message posted with HTTP-POST is base64 in a form, a third larger: above about 1.4 MiB,
+/// more than the framework's 2 MB body limit. Raising `SAML2_MAX_MESSAGE_SIZE` that far needs
+/// `LimitBody` raised on the routes too.
+fn create_for_large_messages() -> Application {
+    configure_with(&[("SAML2_MAX_MESSAGE_SIZE", "3145728")]).create()
+}
+
+fn create_for_large_messages_with_body_limit() -> Application {
+    configure_with(&[("SAML2_MAX_MESSAGE_SIZE", "3145728")])
+        .with_config(|config, _| {
+            config.section_mut::<SamlConfig>().routes.middleware =
+                MiddlewareGroup::new().with(LimitBody::megabytes(5));
+        })
+        .create()
+}
+
+/// A response of 2 MB: one attribute value that large.
+fn large_response(request_id: &str) -> Response {
+    let mut response = Response::new(Some(request_id));
+    response
+        .attributes
+        .push(("photo".to_owned(), vec!["A".repeat(2_000_000)]));
+    response
+}
+
+#[laravel::test(app = create_for_large_messages)]
+async fn large_messages_need_a_larger_body_limit(app: Application) -> laravel::Result<()> {
+    let (_, request_id, _) = start_login(&app, "/saml2/acme/login").await;
+    let posted = large_response(&request_id).posted();
+    assert!(posted.len() > 2 * 1024 * 1024);
+    app.post("/saml2/acme/acs")
+        .form([("SAMLResponse", posted.as_str())])
+        .await
+        .assert_status(413);
+    Ok(())
+}
+
+#[laravel::test(app = create_for_large_messages_with_body_limit)]
+async fn large_messages_pass_with_a_larger_body_limit(app: Application) -> laravel::Result<()> {
+    let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
+    let posted = large_response(&request_id).posted();
+    let done = post_response(&app, &session, &posted, None).await;
+    done.assert_redirect_to("/dashboard");
+    done.assert_authenticated();
+    Ok(())
+}
+
 #[laravel::test]
 async fn settings_that_cant_work_stop_the_application() {
     let weak = format!("file://{}", key_path("weak.key"));
@@ -1151,9 +1249,8 @@ async fn finding_unsolicited_login_through_an_unsigned_in_response_to(
     // signed, no InResponseTo), which this application refuses as unsolicited by default.
     let mut victims = Response::new(None);
     victims.name_id = "victim-0001".to_owned();
-    let refused = app
-        .get(hand_off(&app, "acme", &victims.posted(), None).await)
-        .await;
+    let form = hand_off(&app, "acme", &victims.posted(), None).await;
+    let refused = submit(&app, &form).await;
     assert!(failure_after(&app, &refused).await.contains("unsolicited"));
 
     // In their own browser, the attacker starts a login and reads the request ID from the
@@ -1166,18 +1263,14 @@ async fn finding_unsolicited_login_through_an_unsigned_in_response_to(
         &format!("<samlp:Response InResponseTo=\"{own_request}\" "),
         1,
     );
-    let done = app
-        .get(
-            hand_off(
-                &app,
-                "acme",
-                &laravel_saml::__private::base64(forged.as_bytes()),
-                None,
-            )
-            .await,
-        )
-        .with_cookies_from(&login)
-        .await;
+    let form = hand_off(
+        &app,
+        "acme",
+        &laravel_saml::__private::base64(forged.as_bytes()),
+        None,
+    )
+    .await;
+    let done = submit(&app, &form).with_cookies_from(&login).await;
     assert!(
         done.header("location") == Some("/failure"),
         "the unsolicited assertion logged the attacker in as victim-0001: {:?}",
@@ -1230,7 +1323,7 @@ async fn finding_one_unauthenticated_post_costs_seconds_of_cpu(
             "http://www.w3.org/TR/2001/REC-xml-c14n-20010315",
         ] {
             let bomb = canonicalization_bomb(declarations, children, transform);
-            let location = hand_off(
+            let form = hand_off(
                 &app,
                 "acme",
                 &laravel_saml::__private::base64(bomb.as_bytes()),
@@ -1238,7 +1331,7 @@ async fn finding_one_unauthenticated_post_costs_seconds_of_cpu(
             )
             .await;
             let started = Instant::now();
-            let refused = app.get(&location).await; // no cookie, no key, no signature
+            let refused = submit(&app, &form).await; // no cookie, no key, no signature
             let spent = started.elapsed();
             let shown = failure_after(&app, &refused).await;
             eprintln!("{} bytes, {transform}: {spent:?} -> {shown}", bomb.len());
@@ -1450,14 +1543,216 @@ fn create_throttled() -> Application {
 
 #[laravel::test(app = create_throttled)]
 async fn the_routes_are_throttled(app: Application) -> laravel::Result<()> {
+    // Each kind of route counts apart: the metadata used up doesn't hold up logins.
     for _ in 0..5 {
         app.get("/saml2/acme/metadata").await.assert_ok();
     }
     app.get("/saml2/acme/metadata").await.assert_status(429);
+    for _ in 0..5 {
+        app.get("/saml2/acme/login").await.assert_redirect();
+    }
+    app.get("/saml2/acme/logout").await.assert_status(429);
+
+    // The identity provider's post and the application's page's post count together.
+    let posted = Response::new(None).posted();
+    let mut form = None;
+    for _ in 0..4 {
+        let page = app
+            .post("/saml2/acme/acs")
+            .form([("SAMLResponse", posted.as_str())])
+            .await;
+        page.assert_ok();
+        form = Some(support::posted_again(page.text()));
+    }
+    let form = form.expect("a page");
+    submit(&app, &form).await.assert_redirect();
+    submit(&app, &form).await.assert_status(429);
     app.post("/saml2/acme/acs")
-        .form([("SAMLResponse", Response::new(None).posted())])
+        .form([("SAMLResponse", posted.as_str())])
         .await
         .assert_status(429);
+    app.get("/saml2/acme/sls").await.assert_redirect();
+    Ok(())
+}
+
+// --- From the second review (finding_* failed before the fixes) ------------------------------------
+
+/// A Response whose assertion carries `signature`, a genuine signature of the identity provider
+/// taken from another message, whose signed element had the ID `id`. The assertion now has that
+/// ID, and holds `children` elements that use a prefix whose `uri_len`-byte namespace URI is
+/// declared once, on an element that doesn't use it: exclusive canonicalization declares it
+/// again on every child.
+fn transplant(signature: &str, id: &str, children: usize, uri_len: usize) -> String {
+    format!(
+        concat!(
+            "<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" ",
+            "xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r\" Version=\"2.0\" ",
+            "IssueInstant=\"2026-12-07T10:00:00Z\"><saml:Issuer>https://idp.test/acme</saml:Issuer>",
+            "<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>",
+            "<saml:Assertion ID=\"{id}\" Version=\"2.0\" IssueInstant=\"2026-12-07T10:00:00Z\">",
+            "<saml:Issuer>https://idp.test/acme</saml:Issuer>{signature}",
+            "<x xmlns:p=\"urn:{uri}\">{children}</x></saml:Assertion></samlp:Response>"
+        ),
+        id = id,
+        signature = signature,
+        uri = "u".repeat(uri_len),
+        children = "<p:c/>".repeat(children),
+    )
+}
+
+fn signature_of(xml: &str) -> String {
+    let start = xml.find("<ds:Signature").expect("signed");
+    let end = xml[start..]
+        .find("</ds:Signature>")
+        .expect("the signature ends")
+        + start
+        + "</ds:Signature>".len();
+    xml[start..end].to_owned()
+}
+
+/// What the routes answer `xml` with, posted and then posted again from the application's page,
+/// and how long the second post took.
+async fn time_acs(app: &Application, xml: &str) -> (std::time::Duration, String) {
+    let page = app
+        .post("/saml2/acme/acs")
+        .form([(
+            "SAMLResponse",
+            laravel_saml::__private::base64(xml.as_bytes()),
+        )])
+        .await;
+    if page.status() != 200 {
+        return (
+            std::time::Duration::ZERO,
+            format!("POST answered {}", page.status()),
+        );
+    }
+    let form = support::posted_again(page.text());
+    let started = Instant::now();
+    let done = submit(app, &form).await;
+    let spent = started.elapsed();
+    (spent, failure_after(app, &done).await)
+}
+
+#[laravel::test(app = create)]
+async fn finding_a_transplanted_signature_makes_one_request_canonicalize_gigabytes(
+    app: Application,
+) -> laravel::Result<()> {
+    // (a) The signature of the attacker's own login response.
+    let own = Response::new(Some("_attackers_own"));
+    let from_login = signature_of(&own.xml());
+    // (b) The signature of the identity provider's public metadata, when it signs it with its
+    //     SAML signing key (AD FS signs FederationMetadata.xml with its token-signing key).
+    let metadata = r#"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" ID="_meta1" entityID="https://idp.test/acme"><md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"/></md:EntityDescriptor>"#;
+    let signed_metadata = laravel_saml::__private::sign(
+        metadata,
+        "_meta1",
+        &support::key("idp.key"),
+        Some(&support::key("idp.crt")),
+        laravel_saml::SignatureAlgorithm::RsaSha256,
+        laravel_saml::DigestAlgorithm::Sha256,
+    )
+    .expect("signs");
+    let from_metadata = signature_of(&signed_metadata);
+
+    let mut report = Vec::new();
+    for (label, signature, id) in [
+        ("own login", from_login, own.assertion_id.clone()),
+        ("public metadata", from_metadata, "_meta1".to_owned()),
+    ] {
+        // The review's: 2,000 children and a 64 KiB URI, which would canonicalize to 131 MB.
+        // Namespace URIs are now at most 1 KiB, so the parser's first pass refuses it.
+        let bomb = transplant(&signature, &id, 2_000, 64 * 1024);
+        let (spent, shown) = time_acs(&app, &bomb).await;
+        assert!(shown.contains("failed: xml: a namespace URI"), "{shown}");
+        report.push((label, bomb.len(), spent, shown));
+
+        // As large as the limits allow: a 1,000-byte URI and 19,000 children, 19 MB if it
+        // were canonicalized whole. The output stops at twice the message and 64 KiB.
+        let bomb = transplant(&signature, &id, 19_000, 1_000);
+        let (spent, shown) = time_acs(&app, &bomb).await;
+        assert!(
+            shown.contains("failed: invalid_signature: the canonical form of the signed <Assertion> would be longer than"),
+            "{shown}"
+        );
+        report.push((label, bomb.len(), spent, shown));
+    }
+    for (label, bytes, spent, shown) in &report {
+        eprintln!("{label}: {bytes} bytes posted, {spent:?}, {shown}");
+        assert!(
+            !shown.contains("invalid_signature: the digest"),
+            "the verifier canonicalized all of the attacker's content under a reused signature"
+        );
+        assert!(
+            spent.as_millis() < 500,
+            "{label}: {bytes} bytes took {spent:?}"
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn throttle_is_per_address_and_shared_behind_one(app: Application) -> laravel::Result<()> {
+    // Forwarded headers don't make a new client (no trusted proxies). The limit is a rate:
+    // 600 at once, then one more every 100 ms.
+    let started = Instant::now();
+    let mut first_refused = None;
+    for index in 0..700u32 {
+        let response = app
+            .get("/saml2/acme/metadata")
+            .with_ip([10, 0, 0, 2])
+            .header("x-forwarded-for", format!("198.51.100.{}", index % 250))
+            .await;
+        if response.status().as_u16() == 429 {
+            first_refused = Some(u128::from(index));
+            break;
+        }
+        response.assert_ok();
+    }
+    let refills = started.elapsed().as_millis() / 100 + 1;
+    let first_refused = first_refused.expect("X-Forwarded-For can't dodge it");
+    eprintln!("refused from request {first_refused} on, {refills} refills at most");
+    assert!((600..=600 + refills).contains(&first_refused));
+
+    // Everyone behind one address shares each kind of route's count, but the metadata has its
+    // own: someone fetching it 600 times doesn't lock the others' logins out.
+    let colleague = app.get("/saml2/acme/login").with_ip([10, 0, 0, 2]).await;
+    eprintln!("a colleague behind the same NAT: {}", colleague.status());
+    colleague.assert_redirect();
+    app.get("/saml2/acme/login")
+        .with_ip([192, 0, 2, 8])
+        .await
+        .assert_redirect();
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn finding_posted_messages_are_kept_on_the_server(app: Application) -> laravel::Result<()> {
+    // A form without a SAML field.
+    app.post("/saml2/acme/acs")
+        .form([("junk", "x".repeat(100_000))])
+        .await
+        .assert_status(400);
+
+    // Any base64 that decodes to UTF-8, up to the message size, was kept 60 s in the cache
+    // under a token. Now it goes back to the browser that posted it, in the page, and nowhere
+    // else.
+    let not_xml = laravel_saml::__private::base64("A".repeat(500 * 1024).as_bytes());
+    let posted = app
+        .post("/saml2/acme/acs")
+        .form([("SAMLResponse", not_xml.as_str())])
+        .await;
+    posted.assert_ok();
+    assert!(posted.header("location").is_none());
+    assert!(!posted.text().contains("saml_handoff"));
+    let form = support::posted_again(posted.text());
+    assert_eq!(form.field("SAMLResponse"), Some(not_xml.as_str()));
+    // Posted again, it is checked and refused like any other message.
+    let refused = submit(&app, &form).await;
+    assert!(
+        failure_after(&app, &refused)
+            .await
+            .starts_with("acme failed: xml:")
+    );
     Ok(())
 }
 

@@ -4,12 +4,23 @@
 //! The node-set is always a whole element (or the whole document) minus, optionally, one
 //! element and everything under it: the `Signature` that the enveloped-signature transform
 //! removes. The walk keeps its own stack, so deep documents can't overflow the call stack.
+//!
+//! What a message's canonical form costs is bounded. Exclusive canonicalization writes a
+//! namespace declaration again on every element that uses its prefix when no element above it
+//! in the output declared it, so one long URI declared once and many small elements that use it
+//! make the output thousands of times larger than the message. A signature over SignedInfo
+//! doesn't stop that: a genuine one, copied from another message, verifies whatever element now
+//! carries its ID. So a verifier gives the output a limit, twice the message and 64 KiB, which
+//! no signed SAML message needs, and stops there; and the digest of a reference is taken as the
+//! output is written, so the output is never held whole.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
-use roxmltree::{Node, NodeId, NodeType};
+use roxmltree::{Document, Node, NodeId, NodeType};
 
 use super::{NS_XML, prefix};
+use crate::crypto::{DigestAlgorithm, Hasher};
 
 /// The algorithm URIs this module implements.
 pub(crate) const EXCLUSIVE: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
@@ -19,13 +30,35 @@ pub(crate) const INCLUSIVE: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010
 pub(crate) const INCLUSIVE_WITH_COMMENTS: &str =
     "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments";
 
+/// The output a verifier allows beyond twice the message's size: room for the namespace
+/// declarations that canonicalization copies onto the first element.
+pub(crate) const LIMIT_MARGIN: usize = 64 * 1024;
+
+/// How much output is kept before it goes into the digest.
+const CHUNK: usize = 64 * 1024;
+
+/// The most canonical output a verifier accepts from a message: twice its size and 64 KiB.
+pub(crate) fn limit_for(document: &Document<'_>) -> usize {
+    document
+        .input_text()
+        .len()
+        .saturating_mul(2)
+        .saturating_add(LIMIT_MARGIN)
+}
+
+/// The canonical output would be longer than its limit, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TooLarge {
+    pub(crate) limit: usize,
+}
+
 /// How to canonicalize.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Method {
     pub(crate) exclusive: bool,
     pub(crate) comments: bool,
     /// For the exclusive method: the `InclusiveNamespaces PrefixList`, with `#default` read as
-    /// the empty prefix.
+    /// the empty prefix, sorted and without repeats.
     pub(crate) inclusive_prefixes: Vec<String>,
 }
 
@@ -67,8 +100,151 @@ impl Method {
                 }
             })
             .collect();
+        self.inclusive_prefixes.sort_unstable();
+        self.inclusive_prefixes.dedup();
         self
     }
+}
+
+/// Where the canonical output goes: kept, or fed to a digest a chunk at a time, and never past
+/// its limit. Once the limit is passed, it takes nothing more and the walk stops.
+struct Writer<'h> {
+    buffer: String,
+    written: usize,
+    limit: usize,
+    over: bool,
+    hasher: Option<&'h mut Hasher>,
+}
+
+impl<'h> Writer<'h> {
+    fn new(limit: usize, hasher: Option<&'h mut Hasher>) -> Self {
+        Self {
+            buffer: String::new(),
+            written: 0,
+            limit,
+            over: false,
+            hasher,
+        }
+    }
+
+    fn push_str(&mut self, text: &str) {
+        if self.over {
+            return;
+        }
+        if text.len() > self.limit - self.written {
+            self.over = true;
+            return;
+        }
+        self.written += text.len();
+        self.buffer.push_str(text);
+        if self.buffer.len() >= CHUNK
+            && let Some(hasher) = self.hasher.as_deref_mut()
+        {
+            hasher.update(self.buffer.as_bytes());
+            self.buffer.clear();
+        }
+    }
+
+    fn push(&mut self, character: char) {
+        self.push_str(character.encode_utf8(&mut [0; 4]));
+    }
+
+    fn checked(&self) -> Result<(), TooLarge> {
+        if self.over {
+            Err(TooLarge { limit: self.limit })
+        } else {
+            Ok(())
+        }
+    }
+
+    /// What is left in memory: the whole output when no digest takes it.
+    fn finish(mut self) -> Result<String, TooLarge> {
+        self.checked()?;
+        if let Some(hasher) = self.hasher.as_deref_mut() {
+            hasher.update(self.buffer.as_bytes());
+            self.buffer.clear();
+        }
+        Ok(self.buffer)
+    }
+}
+
+/// Canonicalize `apex` (an element, or the document's root node) without `exclude` and its
+/// descendants, with no limit: for the application's own XML.
+pub(crate) fn canonicalize(
+    apex: Node<'_, '_>,
+    exclude: Option<NodeId>,
+    method: &Method,
+) -> Vec<u8> {
+    canonicalize_within(apex, exclude, method, usize::MAX).expect("there is no limit")
+}
+
+/// Canonicalize, refusing an output longer than `limit` bytes.
+pub(crate) fn canonicalize_within(
+    apex: Node<'_, '_>,
+    exclude: Option<NodeId>,
+    method: &Method,
+    limit: usize,
+) -> Result<Vec<u8>, TooLarge> {
+    let mut output = Writer::new(limit, None);
+    write(apex, exclude, method, &mut output)?;
+    output.finish().map(String::into_bytes)
+}
+
+/// The digest of the canonical form, taken as it is written, refusing an output longer than
+/// `limit` bytes. At most a chunk of the output is in memory at a time.
+pub(crate) fn digest(
+    apex: Node<'_, '_>,
+    exclude: Option<NodeId>,
+    method: &Method,
+    algorithm: DigestAlgorithm,
+    limit: usize,
+) -> Result<Vec<u8>, TooLarge> {
+    let mut hasher = algorithm.hasher();
+    let mut output = Writer::new(limit, Some(&mut hasher));
+    write(apex, exclude, method, &mut output)?;
+    output.finish()?;
+    Ok(hasher.finish())
+}
+
+fn write(
+    apex: Node<'_, '_>,
+    exclude: Option<NodeId>,
+    method: &Method,
+    output: &mut Writer<'_>,
+) -> Result<(), TooLarge> {
+    if apex.node_type() != NodeType::Root {
+        return walk(apex, exclude, method, output);
+    }
+    let mut seen_element = false;
+    for child in apex.children() {
+        match child.node_type() {
+            NodeType::Element => {
+                walk(child, exclude, method, output)?;
+                seen_element = true;
+            }
+            NodeType::PI if child.pi().is_some() => {
+                if seen_element {
+                    output.push('\n');
+                }
+                push_pi(child, output);
+                if !seen_element {
+                    output.push('\n');
+                }
+            }
+            NodeType::Comment if method.comments => {
+                if seen_element {
+                    output.push('\n');
+                }
+                push_comment(child, output);
+                if !seen_element {
+                    output.push('\n');
+                }
+            }
+            _ => {}
+        }
+        output.checked()?;
+    }
+    Ok(())
 }
 
 /// The namespace state of the walk, kept as a stack per prefix (`""` for the default
@@ -106,57 +282,12 @@ enum Step<'a, 'input> {
     Close(&'input str, Pushed<'a>),
 }
 
-/// Canonicalize `apex` (an element, or the document's root node) without `exclude` and its
-/// descendants.
-pub(crate) fn canonicalize(
-    apex: Node<'_, '_>,
-    exclude: Option<NodeId>,
-    method: &Method,
-) -> Vec<u8> {
-    let mut output = String::new();
-
-    if apex.node_type() == NodeType::Root {
-        let mut seen_element = false;
-        for child in apex.children() {
-            match child.node_type() {
-                NodeType::Element => {
-                    walk(child, exclude, method, &mut output);
-                    seen_element = true;
-                }
-                NodeType::PI if child.pi().is_some() => {
-                    if seen_element {
-                        output.push('\n');
-                    }
-                    push_pi(child, &mut output);
-                    if !seen_element {
-                        output.push('\n');
-                    }
-                }
-                NodeType::Comment if method.comments => {
-                    if seen_element {
-                        output.push('\n');
-                    }
-                    push_comment(child, &mut output);
-                    if !seen_element {
-                        output.push('\n');
-                    }
-                }
-                _ => {}
-            }
-        }
-    } else {
-        walk(apex, exclude, method, &mut output);
-    }
-
-    output.into_bytes()
-}
-
 fn walk<'a, 'input>(
     apex: Node<'a, 'input>,
     exclude: Option<NodeId>,
     method: &Method,
-    output: &mut String,
-) {
+    output: &mut Writer<'_>,
+) -> Result<(), TooLarge> {
     let mut namespaces = Namespaces::default();
     let mut stack = vec![Step::Open(apex)];
 
@@ -194,7 +325,9 @@ fn walk<'a, 'input>(
                 _ => {}
             },
         }
+        output.checked()?;
     }
+    Ok(())
 }
 
 /// The namespace bindings that `node` changes from its parent's, with the default namespace as
@@ -240,7 +373,7 @@ fn open_element<'a>(
     is_apex: bool,
     namespaces: &mut Namespaces<'a>,
     method: &Method,
-    output: &mut String,
+    output: &mut Writer<'_>,
 ) -> Pushed<'a> {
     let own = own_bindings(node, is_apex, namespaces);
     let mut pushed = Pushed {
@@ -274,7 +407,8 @@ fn open_element<'a>(
     candidates.sort_unstable();
     candidates.dedup();
 
-    let mut declarations = String::new();
+    output.push('<');
+    output.push_str(super::qname(node));
     for candidate in candidates {
         if candidate == "xml" {
             continue;
@@ -283,20 +417,20 @@ fn open_element<'a>(
         if candidate.is_empty() {
             let uri = uri.unwrap_or("");
             if uri != namespaces.rendered("").unwrap_or("") {
-                declarations.push_str(" xmlns=\"");
-                push_attribute_value(uri, &mut declarations);
-                declarations.push('"');
+                output.push_str(" xmlns=\"");
+                push_attribute_value(uri, output);
+                output.push('"');
                 namespaces.rendered.entry("").or_default().push(uri);
                 pushed.rendered.push("");
             }
         } else if let Some(uri) = uri
             && namespaces.rendered(candidate) != Some(uri)
         {
-            declarations.push_str(" xmlns:");
-            declarations.push_str(candidate);
-            declarations.push_str("=\"");
-            push_attribute_value(uri, &mut declarations);
-            declarations.push('"');
+            output.push_str(" xmlns:");
+            output.push_str(candidate);
+            output.push_str("=\"");
+            push_attribute_value(uri, output);
+            output.push('"');
             // The candidate is a prefix in scope, so `in_scope` holds it as a key that lives
             // as long as the document.
             let key: &'a str = namespaces
@@ -310,13 +444,13 @@ fn open_element<'a>(
     }
 
     // Attributes, sorted by namespace URI and then local name.
-    let mut attributes: Vec<(&str, &str, String, &str)> = node
+    let mut attributes: Vec<(&str, &str, Cow<'_, str>, &str)> = node
         .attributes()
         .map(|attribute| {
             (
                 attribute.namespace().unwrap_or(""),
                 attribute.name(),
-                attribute_qname(node, &attribute).to_owned(),
+                Cow::Borrowed(attribute_qname(node, &attribute)),
                 attribute.value(),
             )
         })
@@ -334,7 +468,7 @@ fn open_element<'a>(
                     attributes.push((
                         NS_XML,
                         attribute.name(),
-                        format!("xml:{}", attribute.name()),
+                        Cow::Owned(format!("xml:{}", attribute.name())),
                         attribute.value(),
                     ));
                 }
@@ -343,9 +477,6 @@ fn open_element<'a>(
     }
     attributes.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
 
-    output.push('<');
-    output.push_str(super::qname(node));
-    output.push_str(&declarations);
     for (_, _, qname, value) in &attributes {
         output.push(' ');
         output.push_str(qname);
@@ -375,39 +506,57 @@ fn attribute_prefix<'input>(
         .map_or("", |(prefix, _)| prefix)
 }
 
-fn push_text(text: &str, output: &mut String) {
-    for character in text.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '\r' => output.push_str("&#xD;"),
-            other => output.push(other),
+/// Write `text` with the bytes `escape` names replaced, the runs between them at once.
+fn push_escaped(text: &str, escape: fn(u8) -> Option<&'static str>, output: &mut Writer<'_>) {
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        // Every byte escaped is ASCII, so `index` is on a character boundary.
+        if let Some(replacement) = escape(byte) {
+            output.push_str(&text[start..index]);
+            output.push_str(replacement);
+            start = index + 1;
         }
     }
+    output.push_str(&text[start..]);
 }
 
-fn push_attribute_value(value: &str, output: &mut String) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '"' => output.push_str("&quot;"),
-            '\t' => output.push_str("&#x9;"),
-            '\n' => output.push_str("&#xA;"),
-            '\r' => output.push_str("&#xD;"),
-            other => output.push(other),
-        }
-    }
+fn push_text(text: &str, output: &mut Writer<'_>) {
+    push_escaped(
+        text,
+        |byte| match byte {
+            b'&' => Some("&amp;"),
+            b'<' => Some("&lt;"),
+            b'>' => Some("&gt;"),
+            b'\r' => Some("&#xD;"),
+            _ => None,
+        },
+        output,
+    );
 }
 
-fn push_comment(node: Node<'_, '_>, output: &mut String) {
+fn push_attribute_value(value: &str, output: &mut Writer<'_>) {
+    push_escaped(
+        value,
+        |byte| match byte {
+            b'&' => Some("&amp;"),
+            b'<' => Some("&lt;"),
+            b'"' => Some("&quot;"),
+            b'\t' => Some("&#x9;"),
+            b'\n' => Some("&#xA;"),
+            b'\r' => Some("&#xD;"),
+            _ => None,
+        },
+        output,
+    );
+}
+
+fn push_comment(node: Node<'_, '_>, output: &mut Writer<'_>) {
     output.push_str("<!--");
     output.push_str(node.text().unwrap_or_default());
     output.push_str("-->");
 }
 
-fn push_pi(node: Node<'_, '_>, output: &mut String) {
+fn push_pi(node: Node<'_, '_>, output: &mut Writer<'_>) {
     if let Some(pi) = node.pi() {
         output.push_str("<?");
         output.push_str(pi.target);
@@ -496,6 +645,95 @@ mod tests {
                 "{method:?}: {spent:?}"
             );
         }
+    }
+
+    #[test]
+    fn digests_are_taken_as_the_output_is_written() {
+        // Larger than a chunk, so the digest is fed several times.
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+        let big = format!(
+            "<r xmlns:p=\"urn:p\">{}</r>",
+            "<p:c a=\"&quot;\">x&amp;y</p:c>".repeat(9_000)
+        );
+        let mut documents = vec![big];
+        documents.push(std::fs::read_to_string(format!("{fixtures}/ssp/ssp-both.xml")).unwrap());
+        for xml in &documents {
+            let document = parse(xml).unwrap();
+            for method in [Method::exclusive(), Method::from_uri(INCLUSIVE).unwrap()] {
+                let whole = canonicalize(document.root_element(), None, &method);
+                assert!(whole.len() > 1000);
+                for algorithm in [DigestAlgorithm::Sha256, DigestAlgorithm::Sha512] {
+                    let streamed = digest(
+                        document.root_element(),
+                        None,
+                        &method,
+                        algorithm,
+                        limit_for(&document),
+                    )
+                    .unwrap();
+                    assert_eq!(streamed, algorithm.digest(&whole));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_output_stops_at_its_limit() {
+        // One long URI declared where it isn't used, and many elements that use it: exclusive
+        // canonicalization declares it again on each, a thousand times the message's size.
+        let uri = format!("urn:{}", "u".repeat(1000));
+        let xml = format!(
+            "<r><x xmlns:p=\"{uri}\">{}</x></r>",
+            "<p:c/>".repeat(19_000)
+        );
+        let document = parse(&xml).unwrap();
+        let apex = document.root_element();
+        let limit = limit_for(&document);
+        assert_eq!(limit, 2 * xml.len() + 64 * 1024);
+
+        let started = std::time::Instant::now();
+        assert_eq!(
+            canonicalize_within(apex, None, &Method::exclusive(), limit),
+            Err(TooLarge { limit })
+        );
+        assert_eq!(
+            digest(
+                apex,
+                None,
+                &Method::exclusive(),
+                DigestAlgorithm::Sha256,
+                limit
+            ),
+            Err(TooLarge { limit })
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(300),
+            "{:?}",
+            started.elapsed()
+        );
+
+        // The whole output would be about 19 MB; inclusive canonicalization declares the
+        // namespace once, on the element that declares it.
+        assert!(canonicalize(apex, None, &Method::exclusive()).len() > 19_000_000);
+        let inclusive = Method::from_uri(INCLUSIVE).unwrap();
+        assert!(canonicalize_within(apex, None, &inclusive, limit).is_ok());
+
+        // An output exactly at the limit is fine, a byte more isn't.
+        let small = parse("<a><b/></a>").unwrap();
+        let length = canonicalize(small.root_element(), None, &Method::exclusive()).len();
+        assert!(
+            canonicalize_within(small.root_element(), None, &Method::exclusive(), length).is_ok()
+        );
+        assert!(
+            canonicalize_within(small.root_element(), None, &Method::exclusive(), length - 1)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn prefix_lists_are_read_sorted_without_repeats() {
+        let method = Method::exclusive().with_prefix_list(" xs #default ds xs  saml ");
+        assert_eq!(method.inclusive_prefixes, ["", "ds", "saml", "xs"]);
     }
 
     #[test]

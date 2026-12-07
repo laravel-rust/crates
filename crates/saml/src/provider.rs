@@ -1,7 +1,8 @@
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
-use laravel::http::middleware::Throttle;
+use laravel::http::MiddlewareGroup;
+use laravel::http::middleware::{PreventRequestForgery, Throttle};
 
 use crate::config::SamlConfig;
 use crate::http;
@@ -47,27 +48,61 @@ impl ServiceProvider for SamlServiceProvider {
         }
 
         let prefix = config.routes.normalized_prefix();
-        let mut middleware = config.routes.middleware.clone();
-        // Each client's requests to every SAML route together, before anything else runs.
-        if config.routes.throttle > 0 {
-            middleware.prepend(Throttle::per_minute(config.routes.throttle).bucket("saml2"));
-        }
+        // Each kind of route counts each client's requests apart, before anything else of
+        // the group runs, so fetching the metadata can't use up the logins of everyone behind
+        // the same address.
+        let group = |bucket: &str| {
+            let mut middleware: MiddlewareGroup = config.routes.middleware.clone();
+            if config.routes.throttle > 0 {
+                middleware.prepend(
+                    Throttle::per_minute(config.routes.throttle).bucket(format!("saml2:{bucket}")),
+                );
+            }
+            middleware
+        };
+        let (login, acs, sls, metadata) = (
+            group("login"),
+            group("acs"),
+            group("sls"),
+            group("metadata"),
+        );
+
+        // With the session: the user's own requests, and the identity provider's posts sent
+        // again from the application's page (`PUT`, by method spoofing), which carry the
+        // session cookie but no CSRF token, like the `GET` they replace.
         let web_prefix = prefix.clone();
-        let web_middleware = middleware.clone();
+        let (web_acs, web_sls) = (acs.clone(), sls.clone());
         app.routing().web(move |route| {
             let path = |action: &str| format!("{web_prefix}/{{idp}}/{action}");
-            route.middleware(web_middleware).group(|route| {
+            route.middleware(login).group(|route| {
                 route.get(&path("login"), http::login);
                 route.get(&path("logout"), http::logout);
+            });
+            route.middleware(web_acs).group(|route| {
                 route.get(&path("acs"), http::acs);
+                route
+                    .put(&path("acs"), http::acs)
+                    .without_middleware::<PreventRequestForgery>();
+            });
+            route.middleware(web_sls).group(|route| {
                 route.get(&path("sls"), http::sls);
+                route
+                    .put(&path("sls"), http::sls)
+                    .without_middleware::<PreventRequestForgery>();
             });
         });
+        // Without the session: the metadata, and the identity provider's posts from its own
+        // site, which carry no `SameSite=Lax` cookie (starting a session there would replace
+        // the user's).
         app.routing().routes(move |route| {
             let path = |action: &str| format!("{prefix}/{{idp}}/{action}");
-            route.middleware(middleware).group(|route| {
+            route.middleware(metadata).group(|route| {
                 route.get(&path("metadata"), http::metadata);
+            });
+            route.middleware(acs).group(|route| {
                 route.post(&path("acs"), http::acs_post);
+            });
+            route.middleware(sls).group(|route| {
                 route.post(&path("sls"), http::sls_post);
             });
         });

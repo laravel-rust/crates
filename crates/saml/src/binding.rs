@@ -100,13 +100,15 @@ pub(crate) fn redirect_url(
     Ok(format!("{endpoint}{separator}{query}"))
 }
 
-/// The page that posts a message with the HTTP-POST binding. It submits itself, and has a
-/// button for browsers without JavaScript.
+/// The page that posts a message with the HTTP-POST binding. One script submits it once (with
+/// the Content Security Policy nonce, when the request has one), and a button does for browsers
+/// without JavaScript. The message is base64 of its XML, and every value is escaped.
 pub(crate) fn post_form(
     endpoint: &str,
     kind: Kind,
     xml: &str,
     relay_state: Option<&str>,
+    nonce: Option<&str>,
 ) -> String {
     let relay = relay_state.map_or_else(String::new, |relay_state| {
         format!(
@@ -114,22 +116,26 @@ pub(crate) fn post_form(
             escape_attribute(relay_state)
         )
     });
+    let nonce = nonce.map_or_else(String::new, |nonce| {
+        format!(" nonce=\"{}\"", escape_attribute(nonce))
+    });
     format!(
         concat!(
-            "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Continue</title></head>",
-            "<body onload=\"document.forms[0].submit()\">",
+            "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">",
+            "<meta name=\"robots\" content=\"noindex\"><title>Continue</title></head><body>",
             "<form method=\"post\" action=\"{action}\">",
             "<input type=\"hidden\" name=\"{name}\" value=\"{message}\">",
             "{relay}",
             "<noscript><button type=\"submit\">Continue</button></noscript>",
             "</form>",
-            "<script>document.forms[0].submit()</script>",
+            "<script{nonce}>document.forms[0].submit()</script>",
             "</body></html>\n"
         ),
         action = escape_attribute(endpoint),
         name = kind.parameter(),
         message = base64_encode(xml.as_bytes()),
         relay = relay,
+        nonce = nonce,
     )
 }
 
@@ -480,10 +486,20 @@ mod tests {
             Kind::Response,
             "<x/>",
             Some("\"><script>"),
+            None,
         );
         assert!(page.contains("action=\"https://idp/x?a=1&amp;b=&quot;2&quot;\""));
         assert!(page.contains("value=\"&quot;&gt;&lt;script&gt;\""));
         assert!(page.contains(&format!("value=\"{}\"", base64_encode(b"<x/>"))));
+        // Submitted once, by one script.
+        assert_eq!(page.matches("submit()").count(), 1);
+        assert!(page.contains("<script>document.forms[0].submit()</script>"));
+        assert!(!page.contains("onload"));
+
+        let page = post_form("/acs", Kind::Request, "<x/>", None, Some("r4nd\"om"));
+        assert!(page.contains("<script nonce=\"r4nd&quot;om\">"));
+        assert!(page.contains("name=\"SAMLRequest\""));
+        assert!(!page.contains("RelayState"));
     }
 
     #[test]

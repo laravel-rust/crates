@@ -35,9 +35,10 @@ pub use xml::enc::EncryptionAlgorithm;
 /// The route handlers, for registering the routes yourself with `SAML2_USE_ROUTES=false`.
 ///
 /// `login`, `logout`, `acs` and `sls` take `GET` and need the session, so they belong in the
-/// `web` group. `metadata`, `acs_post` and `sls_post` are where the identity provider sends the
-/// browser or its own requests; they go outside the `web` group, because the browser posts to
-/// them from another site without the session cookie or a CSRF token.
+/// `web` group; `acs` and `sls` also take `PUT`, without `PreventRequestForgery`: the identity
+/// provider's post, sent again from the application's own page. `metadata`, `acs_post` and
+/// `sls_post` go outside the `web` group: the browser posts to the last two from the identity
+/// provider's site, without the session cookie or a CSRF token, and they answer with the page.
 pub mod handlers {
     pub use crate::http::{acs, acs_post, login, logout, metadata, sls, sls_post};
 }
