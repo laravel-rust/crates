@@ -27,6 +27,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.boolean("done").default(false);
             table.timestamps();
             table.index(["team_id", "category_id"]);
+            // The README's upsert.
+            table.unique(["team_id", "category_id", "title"]);
         })
         .await?;
     tx.schema()

@@ -567,7 +567,7 @@ let inserted = Task::insert([
 
 // With a unique index on (team_id, category_id, title)...
 let written = Task::upsert(
-    ["Review", "Retire"].map(|title| row!(Task { title, ..User::tasks().keys(&user) })),
+    ["Review", "Retire"].map(|title| row!(Task { title, done: true, ..User::tasks().keys(&user) })),
     (Task::team_id, Task::category_id, Task::title),
     [Task::done],
 )
@@ -578,7 +578,7 @@ update!(task { ..User::tasks().keys(&user) }).await?;
 # Ok(()) }
 ```
 
-`keys` returns a [`Keys`], a fill like the framework's [fill structs](https://laravel.com/rust/docs/models), so it also goes into `upsert`, a create's `fill` and an update's `fill`. In `create!` the fill comes first, so a field for a key column replaces the parent's value.
+`keys` returns a [`Keys`], a fill like the framework's [fill structs](https://laravel.com/rust/docs/models), so it also goes into `upsert`, a create's `fill` and an update's `fill`. In `create!` the fill comes first, so a field for a key column replaces the parent's value. An upsert's rows have to set the columns it updates, as these set `done`: on MySQL the update takes its values from the inserted rows, and a column that they leave out fails with ``Unknown column 'excluded.done'``.
 
 `save` moves an existing row to the parent: it sets the row's key columns to the parent's values and writes them, with `updated_at`, the model's `updating` hook and the `Updated` event, as `update!` does:
 
@@ -820,7 +820,7 @@ async fn every_users_tasks_load_with_one_query() -> laravel::Result<()> {
 | `$user->tasks()->create([..])`, `->make([..])` | `User::tasks().create(&user).title("..")` (it inserts when awaited) |
 | `$user->tasks()->createMany([..])` | `create!([Task { title: "Build", ..User::tasks().keys(&user) }, ..])` |
 | `$user->tasks()->save($task)`, `saveMany(..)` | `User::tasks().save(&user, &mut task)`, once for each |
-| `$user->tasks()->upsert($rows, ['team_id', 'category_id', 'title'], ['done'])` | `Task::upsert(titles.map(\|title\| row!(Task { title, ..User::tasks().keys(&user) })), (Task::team_id, Task::category_id, Task::title), [Task::done])` |
+| `$user->tasks()->upsert($rows, ['team_id', 'category_id', 'title'], ['done'])` | `Task::upsert(titles.map(\|title\| row!(Task { title, done: true, ..User::tasks().keys(&user) })), (Task::team_id, Task::category_id, Task::title), [Task::done])` |
 | `$task->user()->associate($user); $task->save();` | `Task::user().associate(&mut task, &user).await?` |
 | `$task->user()->dissociate(); $task->save();` | `Task::user().dissociate(&mut task).await?` |
 | Nullable key columns | The same rules, in loads and in `exists` and the counts too; `nulls_never_match()` for SQL's |

@@ -1,6 +1,6 @@
 [package]
 name = "laravel-composite-relations"
-version = "0.1.0"
+version = "0.1.1"
 description = "Relations on keys of more than one column for Laravel Rust models: has-one, has-many and belongs-to with eager loading, existence queries, counts and writes that set every key column"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "orm", "relations", "composite-key"]

@@ -911,6 +911,37 @@ async fn creating_through_the_relation_sets_every_key_column() -> laravel::Resul
     .await?;
     assert_eq!(inserted, 1);
     assert_eq!(User::tasks().get(erin).await?.len(), 3);
+
+    // The README's upsert, on the unique index of (team_id, category_id, title). Its rows set
+    // `done`, which it updates: MySQL takes an update's values from the inserted rows.
+    let marked = Task::upsert(
+        ["Reviewed", "Retired"].map(|title| {
+            row!(Task {
+                title,
+                done: true,
+                ..User::tasks().keys(seeded.bob())
+            })
+        }),
+        (Task::team_id, Task::category_id, Task::title),
+        [Task::done],
+    )
+    .await?;
+    assert!(marked >= 2, "{marked}");
+    let mut bobs: Vec<(String, bool)> = User::tasks()
+        .get(seeded.bob())
+        .await?
+        .into_iter()
+        .map(|task| (task.title, task.done))
+        .collect();
+    bobs.sort();
+    let expected = [
+        ("Fresh", false),
+        ("One", false),
+        ("Retired", true),
+        ("Reviewed", true),
+        ("Two", false),
+    ];
+    assert_eq!(bobs, expected.map(|(title, done)| (title.to_owned(), done)));
     Ok(())
 }
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+Fixes in the README, from installing 0.1.0 from crates.io into a new application and following it:
+
+- The upsert in Creating and saving related rows, and its row in Coming from the PHP package, set `done`, the column the upsert updates, in its rows. On MySQL the example failed with `Unknown column 'excluded.done'`, because the update takes its values from the inserted rows; the README now says so.
+- The tests run that upsert, on a unique index of `(team_id, category_id, title)`, on all four databases.
+
 ## 0.1.0
 
 - `CompositeHasMany`, `CompositeHasOne` and `CompositeBelongsTo`: relations on keys of one or more pairs of typed columns, of the same type or with one side an `Option`, with conditions and an ordering in the definition.
