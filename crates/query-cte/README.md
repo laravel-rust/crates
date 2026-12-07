@@ -270,15 +270,16 @@ let numbers: Vec<i64> = db::table("numbers")
 # Ok(()) }
 ```
 
-Several expressions work together. This numbers the payments in date order, then adds each payment to the running total of the one before it:
+Several expressions work together. This numbers the payments in date order, then adds each payment to the running total of the one before it. `paid_on` is a `date` column, which reads as a `Date`:
 
 ```rust,no_run
 use laravel::db::{self, FromRow, col};
+use laravel::time::civil::Date;
 use laravel_query_cte::prelude::*;
 
 #[derive(FromRow)]
 struct Total {
-    paid_on: String,
+    paid_on: Date,
     amount: i64,
     total: i64,
 }
@@ -453,13 +454,22 @@ The model's query reads its own table, and filters or joins by the expression:
 
 ```rust,no_run
 use laravel::db::{self, col};
-use laravel::model::model;
+use laravel::model::{HasMany, model};
 use laravel_query_cte::prelude::*;
 
 #[model]
 pub struct Category {
     pub id: i64,
     pub parent_id: Option<i64>,
+    pub name: String,
+    #[has_many]
+    pub products: HasMany<Product>,
+}
+
+#[model]
+pub struct Product {
+    pub id: i64,
+    pub category_id: i64,
     pub name: String,
 }
 
@@ -484,9 +494,10 @@ Or `from_expression` reads the model's rows from the expression itself, which th
 
 ```rust,no_run
 # use laravel::db::{self, col};
-# use laravel::model::model;
+# use laravel::model::{HasMany, model};
 # use laravel_query_cte::prelude::*;
-# #[model] pub struct Category { pub id: i64, pub parent_id: Option<i64>, pub name: String }
+# #[model] pub struct Category { pub id: i64, pub parent_id: Option<i64>, pub name: String, #[has_many] pub products: HasMany<Product> }
+# #[model] pub struct Product { pub id: i64, pub category_id: i64, pub name: String }
 # async fn example() -> laravel::Result<()> {
 # let below = db::union_all([db::table("categories")]);
 let categories: Vec<Category> = Category::from_expression("tree")
@@ -499,7 +510,7 @@ let categories: Vec<Category> = Category::from_expression("tree")
 
 Either way the statement selects every column of the model's table first, as the query builder does for a model, so the columns of a joined table don't replace the model's own, such as `id`.
 
-Relations aren't loaded: a `with(..)` on the model query doesn't reach a query with expressions. Load them into the models afterwards with `load`, which `laravel::prelude` brings into scope:
+Relations aren't loaded: a `with(..)` on the model query doesn't reach a query with expressions. Load them into the models afterwards with `load`, which `laravel::prelude` brings into scope, such as the `products` of the categories above:
 
 ```rust,no_run
 # use laravel::db::{self, col};

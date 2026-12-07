@@ -17,6 +17,7 @@ use laravel::db::{self, AnyQuery, FromRow, col};
 use laravel::model::{HasMany, model};
 use laravel::stream::TryStreamExt as _;
 use laravel::testing::prelude::*;
+use laravel::time::civil::{Date, date};
 use laravel_query_cte::prelude::*;
 use laravel_query_cte::{Error, values};
 
@@ -189,10 +190,10 @@ async fn seed() -> laravel::Result<()> {
         .await?;
     db::table("payments")
         .insert([
-            db::values! { id: 1, paid_on: "2026-01-01", amount: 100 },
-            db::values! { id: 2, paid_on: "2026-01-02", amount: 250 },
-            db::values! { id: 3, paid_on: "2026-01-03", amount: -50 },
-            db::values! { id: 4, paid_on: "2026-01-04", amount: 400 },
+            db::values! { id: 1, paid_on: date(2026, 1, 1), amount: 100 },
+            db::values! { id: 2, paid_on: date(2026, 1, 2), amount: 250 },
+            db::values! { id: 3, paid_on: date(2026, 1, 3), amount: -50 },
+            db::values! { id: 4, paid_on: date(2026, 1, 4), amount: 400 },
         ])
         .await?;
     db::table("users")
@@ -412,7 +413,7 @@ async fn graphs_with_cycles_stop(database: Database) -> laravel::Result<()> {
 async fn running_totals_add_up(_: Database) -> laravel::Result<()> {
     #[derive(Debug, PartialEq, FromRow)]
     struct Total {
-        paid_on: String,
+        paid_on: Date,
         amount: i64,
         total: i64,
     }
@@ -446,7 +447,7 @@ async fn running_totals_add_up(_: Database) -> laravel::Result<()> {
         .await?;
     let running: Vec<(i64, i64)> = totals.iter().map(|row| (row.amount, row.total)).collect();
     assert_eq!(running, [(100, 100), (250, 350), (-50, 300), (400, 700)]);
-    assert_eq!(totals[3].paid_on, "2026-01-04");
+    assert_eq!(totals[3].paid_on, date(2026, 1, 4));
     Ok(())
 }
 

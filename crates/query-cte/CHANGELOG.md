@@ -2,6 +2,13 @@
 
 All notable changes to `laravel-query-cte` are documented here.
 
+## 0.1.1
+
+Fixes to the README, found by installing 0.1.0 from crates.io in a new application and running every example on SQLite, PostgreSQL, MySQL and MariaDB:
+
+- The running totals read `paid_on` as a `laravel::time::civil::Date`, and say that it's a `date` column. As a `String`, it failed to decode from a `date` column on PostgreSQL, MySQL and MariaDB, and worked only on SQLite, which keeps dates as text. The crate's tests read a `date` column the same way now.
+- The `Category` model of "Models" declares the `products` relation and the `Product` model, which the `load` example reads. Before, only the example's hidden lines had them, so the example didn't compile as written.
+
 ## 0.1.0
 
 First release, the counterpart of [staudenmeir/laravel-cte](https://github.com/staudenmeir/laravel-cte) for PHP:

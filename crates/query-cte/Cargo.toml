@@ -1,6 +1,6 @@
 [package]
 name = "laravel-query-cte"
-version = "0.1.0"
+version = "0.1.1"
 description = "Common table expressions for Laravel Rust's query builder: WITH and WITH RECURSIVE on PostgreSQL, MySQL, MariaDB and SQLite, with column lists, materialized hints, cycle detection, models, and inserts, updates and deletes"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "cte", "sql", "query-builder"]
