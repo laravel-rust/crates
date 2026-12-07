@@ -11,6 +11,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-bugsnag`](crates/bugsnag) | Bugsnag error reporting: unhandled errors, panics and failed jobs, with breadcrumbs, request data, sessions and build notifications |
 | [`laravel-charts`](crates/charts) | Charts built in Rust and drawn by Chart.js, ECharts, Highcharts, ApexCharts, Billboard.js, Frappe Charts, FusionCharts or Lightweight Charts |
 | [`laravel-chunk-upload`](crates/chunk-upload) | Chunked and resumable uploads from Resumable.js, Dropzone, Flow.js, Plupload, jQuery File Upload and others, assembled without holding the file in memory |
+| [`laravel-composite-relations`](crates/composite-relations) | Relations on keys of more than one column: has-one, has-many and belongs-to with eager loading in one query, existence filters, counts, and writes that set every key column |
 | [`laravel-cookie-consent`](crates/cookie-consent) | Cookie banner: one include in your layout, the answer stored in an encrypted cookie and available to views and handlers |
 | [`laravel-deep-relations`](crates/deep-relations) | Relations through any number of tables: has-many-deep, has-one-deep and belongs-to-through, with eager loading in one query, pivots and polymorphic steps |
 | [`laravel-dynamodb`](crates/dynamodb) | DynamoDB models: keys, a query builder that chooses Get, Query or Scan, conditional writes, counters, batches and paging, with requests signed for AWS and an in-memory fake |
