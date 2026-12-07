@@ -18,6 +18,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-dusk`](crates/dusk) | Browser tests: your application served on a real port inside the test and Chrome driven over the DevTools Protocol, with Dusk's steps, waits and assertions, pages, components, `login_as` and failure screenshots |
 | [`laravel-dynamodb`](crates/dynamodb) | DynamoDB models: keys, a query builder that chooses Get, Query or Scan, conditional writes, counters, batches and paging, with requests signed for AWS and an in-memory fake |
 | [`laravel-geospatial`](crates/geospatial) | Spatial columns and queries on PostgreSQL with PostGIS, MySQL and MariaDB: points, lines and polygons with WKT, WKB and GeoJSON, distance and within/contains filters, and geometry columns in migrations |
+| [`laravel-google-sheets-api`](crates/google-sheets) | Google Sheets: read, write, append and clear values, manage sheets and spreadsheets, list spreadsheets through Drive, with service accounts, OAuth user tokens or an API key, and an in-memory fake for tests |
 | [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded |
 | [`laravel-html`](crates/html) | Painless HTML: a fluent element builder, and form fields that fill themselves in from old input, a model or a starting value, in Rust and in templates |
 | [`laravel-icons`](crates/icons) | SVG icons in views: icon sets, default classes and attributes, and an `svg()` template function |
