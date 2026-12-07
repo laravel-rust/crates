@@ -121,14 +121,22 @@ pub async fn consume(
         })?;
     }
 
-    console.info(format!(
-        "Consuming {} as group `{}`. Press Ctrl+C to stop.",
+    let reads: Vec<String> = if consumer.topics().is_empty() {
+        consumer
+            .assignment()
+            .iter()
+            .map(|partition| format!("`{}` [{}]", partition.topic(), partition.partition()))
+            .collect()
+    } else {
         consumer
             .topics()
             .iter()
             .map(|topic| format!("`{topic}`"))
-            .collect::<Vec<_>>()
-            .join(", "),
+            .collect()
+    };
+    console.info(format!(
+        "Consuming {} as group `{}`. Press Ctrl+C to stop.",
+        reads.join(", "),
         consumer.group_id(),
     ));
 

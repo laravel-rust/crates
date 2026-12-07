@@ -82,10 +82,12 @@ It is the Laravel Rust counterpart of [mateusjunges/laravel-kafka](https://githu
 
 ## Installation
 
-Add the crate to your application:
+Add the crate to your application, with `serde`, `serde_json` and `tracing`, which the examples below use:
 
 ```shell
 cargo add laravel-kafka
+cargo add serde --features derive
+cargo add serde_json tracing
 ```
 
 Then register the service provider in `src/app.rs`:
@@ -574,11 +576,14 @@ let consumer = Kafka::consumer()
         TopicPartition::new("audit", 0).with_offset(Offset::Beginning),
         TopicPartition::new("audit", 1).with_offset(Offset::At(1500)),
     ])
+    .with_consumer_group_id("auditor")
     .with_handler(handle_entry)
     .build()?;
 # Ok(())
 # }
 ```
+
+Such a consumer doesn't join its group, but it still commits its offsets there, so give it a group of its own. A broker refuses the commits of a consumer outside a group whose members share out partitions, with `UnknownMemberId`, and the consumer stops. Each run starts where the offsets say, so `Offset::Beginning` reads a partition again every time; `Offset::Stored`, which `TopicPartition::new` starts with, resumes after the group's last commit. An offset the partition hasn't got, such as one past its end, is replaced by the start or the end, as `KAFKA_OFFSET_RESET` says.
 
 `with_offset_reset(OffsetReset::Earliest)` sets where the group starts reading a partition it has no committed offset for, `with_rebalance_strategy(RebalanceStrategy::CooperativeSticky)` how the group shares partitions out, and `with_partition_assignment_callback(|partitions| ..)` tells you which partitions the consumer was given each time. `assigned_partitions()` lists them while the consumer runs. `with_option` and `with_options` set any other librdkafka option for the consumer.
 
@@ -650,7 +655,7 @@ redirect_stderr=true
 stdout_logfile=/var/log/orders-consumer.log
 ```
 
-After a deploy, `laravel kafka:restart-consumers` stops every running consumer once it has finished its current message, and Supervisor starts them again with the new code. The signal is left in the cache, so every consumer must see the same store: set `KAFKA_CACHE_STORE`, or `CACHE_STORE`, to a shared one such as `database` or `redis`. The default `memory` store only reaches the process that sent the signal.
+After a deploy, `laravel kafka:restart-consumers` stops every running consumer once it has finished its current message, and Supervisor starts them again with the new code. The signal is left in the cache, so every consumer must see the same store: set `KAFKA_CACHE_STORE`, or `CACHE_STORE`, to a shared one such as `database` or `redis`. The default `memory` store only reaches the process that sent the signal. A `database` store needs one of Laravel Rust's database features, as in `cargo add laravel-rust --features database-sqlite`, and the cache table, which a migration that holds `laravel::cache::tables!();` creates, as the [cache guide](https://laravel.com/rust/docs/cache#the-database-store) shows.
 
 ### A command of your own
 
@@ -739,15 +744,34 @@ A listener that fails is reported, and doesn't fail the message.
 
 ## Testing your application
 
-`Kafka::fake()` keeps what your application publishes instead of sending it, until it is dropped:
+`Kafka::fake()` keeps what your application publishes instead of sending it, until it is dropped. Take a route that publishes the order it gets, routed with `route.post("/orders", place_order)` in your application's `api` routes:
 
 ```rust,no_run
+use laravel::http::{Json, Request};
+use laravel_kafka::Kafka;
+use serde_json::{Value, json};
+
+pub async fn place_order(request: Request) -> laravel::Result<Json<Value>> {
+    let order: Value = request.json()?;
+    let delivery = Kafka::publish()
+        .on_topic("orders")
+        .with_kafka_key(format!("order-{}", order["id"]))
+        .with_body(&order)
+        .send()
+        .await?;
+
+    Ok(Json(json!({ "offset": delivery.offset() })))
+}
+```
+
+This test passes, whatever brokers your `.env` names:
+
+```rust,ignore
 use laravel::testing::prelude::*;
 use laravel_kafka::Kafka;
 use serde_json::json;
 
-# fn create() -> Application { unimplemented!() }
-#[laravel::test(app = create)]
+#[laravel::test]
 async fn placing_an_order_publishes_it(app: Application) {
     let kafka = Kafka::fake();
 
@@ -776,37 +800,46 @@ async fn placing_an_order_publishes_it(app: Application) {
 | `assert_nothing_published()` | Passes when nothing was published |
 | `published()`, `published_on("topic")` | The messages, as they were given to `send` |
 
-While the fake is active, consumers don't connect: they handle the messages you give the fake with `should_receive_messages`, the ones of the topics they subscribe to, and return. Retries, the dead letter queue and stopping on failure work as they do against a broker, and a message sent to the dead letter queue is kept by the fake:
+While the fake is active, consumers don't connect: they handle the messages you give the fake with `should_receive_messages`, the ones of the topics they subscribe to, and return. Retries, the dead letter queue and stopping on failure work as they do against a broker, and a message sent to the dead letter queue is kept by the fake. `kafka:consume` runs against the fake too.
+
+Take the `orders` consumer of [Running consumers with kafka:consume](#running-consumers-with-kafkaconsume), with a handler that refuses an order without lines:
 
 ```rust,no_run
+use laravel_kafka::{ConsumedMessage, ContextAwareError};
+
+pub async fn handle_order(message: ConsumedMessage) -> laravel::Result<()> {
+    if message.body()["lines"].as_array().is_none_or(Vec::is_empty) {
+        Err(ContextAwareError::new("the order has no lines")
+            .with_context("x-order-id", message.body()["id"].to_string()))?;
+    }
+
+    Ok(())
+}
+```
+
+This test checks that such an order goes to the dead letter queue:
+
+```rust,ignore
 use laravel::testing::prelude::*;
 use laravel_kafka::{ConsumedMessage, Kafka};
 use serde_json::json;
 
-# fn create() -> Application { unimplemented!() }
-# async fn handle_order(_message: ConsumedMessage) -> laravel::Result<()> { Ok(()) }
-#[laravel::test(app = create)]
-async fn an_order_without_lines_goes_to_the_dead_letter_queue(_app: Application) {
+#[laravel::test]
+async fn an_order_without_lines_goes_to_the_dead_letter_queue(app: Application) {
     let kafka = Kafka::fake();
     kafka.should_receive_messages([
         ConsumedMessage::new("orders").with_body(json!({ "id": 1, "lines": [] })),
     ]);
 
-    Kafka::consumer()
-        .subscribe("orders")
-        .with_dlq()
-        .with_handler(handle_order)
-        .build()
-        .unwrap()
-        .consume()
+    app.command("kafka:consume --consumer=orders")
         .await
-        .unwrap();
+        .assert_successful();
 
     kafka.assert_published_on("orders-dlq");
 }
 ```
 
-`kafka:consume` runs against the fake too, so `app.command("kafka:consume --consumer=orders")` tests a named consumer.
+Both tests run the application of your `src/testing.rs`, as `#[laravel::test]` does.
 
 ## Coming from the PHP package
 

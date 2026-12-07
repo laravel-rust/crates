@@ -339,7 +339,10 @@ impl ConsumerBuilder {
         self
     }
 
-    /// Stop once every assigned partition has been read to its end.
+    /// Stop once every assigned partition has been read to its end. librdkafka's
+    /// `enable.partition.eof` is turned on for it. A consumer that never gets a partition, such
+    /// as one subscribed to a topic that doesn't exist, keeps waiting, so give it
+    /// [`with_max_time`](Self::with_max_time) too where that can happen.
     pub fn stop_after_last_message(mut self) -> Self {
         self.settings.stop_after_last_message = true;
         self
@@ -583,6 +586,13 @@ impl MessageConsumer {
     #[must_use]
     pub fn group_id(&self) -> &str {
         &self.0.group_id
+    }
+
+    /// The partitions it reads instead of subscribing, from
+    /// [`assign_partitions`](ConsumerBuilder::assign_partitions).
+    #[must_use]
+    pub fn assignment(&self) -> &[TopicPartition] {
+        &self.0.settings.assignment
     }
 
     /// The dead letter queue's topic, when it has one.
@@ -888,22 +898,22 @@ impl MessageConsumer {
                 }),
             };
 
+            if settings.stop_after_last_message {
+                eof.follow(assigned(native));
+            }
+
             match polled {
-                None => {}
+                None | Some(Polled::Timeout) => {}
                 Some(Polled::Message(message)) => {
                     eof.received(message.partition());
                     self.0.consumed.fetch_add(1, Ordering::SeqCst);
                     self.process(*message, Some(native), uncommitted).await?;
                 }
-                Some(Polled::Timeout) => {
-                    // A consumer that has no partitions yet may still be joining its group.
-                    if settings.stop_after_last_message && !assigned(native).is_empty() {
-                        self.stop_consuming();
-                    }
-                }
                 Some(Polled::Error(KafkaError::PartitionEOF(partition))) => {
+                    // Only the end of every partition stops it: a wait without a message may
+                    // just be a slow fetch after a rebalance.
                     if settings.stop_after_last_message
-                        && eof.reached(partition, &assigned(native))
+                        && eof.reached(partition)
                         && self.read_to_the_end(native).await
                     {
                         self.stop_consuming();
@@ -1332,22 +1342,37 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
-/// Which partitions have been read to their end since their last message.
+/// Which partitions have been read to their end since their last message, under the
+/// assignment they were read in.
 #[derive(Debug, Default)]
-struct Eof(HashSet<i32>);
+struct Eof {
+    at_end: HashSet<i32>,
+    assignment: Vec<(String, i32)>,
+}
 
 impl Eof {
+    /// Start over when the group gives the consumer other partitions: a partition it had read
+    /// to its end may have new messages by the time it comes back.
+    fn follow(&mut self, mut assignment: Vec<(String, i32)>) {
+        assignment.sort();
+        if assignment != self.assignment {
+            self.at_end.clear();
+            self.assignment = assignment;
+        }
+    }
+
     fn received(&mut self, partition: i32) {
-        self.0.remove(&partition);
+        self.at_end.remove(&partition);
     }
 
     /// Note the end of a partition, and say whether every assigned partition is at its end.
-    fn reached(&mut self, partition: i32, assigned: &[(String, i32)]) -> bool {
-        self.0.insert(partition);
-        !assigned.is_empty()
-            && assigned
+    fn reached(&mut self, partition: i32) -> bool {
+        self.at_end.insert(partition);
+        !self.assignment.is_empty()
+            && self
+                .assignment
                 .iter()
-                .all(|(_, partition)| self.0.contains(partition))
+                .all(|(_, partition)| self.at_end.contains(partition))
     }
 }
 
@@ -1476,20 +1501,37 @@ mod tests {
 
     #[test]
     fn the_end_is_reached_when_every_assigned_partition_has_ended() {
-        let partitions = assigned(&[("orders", 0), ("orders", 1)]);
         let mut eof = Eof::default();
+        eof.follow(assigned(&[("orders", 1), ("orders", 0)]));
 
-        assert!(!eof.reached(0, &partitions));
-        assert!(eof.reached(1, &partitions));
+        assert!(!eof.reached(0));
+        assert!(eof.reached(1));
 
         eof.received(0);
-        assert!(!eof.reached(1, &partitions));
-        assert!(eof.reached(0, &partitions));
+        assert!(!eof.reached(1));
+        assert!(eof.reached(0));
     }
 
     #[test]
     fn nothing_has_ended_without_partitions() {
-        assert!(!Eof::default().reached(0, &[]));
+        assert!(!Eof::default().reached(0));
+    }
+
+    #[test]
+    fn a_new_assignment_starts_over() {
+        let mut eof = Eof::default();
+        eof.follow(assigned(&[("orders", 0), ("orders", 1)]));
+        assert!(!eof.reached(0));
+
+        // The same partitions in another order are the same assignment.
+        eof.follow(assigned(&[("orders", 1), ("orders", 0)]));
+        assert!(eof.reached(1));
+
+        // After a rebalance, partition 0's end was under the old assignment.
+        eof.follow(assigned(&[("orders", 0), ("orders", 1), ("orders", 2)]));
+        assert!(!eof.reached(2));
+        assert!(!eof.reached(1));
+        assert!(eof.reached(0));
     }
 
     #[test]

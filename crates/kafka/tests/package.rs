@@ -16,8 +16,8 @@ use laravel_kafka::events::{
 };
 use laravel_kafka::{
     Compression, ConsumedMessage, ContextAwareError, Error, Kafka, KafkaConfig,
-    KafkaServiceProvider, Message, MessageConsumer, Next, OffsetReset, RawDeserializer,
-    SecurityProtocol,
+    KafkaServiceProvider, Message, MessageConsumer, Next, Offset, OffsetReset, RawDeserializer,
+    SecurityProtocol, TopicPartition,
 };
 use serde_json::{Value, json};
 
@@ -895,17 +895,53 @@ async fn a_consumer_consumes_once_at_a_time(_app: Application) {
     ));
 }
 
-/// The README's handler: an order without lines fails.
-pub async fn handle_order(message: ConsumedMessage) -> laravel::Result<()> {
+/// The README's route, from "Testing your application".
+pub async fn readme_place_order(request: Request) -> laravel::Result<Json<Value>> {
+    let order: Value = request.json()?;
+    let delivery = Kafka::publish()
+        .on_topic("orders")
+        .with_kafka_key(format!("order-{}", order["id"]))
+        .with_body(&order)
+        .send()
+        .await?;
+
+    Ok(Json(json!({ "offset": delivery.offset() })))
+}
+
+/// The README's handler, from "Testing your application".
+pub async fn readme_handle_order(message: ConsumedMessage) -> laravel::Result<()> {
     if message.body()["lines"].as_array().is_none_or(Vec::is_empty) {
-        return Err(laravel::Error::msg("the order has no lines"));
+        Err(ContextAwareError::new("the order has no lines")
+            .with_context("x-order-id", message.body()["id"].to_string()))?;
     }
+
     Ok(())
 }
 
-#[laravel::test(app = create)]
-async fn the_readme_tests_pass(app: Application) {
-    // "placing_an_order_publishes_it"
+/// An application set up as the README says: the `orders` consumer of "Running consumers with
+/// kafka:consume", with the handler and the route of "Testing your application".
+fn readme_app() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(KafkaServiceProvider::new().consumer("orders", |consumer| {
+                consumer
+                    .subscribe("orders")
+                    .with_consumer_group_id("billing")
+                    .with_dlq()
+                    .with_handler(readme_handle_order)
+            }));
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.post("/orders", readme_place_order);
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = readme_app)]
+async fn placing_an_order_publishes_it(app: Application) {
     let kafka = Kafka::fake();
 
     app.post("/api/orders")
@@ -918,23 +954,38 @@ async fn the_readme_tests_pass(app: Application) {
         .assert_published_on_where("orders", |message| {
             message.key() == Some("order-1042") && message.body()["total"] == 2500
         });
-    drop(kafka);
+}
 
-    // "an_order_without_lines_goes_to_the_dead_letter_queue"
+#[laravel::test(app = readme_app)]
+async fn an_order_without_lines_goes_to_the_dead_letter_queue(app: Application) {
     let kafka = Kafka::fake();
     kafka.should_receive_messages([
         ConsumedMessage::new("orders").with_body(json!({ "id": 1, "lines": [] }))
     ]);
 
-    Kafka::consumer()
-        .subscribe("orders")
-        .with_dlq()
-        .with_handler(handle_order)
-        .build()
-        .unwrap()
-        .consume()
+    app.command("kafka:consume --consumer=orders")
         .await
-        .unwrap();
+        .assert_successful();
 
     kafka.assert_published_on("orders-dlq");
+}
+
+#[laravel::test]
+async fn kafka_consume_names_the_partitions_of_an_assigned_consumer() {
+    let provider = KafkaServiceProvider::new().consumer("audit", |consumer| {
+        consumer
+            .assign_partitions([
+                TopicPartition::new("audit", 0).with_offset(Offset::Beginning),
+                TopicPartition::new("audit", 1).with_offset(Offset::At(1500)),
+            ])
+            .with_consumer_group_id("auditor")
+            .with_handler(async |_message: ConsumedMessage| {})
+    });
+    let app = configure_with(provider).create();
+    let _kafka = app.scope(async || Kafka::fake()).await;
+
+    app.command("kafka:consume --consumer=audit")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Consuming `audit` [0], `audit` [1] as group `auditor`");
 }

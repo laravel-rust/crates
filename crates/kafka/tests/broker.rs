@@ -719,6 +719,50 @@ async fn listeners_hear_what_is_published_and_what_couldnt_be() {
 }
 
 #[laravel::test]
+async fn the_last_message_stops_a_consumer_with_an_empty_partition_too() {
+    let Some(brokers) = brokers() else { return };
+    configure(&brokers)
+        .create()
+        .scope(async || {
+            let topic = unique("refunds");
+            create_topic(&brokers, &topic, 3).await;
+            for refund in 0..4 {
+                Kafka::publish()
+                    .on_topic(&topic)
+                    .with_partition(if refund % 2 == 0 { 0 } else { 2 })
+                    .with_body_key("refund", refund)
+                    .send()
+                    .await
+                    .unwrap();
+            }
+
+            // Partition 1 has nothing, so only its end says that it is read.
+            let (received, handler) = keeper();
+            let consumer = Kafka::consumer()
+                .subscribe(&topic)
+                .with_consumer_group_id(unique("refunders"))
+                .stop_after_last_message()
+                .with_handler(handler)
+                .build()
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(30), consumer.consume())
+                .await
+                .expect("the consumer stops at the end of every partition")
+                .unwrap();
+
+            let mut partitions: Vec<i32> = received
+                .lock()
+                .unwrap()
+                .iter()
+                .map(ConsumedMessage::partition)
+                .collect();
+            partitions.sort_unstable();
+            assert_eq!(partitions, [0, 0, 2, 2]);
+        })
+        .await;
+}
+
+#[laravel::test]
 async fn assigned_partitions_start_where_they_are_told() {
     let Some(brokers) = brokers() else { return };
     configure(&brokers)

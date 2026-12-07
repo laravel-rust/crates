@@ -1,6 +1,6 @@
 [package]
 name = "laravel-kafka"
-version = "0.1.0"
+version = "0.1.1"
 description = "Apache Kafka for Laravel Rust: publish messages with a fluent builder, consume them with handlers, middlewares and dead letter queues, and fake both in tests"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "kafka", "messaging", "consumer"]

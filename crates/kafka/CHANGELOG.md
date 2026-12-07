@@ -2,6 +2,15 @@
 
 All notable changes to `laravel-kafka` are documented here.
 
+## 0.1.1
+
+- `stop_after_last_message` stops a consumer once every partition it was given has reported its end, and nothing else. Before, a wait of `KAFKA_CONSUMER_DEFAULT_TIMEOUT` without a message also stopped a consumer that had partitions, so one that joined a busy group could stop before its first fetch came back, after 0 messages. The ends it has seen are forgotten when the group hands out partitions again.
+- `kafka:consume` names the partitions of a consumer that reads assigned partitions, where it printed an empty list of topics. `MessageConsumer::assignment` returns them.
+- The README's Installation adds `serde`, `serde_json` and `tracing`, which its examples use.
+- The README says that a `database` cache store for `kafka:restart-consumers` needs one of Laravel Rust's database features and the cache table.
+- The README's example of assigned partitions gives the consumer a group of its own, and says why: a broker refuses the commits of a consumer outside a group whose members share out partitions, with `UnknownMemberId`. It also says what an offset past a partition's end does.
+- Testing your application shows the route and the handler its tests use. The tests run with `#[laravel::test]`, which builds the application of `src/testing.rs`, where they named a `create` function the reader didn't have, and the second one runs `kafka:consume` instead of a handler the README didn't show.
+
 ## 0.1.0
 
 - `KafkaServiceProvider`, which reads the PHP package's `KAFKA_*` variables, and TLS settings in `KAFKA_SSL_*`, into `KafkaConfig`. The SASL and TLS settings apply to every producer and consumer, and `KafkaConfig::options` takes librdkafka options for all of them.
