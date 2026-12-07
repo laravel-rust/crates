@@ -307,9 +307,10 @@ Create, rename, subscribe and delete:
 
 ```rust,no_run
 # async fn example(client: laravel_imap_client::Client) -> Result<(), laravel_imap_client::Error> {
+client.create_folder("INBOX/Projects").await?;
 let folder = client.create_folder("INBOX/Projects/2026").await?;
 
-let renamed = folder.rename("INBOX/Archive/2026").await?;
+let renamed = folder.rename("INBOX/Projects/2025").await?;
 renamed.subscribe().await?;
 renamed.unsubscribe().await?;
 
@@ -318,6 +319,8 @@ client.delete_folder("INBOX/Projects").await?;
 # Ok(())
 # }
 ```
+
+Create a folder's parent first when you want to keep it. Creating `INBOX/Projects/2026` alone also makes `INBOX/Projects` on most servers, but some, such as Dovecot, make it only a name that holds others (`no_select()`), and drop it once it's empty.
 
 `status()` gives a folder's counts without opening it, as `STATUS` does, and `examine()` opens it read-only, as `EXAMINE` does. Both return a [`FolderStatus`] with `messages`, `recent`, `unseen`, `uid_next` and `uid_validity`; `examine()` adds the flags the folder knows. `expunge()` removes the messages flagged as deleted.
 
@@ -577,7 +580,7 @@ moved.move_to_trash().await?;
 # }
 ```
 
-`copy` and `move_to` take a folder's path in UTF-8, and return the message where it now is. A server without `MOVE` gets a copy, the deleted flag and an expunge, as the PHP package does. `delete(true)` expunges the folder, which removes every message flagged as deleted there, as `delete()` does in the PHP package; `delete(false)` only flags the message. `move_to_trash` moves it to `IMAP_TRASH_FOLDER`.
+`copy` and `move_to` take a folder's path in UTF-8, and return the message where it now is. A server without `MOVE` gets a copy, the deleted flag and an expunge, as the PHP package does. `delete(true)` expunges the folder, which removes every message flagged as deleted there, as `delete()` does in the PHP package; `delete(false)` only flags the message. `move_to_trash` moves it to `IMAP_TRASH_FOLDER`. A message that is already in the folder you move it to stays where it is, and `move_to` returns it as it is: servers would give it a new UID, which an `idle` watching that folder would take for a new message.
 
 ### Threads
 

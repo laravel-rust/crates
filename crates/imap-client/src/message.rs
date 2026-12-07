@@ -708,7 +708,9 @@ impl Message {
     /// Fails when the folder doesn't exist, the server refuses, or the message was read from
     /// bytes.
     pub async fn copy(&self, folder_path: &str) -> Result<Message, Error> {
-        let copied = self.transfer(folder_path, false).await?;
+        let client = self.client("be copied")?.clone();
+        let destination = client.folder_by_path(folder_path).await?;
+        let copied = self.transfer(client, &destination, false).await?;
         events::dispatch(|| MessageCopied {
             old_message: self.clone(),
             new_message: copied.clone(),
@@ -723,11 +725,20 @@ impl Message {
     /// Servers without `MOVE` get a copy, the deleted flag and an expunge, as the PHP package
     /// does.
     ///
+    /// A message that is already in that folder stays where it is: you get it back, and nothing
+    /// is dispatched. Servers would give it a new UID there, which an [`idle`](Folder::idle)
+    /// watching the folder would see as a new message.
+    ///
     /// # Errors
     ///
     /// Fails as [`copy`](Self::copy) does.
     pub async fn move_to(&self, folder_path: &str) -> Result<Message, Error> {
-        let moved = self.transfer(folder_path, true).await?;
+        let client = self.client("be moved")?.clone();
+        let destination = client.folder_by_path(folder_path).await?;
+        if destination.path() == self.folder {
+            return Ok(self.clone());
+        }
+        let moved = self.transfer(client, &destination, true).await?;
         events::dispatch(|| MessageMoved {
             old_message: self.clone(),
             new_message: moved.clone(),
@@ -746,11 +757,12 @@ impl Message {
         self.move_to(&trash).await
     }
 
-    async fn transfer(&self, folder_path: &str, remove: bool) -> Result<Message, Error> {
-        let client = self
-            .client(if remove { "be moved" } else { "be copied" })?
-            .clone();
-        let destination = client.folder_by_path(folder_path).await?;
+    async fn transfer(
+        &self,
+        client: Client,
+        destination: &Folder,
+        remove: bool,
+    ) -> Result<Message, Error> {
         let (id, uid) = self.ids();
 
         let mut conn = client.conn().await?;
@@ -768,7 +780,8 @@ impl Message {
         };
         let new_uid = copied.get(&self.uid).copied().or(expected).ok_or_else(|| {
             Error::Invalid(format!(
-                "The server didn't say which UID the message got in `{folder_path}`."
+                "The server didn't say which UID the message got in `{}`.",
+                destination.full_name()
             ))
         })?;
 
@@ -793,7 +806,7 @@ impl Message {
             .into_iter()
             .next()
             .ok_or_else(|| Error::MessageNotFound {
-                folder: folder_path.to_owned(),
+                folder: destination.full_name().to_owned(),
                 id: new_uid,
             })?;
         drop(conn);

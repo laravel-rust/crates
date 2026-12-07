@@ -3,6 +3,7 @@
 use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 use crate::config::Fetch;
@@ -24,6 +25,8 @@ pub struct Idle<F> {
     timeout: Duration,
     stop: Option<Stop>,
     max_messages: Option<u64>,
+    /// Whether the stop has completed, once seen.
+    stopped: bool,
 }
 
 impl<F> fmt::Debug for Idle<F> {
@@ -50,6 +53,7 @@ where
             timeout,
             stop: None,
             max_messages: None,
+            stopped: false,
         }
     }
 
@@ -154,14 +158,14 @@ where
         match *next_uid {
             // Pick up where the last connection stopped, unless the UIDs changed meanwhile.
             Some((uid, known)) if known == validity => {
-                self.deliver(conn, fetching, uid, next_uid, validity, handled)
+                self.deliver(conn, fetching, uid, next_uid, validity, stop, handled)
                     .await?;
             }
             _ => *next_uid = Some((start, validity)),
         }
 
         loop {
-            if self.max_messages.is_some_and(|max| *handled >= max) {
+            if self.max_messages.is_some_and(|max| *handled >= max) || self.stopped(stop) {
                 return Ok(());
             }
             // A message announced during the last fetch won't be announced again in IDLE.
@@ -176,12 +180,23 @@ where
                 }
             }
             let uid = next_uid.map_or(start, |(uid, _)| uid);
-            self.deliver(conn, fetching, uid, next_uid, validity, handled)
+            self.deliver(conn, fetching, uid, next_uid, validity, stop, handled)
                 .await?;
         }
     }
 
-    /// Fetch the messages from `uid` on, and hand them over.
+    /// Whether `stop` has completed, without waiting for it. Messages can keep coming without
+    /// a pause in `IDLE`, so watching asks between them too.
+    fn stopped(&mut self, stop: &mut Stop) -> bool {
+        if !self.stopped {
+            let mut context = Context::from_waker(Waker::noop());
+            self.stopped = stop.as_mut().poll(&mut context).is_ready();
+        }
+        self.stopped
+    }
+
+    /// Fetch the messages from `uid` on, and hand them over, until told to stop.
+    #[expect(clippy::too_many_arguments, reason = "the state of one watch")]
     async fn deliver(
         &mut self,
         conn: &mut Conn,
@@ -189,6 +204,7 @@ where
         mut uid: u32,
         next_uid: &mut Option<(u32, u32)>,
         validity: u32,
+        stop: &mut Stop,
         handled: &mut u64,
     ) -> Result<(), Failure> {
         loop {
@@ -217,6 +233,12 @@ where
                 .await?;
             fetched.sort_by_key(|message| message.uid);
             for message in fetched {
+                // Give the runtime a turn, so that the timers and signals a stop waits on can
+                // fire even when every step here finishes at once.
+                tokio::task::yield_now().await;
+                if self.stopped(stop) {
+                    return Ok(());
+                }
                 uid = uid.max(message.uid + 1);
                 *next_uid = Some((uid, validity));
                 let message = match Message::from_fetched(fetching, message, 0) {

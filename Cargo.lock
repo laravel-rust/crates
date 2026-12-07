@@ -2201,7 +2201,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-imap-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-imap",
  "base64 0.23.1",

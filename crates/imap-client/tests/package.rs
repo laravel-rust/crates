@@ -491,6 +491,85 @@ async fn idle_stops_when_told(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test(app = create)]
+async fn idle_stops_when_told_while_messages_keep_coming(_app: Application) -> laravel::Result<()> {
+    let mail = laravel_imap_client::fake();
+    let inbox = laravel_imap_client::client()?.folder("INBOX").await?;
+
+    // Each message brings another, so the folder never goes quiet.
+    let watching = inbox
+        .idle(|_message: Message| async {
+            let inbox = laravel_imap_client::client()?.folder("INBOX").await?;
+            inbox
+                .append(Vec::from(Mail::new().subject("Another")))
+                .await?;
+            Ok(())
+        })
+        .until(tokio::time::sleep(Duration::from_millis(200)));
+    let delivery = async {
+        mail.wait_for_idle().await;
+        mail.append("INBOX", Mail::new().subject("First"));
+    };
+    let (watched, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(watching, delivery)
+    })
+    .await
+    .expect("IDLE stopped while messages kept coming");
+    watched?;
+
+    assert!(mail.messages("INBOX").len() > 2);
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_message_moved_to_its_own_folder_stays_there(_app: Application) -> laravel::Result<()> {
+    let mail = laravel_imap_client::fake();
+    let events = event::fake();
+    mail.create_folder("INBOX/Orders");
+    let orders = laravel_imap_client::client()?
+        .folder("INBOX/Orders")
+        .await?;
+
+    // Watch the folder that the callback files orders in, as the README's listener does
+    // under `imap:idle INBOX/Orders`: each order is handed over once.
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&received);
+    let watching = orders
+        .idle(move |message: Message| {
+            let record = Arc::clone(&record);
+            async move {
+                let filed = message.move_to("INBOX/Orders").await?;
+                record.lock().unwrap().push((
+                    message.uid(),
+                    filed.uid(),
+                    message.subject().to_owned(),
+                ));
+                Ok(())
+            }
+        })
+        .max_messages(2);
+    let delivery = async {
+        mail.wait_for_idle().await;
+        mail.append("INBOX/Orders", Mail::new().subject("Order 1"));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        mail.append("INBOX/Orders", Mail::new().subject("Order 2"));
+    };
+    let (watched, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(watching, delivery)
+    })
+    .await
+    .expect("IDLE saw both orders");
+    watched?;
+
+    assert_eq!(
+        *received.lock().unwrap(),
+        [(1, 1, "Order 1".to_owned()), (2, 2, "Order 2".to_owned())]
+    );
+    mail.assert_message_count("INBOX/Orders", 2);
+    events.assert_not_dispatched::<MessageMoved>();
+    Ok(())
+}
+
+#[laravel::test(app = create)]
 async fn a_failing_callback_stops_idle_with_its_error(_app: Application) -> laravel::Result<()> {
     let mail = laravel_imap_client::fake();
     let inbox = laravel_imap_client::client()?.folder("INBOX").await?;

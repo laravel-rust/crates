@@ -1,6 +1,6 @@
 [package]
 name = "laravel-imap-client"
-version = "0.1.0"
+version = "0.1.1"
 description = "IMAP for Laravel Rust: accounts from .env, folders, a query builder for messages, attachments, flags, IDLE with an imap:idle command and events, and in-memory mailboxes for tests"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "imap", "email", "mailbox"]
@@ -26,7 +26,7 @@ rustls-native-certs = "0.8"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { version = "1", default-features = false, features = ["fs", "net", "sync", "time", "io-util", "macros"] }
+tokio = { version = "1", default-features = false, features = ["fs", "net", "rt", "sync", "time", "io-util", "macros"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tracing = "0.1"
 

@@ -979,6 +979,60 @@ async fn messages_are_copied_moved_deleted_and_restored() -> laravel::Result<()>
 }
 
 #[laravel::test]
+async fn a_message_moved_to_its_own_folder_stays_there() -> laravel::Result<()> {
+    let Some((_, app)) = application(&[]) else {
+        return Ok(());
+    };
+    app.scope(async || -> laravel::Result<()> {
+        let events = event::fake();
+        let client = laravel_imap_client::client()?;
+        let folder = client.create_folder(&unique("Bestellungen")).await?;
+        folder.append(fixture("plain.eml")).await?;
+        let before = folder.status().await?;
+        let message = folder.query().get().await?.into_vec().remove(0);
+
+        // Dovecot would give it a new UID in the same folder.
+        let moved = message.move_to(folder.full_name()).await?;
+        assert_eq!(moved.uid(), message.uid());
+        assert_eq!(moved.folder_path(), folder.path());
+        let after = folder.status().await?;
+        assert_eq!(after.messages, 1);
+        assert_eq!(after.uid_next, before.uid_next);
+        events.assert_not_dispatched::<MessageMoved>();
+
+        folder.delete().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[laravel::test]
+async fn the_readme_folder_example_runs_on_a_fresh_mailbox() -> laravel::Result<()> {
+    let Some((_, app)) = application(&[]) else {
+        return Ok(());
+    };
+    app.scope(async || -> laravel::Result<()> {
+        let client = laravel_imap_client::client()?;
+        // The README's steps, under a parent of the test's own.
+        let projects = unique("INBOX/Projects");
+        client.create_folder(&projects).await?;
+        let folder = client.create_folder(&format!("{projects}/2026")).await?;
+
+        let renamed = folder.rename(&format!("{projects}/2025")).await?;
+        renamed.subscribe().await?;
+        renamed.unsubscribe().await?;
+
+        renamed.delete().await?;
+        client.delete_folder(&projects).await?;
+
+        let gone = client.folder_by_path(&projects).await.unwrap_err();
+        assert!(matches!(gone, Error::FolderNotFound { .. }), "{gone}");
+        Ok(())
+    })
+    .await
+}
+
+#[laravel::test]
 async fn a_thread_is_found_in_its_folder_and_the_sent_folder() -> laravel::Result<()> {
     let Some(server) = server() else {
         return Ok(());
@@ -1160,6 +1214,46 @@ async fn idle_hands_over_new_messages_and_starts_again_after_its_timeout() -> la
             event.message.subject() == "Project kickoff"
         });
 
+        folder.delete().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[laravel::test]
+async fn idle_stops_when_told_while_messages_keep_coming() -> laravel::Result<()> {
+    let Some((_, app)) = application(&[]) else {
+        return Ok(());
+    };
+    app.scope(async || -> laravel::Result<()> {
+        let client = laravel_imap_client::client()?;
+        let folder = client.create_folder(&unique("busy")).await?;
+        let path = folder.full_name().to_owned();
+
+        // Each message brings another, so the folder never goes quiet.
+        let watching = folder
+            .idle(move |_message: Message| {
+                let path = path.clone();
+                async move {
+                    let folder = laravel_imap_client::client()?.folder(&path).await?;
+                    folder.append(fixture("plain.eml")).await?;
+                    Ok(())
+                }
+            })
+            .until(tokio::time::sleep(Duration::from_secs(3)));
+        let deliver = folder.clone();
+        let delivery = async move {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            deliver.append(fixture("thread-1.eml")).await.unwrap();
+        };
+        let (watched, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(watching, delivery)
+        })
+        .await
+        .expect("IDLE stopped while messages kept coming");
+        watched?;
+
+        assert!(folder.query().count().await? > 2);
         folder.delete().await?;
         Ok(())
     })

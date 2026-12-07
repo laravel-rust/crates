@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-imap-client` are documented here.
 
+## 0.1.1
+
+Fixes from installing 0.1.0 from crates.io into a new application, following the README, and running it against Dovecot:
+
+- `idle` and `imap:idle` stop when told, by `until` or by Ctrl+C or `SIGTERM`, even while new messages keep coming. They only looked for the stop while waiting in `IDLE`, so a folder that never went quiet kept them running.
+- `move_to` leaves a message that is already in the folder where it is, and returns it. Servers gave it a new UID there, so the README's listener, which files orders in `INBOX/Orders`, looped for ever under the README's `imap:idle INBOX/Orders --account billing`: each move was a new message to `IDLE`, and moved again.
+- The README's example of creating, renaming and deleting folders creates `INBOX/Projects` before `INBOX/Projects/2026`. Dovecot made the parent only a name that holds others and dropped it when its child was renamed away, so the example's last line failed with `FolderNotFound`. The README says why.
+
 ## 0.1.0
 
 - `ImapServiceProvider`, which reads the `IMAP_*` variables of the PHP package: a default account and named accounts in `IMAP_ACCOUNTS`, which take what they don't set from the default one, with TLS, STARTTLS or no encryption, certificate checks with the system's or your own certificate authorities, sign-in with a password or an OAuth token (`XOAUTH2`), and the PHP package's fetch, sequence, order, key, soft-fail, flag, folder and security options.
