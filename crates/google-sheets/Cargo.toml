@@ -1,0 +1,28 @@
+[package]
+name = "laravel-google-sheets-api"
+version = "0.1.0"
+description = "Google Sheets API v4 for Laravel Rust: read, write, append and clear values, manage sheets and spreadsheets, list spreadsheets through Google Drive, with service account, OAuth user token and API key authentication"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "google-sheets", "spreadsheet", "google"]
+categories = ["web-programming", "api-bindings"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+base64 = "0.22"
+percent-encoding = "2"
+ring = "0.17"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+tracing = "0.1"
+url = "2"
+
+[lints]
+workspace = true

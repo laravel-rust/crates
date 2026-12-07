@@ -2200,6 +2200,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-google-sheets-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "laravel-rust",
+ "percent-encoding",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "laravel-heroicons"
 version = "0.1.1"
 dependencies = [

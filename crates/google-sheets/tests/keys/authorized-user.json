@@ -1,0 +1,6 @@
+{
+  "type": "authorized_user",
+  "client_id": "test-adc-client-id",
+  "client_secret": "test-adc-client-secret",
+  "refresh_token": "test-adc-refresh-token"
+}
