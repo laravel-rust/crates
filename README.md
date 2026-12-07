@@ -8,6 +8,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | Crate | What it does |
 | --- | --- |
 | [`laravel-apn`](crates/apn) | Apple Push Notification service channel: push to iPhone, iPad, Mac and Apple Watch over HTTP/2, with VoIP and Live Activities |
+| [`laravel-app-modules`](crates/app-modules) | Modules for large applications: crates in your workspace with their own routes, views, translations, config, migrations, seeders and commands, enabled or disabled without recompiling, with `module:*` commands and generators |
 | [`laravel-bugsnag`](crates/bugsnag) | Bugsnag error reporting: unhandled errors, panics and failed jobs, with breadcrumbs, request data, sessions and build notifications |
 | [`laravel-charts`](crates/charts) | Charts built in Rust and drawn by Chart.js, ECharts, Highcharts, ApexCharts, Billboard.js, Frappe Charts, FusionCharts or Lightweight Charts |
 | [`laravel-chunk-upload`](crates/chunk-upload) | Chunked and resumable uploads from Resumable.js, Dropzone, Flow.js, Plupload, jQuery File Upload and others, assembled without holding the file in memory |
