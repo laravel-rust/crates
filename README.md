@@ -18,6 +18,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded |
 | [`laravel-html`](crates/html) | Painless HTML: a fluent element builder, and form fields that fill themselves in from old input, a model or a starting value, in Rust and in templates |
 | [`laravel-icons`](crates/icons) | SVG icons in views: icon sets, default classes and attributes, and an `svg()` template function |
+| [`laravel-imap-client`](crates/imap-client) | IMAP: accounts from `.env` over TLS, STARTTLS or plain with a password or XOAUTH2, folders, a query builder for messages, attachments, flags, threads, IDLE with an `imap:idle` command and events, and in-memory mailboxes for tests |
 | [`laravel-kafka`](crates/kafka) | Kafka: publish with a fluent builder, consume with groups, middlewares, retries and a dead letter queue, `kafka:consume` workers that stop gracefully, SASL and TLS, and a fake for tests |
 | [`laravel-ldap`](crates/ldap) | LDAP: named connections, a query builder, entries, users and groups, and signing users in against OpenLDAP or Active Directory |
 | [`laravel-microsoft-teams`](crates/microsoft-teams) | Microsoft Teams notification channel: Adaptive Cards through Workflows webhooks |
