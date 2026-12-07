@@ -698,15 +698,16 @@ pub async fn make_controller(
         force,
         |target, files, notes| {
             write_controller(target, files, &controller, kind)?;
-            let (_, snake) = item_names(without_suffix(&controller, "Controller"))?;
+            let (studly, snake) = item_names(without_suffix(&controller, "Controller"))?;
             let handler = match kind {
                 Controller::Plain => None,
                 Controller::Invokable => Some("handle"),
                 Controller::Resource | Controller::Api => Some("index"),
             };
             if let Some(handler) = handler {
+                let path = studly.kebab();
                 notes.push(format!(
-                "Add routes for the handlers in the module's route files, such as `route.get(\"/\", crate::http::handlers::{snake}::{handler})`."
+                "Add routes for the handlers in the module's route files, such as `route.get(\"/{path}\", crate::http::handlers::{snake}::{handler})`."
             ));
             }
             Ok(())

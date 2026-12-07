@@ -180,25 +180,25 @@ fn change_statuses(
         return Ok(1);
     }
 
+    let status = if enable { "enabled" } else { "disabled" };
+    let mut changed = false;
     for info in &selected {
         let before = statuses.get(info.name()).unwrap_or(default);
         if let Err(error) = activator.set_status(info.name(), enable) {
             return Ok(fail(console, &error));
         }
-        let (now, was) = if enable {
-            ("enabled", before)
+        if before == enable {
+            console.info(format!("Module [{}] is {status} already.", info.name()));
         } else {
-            ("disabled", before)
-        };
-        console.success(format!(
-            "Module [{}] {now}. It was {}.",
-            info.name(),
-            if was { "enabled" } else { "disabled" }
-        ));
+            changed = true;
+            console.success(format!("Module [{}] {status}.", info.name()));
+        }
     }
-    console.info(
-        "Restart the application, its server and its queue workers for the change to take effect.",
-    );
+    if changed {
+        console.info(
+            "Restart the application, its server and its queue workers for the change to take effect.",
+        );
+    }
 
     Ok(0)
 }
@@ -293,8 +293,16 @@ pub async fn delete(
         Ok(selected) => selected,
         Err(error) => return Ok(fail(console, &error)),
     };
+    let problems = requirers(&setup, &selected);
+    if !problems.is_empty() {
+        for problem in &problems {
+            console.error(problem);
+        }
+        return Ok(1);
+    }
 
     let mut failed = false;
+    let mut deleted = false;
     for info in &selected {
         let question = format!(
             "Delete the {} module and every file in its directory?",
@@ -306,18 +314,49 @@ pub async fn delete(
         }
 
         match delete_module(&setup, info) {
-            Ok(()) => console.success(format!("Module [{}] deleted.", info.name())),
+            Ok(()) => {
+                deleted = true;
+                console.success(format!("Module [{}] deleted.", info.name()));
+            }
             Err(error) => {
                 console.error(error.to_string());
                 failed = true;
             }
         }
     }
-    if !selected.is_empty() {
+    if deleted {
         console.info("Build the application again: the deleted modules stay in the running binary until then.");
     }
 
     Ok(u8::from(failed))
+}
+
+/// For each module to delete, the modules that require it and stay, enabled or not: their crates
+/// may use its crate, and they couldn't run without it.
+fn requirers(setup: &Setup, selected: &[ModuleInfo]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for info in selected {
+        for other in setup.registry.all() {
+            let stays = !selected.iter().any(|chosen| chosen.name() == other.name());
+            let requires = other
+                .requires()
+                .iter()
+                .any(|required| names::matches(required, info.name(), info.crate_name()));
+            if stays && requires {
+                problems.push(format!(
+                    "Module [{}] requires [{}], so [{}] wasn't deleted. Delete both with `module:delete {} {}`, or take [{}] out of {}'s requirements first.",
+                    other.name(),
+                    info.name(),
+                    info.name(),
+                    other.name(),
+                    info.name(),
+                    info.name(),
+                    other.name()
+                ));
+            }
+        }
+    }
+    problems
 }
 
 fn delete_module(setup: &Setup, info: &ModuleInfo) -> Result<(), Error> {

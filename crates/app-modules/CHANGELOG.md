@@ -2,6 +2,17 @@
 
 All notable changes to `laravel-app-modules` are documented here.
 
+## 0.1.1
+
+- A later `with_modules` call replaces the modules of an earlier one, so `src/testing.rs` may call it on top of `src/app.rs` to test with other statuses. Before, the second call registered every module twice, and the application stopped with "migrations are registered more than once".
+- `module:delete` refuses to delete a module that another module requires, and says to delete both. Before, it deleted the module, and a module whose crate used it no longer built.
+- `module:make` makes a module again right after `module:delete` removed it. Before, it said the module already existed until the application was built again.
+- `module:seed --class` fails when the module has no seeder of that name. Before, it warned and exited with success.
+- `module:enable` and `module:disable` say when a module had that status already, and ask for a restart only when a status changed. `module:delete` asks for a build only when it deleted a module.
+- Modules that `module:make` writes depend on `tracing`, as a new application does, so the README's listener compiles in a module.
+- The handlers of `module:make-controller` redirect to their own routes with `redirect!`, which keeps the module's prefix. Before, they redirected to `/posts` instead of `/blog/posts`. The hint after it names the same path as the handlers' docs.
+- The README follows what a new application from the official skeleton has: its testing example calls `with_modules` in the `configure` of `src/testing.rs`, and the module test requests `/api/blog`, where a module made by `module:make` answers; it says a module that requires others needs them in its tests. The Routes example puts `Authenticate` on a group of web routes, since the module's middleware runs on its API routes too, where `Authenticate` answered `500` for want of a session. The Config and Seeders sections show what `module:make` writes, the Views example passes the `name` its view greets, the migration example no longer makes a second `posts` table, and the provider and finding-modules examples compile without warnings when copied.
+
 ## 0.1.0
 
 - Modules as crates in the application's workspace, each described by a `module` function built with `module!`: name, alias, description, keywords, priority, requirements, routes with a prefix and middleware, views, translations, public files, config, migrations, rollbacks, seeders and service providers.

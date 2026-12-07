@@ -235,6 +235,14 @@ fn blog_disabled() -> Application {
     configure(&[("Blog", false), ("Shop", true), ("Forum", false)]).create()
 }
 
+/// As `src/testing.rs` may do on top of `src/app.rs`: a second `with_modules` call, with other
+/// statuses.
+fn replaced() -> Application {
+    configure(&[("Blog", true), ("Shop", true), ("Forum", true)])
+        .with_modules(modules().activator(MemoryActivator::new([("Blog", true), ("Shop", false)])))
+        .create()
+}
+
 #[laravel::test(app = all_enabled)]
 async fn enabled_modules_serve_their_routes_views_translations_and_assets(app: Application) {
     app.get("/blog")
@@ -312,6 +320,29 @@ async fn a_disabled_module_s_discovered_items_are_gone(app: Application) {
                 .unwrap()
                 .contains(&"while-disabled".to_owned())
         );
+    })
+    .await;
+}
+
+#[laravel::test(app = replaced)]
+async fn a_later_with_modules_call_replaces_an_earlier_one(app: Application) {
+    app.get("/blog")
+        .await
+        .assert_ok()
+        .assert_see("Welcome to The Blog");
+    app.get("/shop").await.assert_status(404);
+    app.get("/forum").await.assert_status(404);
+    app.command("shop:status").await.assert_failed();
+    app.command("module:migrate Blog").await.assert_successful();
+    app.command("module:seed Blog")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Module [Blog] seeded.");
+
+    app.scope(async || {
+        assert!(laravel_app_modules::is_enabled("Blog"));
+        assert!(!laravel_app_modules::is_enabled("Shop"));
+        assert!(!laravel_app_modules::is_enabled("Forum"));
     })
     .await;
 }
@@ -422,7 +453,8 @@ async fn statuses_are_kept_in_the_php_package_s_file_format() {
     app.command("module:disable shop")
         .await
         .assert_successful()
-        .assert_error_output_contains("Module [Shop] disabled. It was enabled.");
+        .assert_error_output_contains("Module [Shop] disabled.")
+        .assert_error_output_contains("Restart the application");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         "{\n    \"Blog\": true,\n    \"Shop\": false,\n    \"Forum\": true\n}"
@@ -431,11 +463,17 @@ async fn statuses_are_kept_in_the_php_package_s_file_format() {
     app.command("module:enable Shop Wiki")
         .await
         .assert_successful()
-        .assert_error_output_contains("Module [Wiki] enabled. It was disabled.");
+        .assert_error_output_contains("Module [Wiki] enabled.");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         "{\n    \"Blog\": true,\n    \"Shop\": true,\n    \"Forum\": true,\n    \"Wiki\": true\n}"
     );
+
+    app.command("module:enable Blog")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Module [Blog] is enabled already.")
+        .assert_error_output_missing("Restart the application");
 
     app.command("module:enable Nope Missing")
         .await
@@ -597,6 +635,10 @@ async fn module_seed_runs_the_module_s_seeders(app: Application) {
         .await
         .assert_successful()
         .assert_error_output_contains("Module [Shop] has no seeder named `shop`.");
+    app.command("module:seed Blog --class=nope")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("Module [Blog] has no seeder named `package_nope`.");
 
     app.scope(async || {
         let titles: Vec<String> = laravel::db::table("posts").pluck("title").await.unwrap();
@@ -1036,6 +1078,21 @@ async fn module_delete_removes_the_module_and_its_wiring() {
             .with(compiled("Shop", "shop")),
     );
 
+    let requiring = application_in(
+        &root,
+        Modules::new()
+            .with(compiled("Blog", "blog").requires(["Shop"]))
+            .with(compiled("Shop", "shop")),
+    );
+    requiring
+        .command("module:delete Shop --force")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains(
+            "Module [Blog] requires [Shop], so [Shop] wasn't deleted. Delete both with `module:delete Blog Shop`",
+        );
+    assert!(root.join("modules/shop").exists());
+
     app.command("module:delete Blog")
         .expects_confirmation(
             "Delete the Blog module and every file in its directory?",
@@ -1043,7 +1100,8 @@ async fn module_delete_removes_the_module_and_its_wiring() {
         )
         .await
         .assert_successful()
-        .assert_error_output_contains("Module [Blog] was kept.");
+        .assert_error_output_contains("Module [Blog] was kept.")
+        .assert_error_output_missing("Build the application again");
     assert!(root.join("modules/blog").exists());
 
     app.command("module:delete Blog --force")
@@ -1064,6 +1122,13 @@ async fn module_delete_removes_the_module_and_its_wiring() {
         read(root.join("modules_statuses.json")),
         "{\n    \"Shop\": true\n}"
     );
+
+    // The running binary still has Blog until the application is built again, but its directory
+    // is gone, so the module can be made again.
+    app.command("module:make Blog --plain")
+        .await
+        .assert_successful();
+    assert!(root.join("modules/blog/Cargo.toml").is_file());
 
     let outside = application_in(
         &root,

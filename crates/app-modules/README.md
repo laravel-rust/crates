@@ -140,7 +140,7 @@ laravel module:make Blog
 
 ```text
 modules/blog/
-├── Cargo.toml              the package `blog`, using the workspace's laravel-rust
+├── Cargo.toml              the package `blog`, with serde, tracing and the workspace's laravel-rust
 ├── build.rs                rebuilds the crate when a file is added
 ├── src/
 │   ├── lib.rs              the module() function
@@ -231,20 +231,24 @@ The alias namespaces the module's views (`blog::index`), translations (`blog::me
 
 ### Routes
 
-A module has web routes, which run in the `web` middleware group, and API routes, which run in the `api` group under `/api`. Both go under the module's prefix, and run the module's middleware after the group's:
+A module has web routes, which run in the `web` middleware group, and API routes, which run in the `api` group under `/api`. Both go under the module's prefix, and run the module's middleware after the group's. Here the module's middleware is one made with `module:make-middleware EnsureBlogIsOpen Blog`:
 
 ```rust
 use laravel::auth::Authenticate;
 use laravel::prelude::*;
 use laravel_app_modules::Module;
 
+use crate::http::middleware::EnsureBlogIsOpen;
+
 pub fn web(route: &mut Router) {
-    route.get("/", index);                // GET /blog
-    route.get("/posts/{post}", show);     // GET /blog/posts/{post}
+    route.get("/", index);                    // GET /blog
+    route.middleware(Authenticate).group(|route| {
+        route.get("/posts/{post}", show);     // GET /blog/posts/{post}, signed in
+    });
 }
 
 pub fn api(route: &mut Router) {
-    route.get("/posts", index);           // GET /api/blog/posts
+    route.get("/posts", index);               // GET /api/blog/posts
 }
 
 pub async fn index() -> &'static str {
@@ -258,29 +262,44 @@ pub async fn show(Params(post): Params<i64>) -> String {
 pub fn module() -> Module {
     laravel_app_modules::module!("Blog")
         .prefix("/blog")
-        .middleware(Authenticate)
+        .middleware(EnsureBlogIsOpen)
         .web(web)
         .api(api)
 }
+# mod http {
+#     pub mod middleware {
+#         use laravel::http::{Middleware, Next, Request, Response};
+#
+#         pub struct EnsureBlogIsOpen;
+#
+#         impl Middleware for EnsureBlogIsOpen {
+#             async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+#                 Ok(next.run(request).await)
+#             }
+#         }
+#     }
+# }
 # fn main() {}
 ```
+
+The module's middleware runs on its web and API routes alike. `Authenticate` reads the session, which only web routes have, so it goes on a group of web routes, as above; an API route authenticates with a request guard, through `Authenticate::via`.
 
 Call `web` and `api` more than once to split routes across files. `module:make-route admin Blog` writes another route file. Link to a module's routes by their handlers, as everywhere in Laravel: `route!(blog::http::handlers::blog::index)?`. A disabled module has no routes, so its URLs answer `404`.
 
 ### Views
 
-`.views(laravel::embed!("resources/views"))` embeds the module's views in the binary and names them after the alias:
+`.views(laravel::embed!("resources/views"))` embeds the module's views in the binary and names them after the alias. The `index.html` that `module:make` writes greets a `name`:
 
 ```rust
 use laravel::prelude::*;
 use laravel::view::View;
 
 pub async fn index() -> View {
-    view("blog::index", data! { title => "The blog" })
+    view("blog::index", data! { name => "The blog" }) // Welcome to The blog
 }
 ```
 
-A view may extend the module's layout with `{% extends "blog::layouts.master" %}`. Your application overrides any module view with a file in `resources/views/vendor/blog/`, such as `resources/views/vendor/blog/index.html`. In debug builds, Laravel reads a module's views from its directory, so edits show without a rebuild.
+A view may extend the module's layout with `{% extends "blog::layouts.master" %}`, as `index.html` does. Your application overrides any module view with a file in `resources/views/vendor/blog/`, such as `resources/views/vendor/blog/index.html`. In debug builds, Laravel reads a module's views from its directory, so edits show without a rebuild.
 
 ### Translations
 
@@ -342,16 +361,16 @@ A module's config sections are read from the environment while the module is ena
 ```rust
 use laravel::config::Section;
 
-/// The Blog module's settings.
+/// The Blog module's settings, read from the environment while the module is enabled.
 #[derive(Debug, Clone, Section)]
 pub struct BlogConfig {
-    /// How many posts a page shows.
-    #[env("BLOG_POSTS_PER_PAGE", default = 15)]
-    pub posts_per_page: u32,
+    /// The module's name as visitors see it.
+    #[env("BLOG_NAME", default = "Blog")]
+    pub name: String,
 }
 ```
 
-Read it as any section: `Section<BlogConfig>` in a handler, or `laravel::config().section::<BlogConfig>()`. A disabled module's sections aren't set, so its required variables don't stop your application from starting; `laravel::config().get::<BlogConfig>()` returns `None` then. For a section that isn't derived, such as one of the framework's, pass a function to `Module::config`, which runs with the module's other config.
+Add a field for each setting, such as `#[env("BLOG_POSTS_PER_PAGE", default = 15)] pub posts_per_page: u32`. Read the section as any other: `Section<BlogConfig>` in a handler, as the module's `index` handler does, or `laravel::config().section::<BlogConfig>().name`. A disabled module's sections aren't set, so its required variables don't stop your application from starting; `laravel::config().get::<BlogConfig>()` returns `None` then. For a section that isn't derived, such as one of the framework's, pass a function to `Module::config`, which runs with the module's other config.
 
 ### Public files
 
@@ -365,7 +384,7 @@ In Rust, `laravel_app_modules::module_asset("Blog", "css/blog.css")` returns the
 
 ### Migrations
 
-A module's migrations are Laravel migrations in its `database/migrations` directory, registered with `.migrations(migrations())`. `laravel migrate` runs them with your application's, in filename order, while the module is enabled. `module:make-migration create_posts_table Blog` writes one.
+A module's migrations are Laravel migrations in its `database/migrations` directory, registered with `.migrations(migrations())`. `laravel migrate` runs them with your application's, in filename order, while the module is enabled. `module:make-migration create_comments_table Blog` writes one, and `module:make-model Post Blog --migration` writes a model with its migration.
 
 `module:migrate` runs one module's pending migrations and nothing else, and `module:migrate-status` shows which have run:
 
@@ -398,11 +417,11 @@ pub fn module() -> Module {
 # fn main() {}
 ```
 
-`module:migrate-rollback Blog` undoes the module's last batch, newest first, `module:migrate-reset Blog` undoes every migration of the module that ran, and `module:migrate-refresh Blog --seed` resets the module, migrates it again and seeds it. Each rollback runs in a transaction with the removal of its migration's row. When a migration to undo has no rollback, the command changes nothing and says which one. In production, undo a change with a new migration instead.
+A migration's name is its file name without `.rs`, as `module:migrate-status` shows it. `module:migrate-rollback Blog` undoes the module's last batch, newest first, `module:migrate-reset Blog` undoes every migration of the module that ran, and `module:migrate-refresh Blog --seed` resets the module, migrates it again and seeds it. Each rollback runs in a transaction with the removal of its migration's row. When a migration to undo has no rollback, the command changes nothing and says which one. In production, undo a change with a new migration instead.
 
 ### Seeders
 
-A module's `#[seeder]` functions are registered while the module is enabled. Seeder names are shared by the whole application, so a module's seeders start with its crate's name. `module:seed Blog` runs the seeder named after the module, `blog`, which `module:make` writes in `database/seeders/mod.rs`:
+A module's `#[seeder]` functions are registered while the module is enabled. Seeder names are shared by the whole application, so a module's seeders start with its crate's name. `module:seed Blog` runs the seeder named after the module, `blog`, which `module:make` writes in `database/seeders/mod.rs`. `module:make-seed posts Blog`, or `module:make-model Post Blog --seed`, writes another, `blog_posts`, in `database/seeders/posts.rs`, which `module:seed Blog --class=posts` runs alone. `mod.rs` exports it, so `blog` may call it:
 
 ```rust
 use laravel::db::seeder;
@@ -414,15 +433,13 @@ pub async fn blog() -> laravel::Result<()> {
 
     Ok(())
 }
-
-/// Seed posts. `module:seed Blog --class=posts` runs it alone.
-#[seeder]
-pub async fn blog_posts() -> laravel::Result<()> {
-    Ok(())
-}
+# #[seeder]
+# pub async fn blog_posts() -> laravel::Result<()> {
+#     Ok(())
+# }
 ```
 
-`module:make-seed posts Blog` writes `blog_posts`. `laravel db:seed blog` runs the same seeder, and your application's `database` seeder may call `blog::seeders::blog().await?`. `.seeder("blog_database")` names another seeder for `module:seed`.
+`laravel db:seed blog` runs the same seeder, and your application's `database` seeder may call `blog::seeders::blog().await?`. `.seeder("blog_database")` names another seeder for `module:seed`.
 
 ### Commands, listeners, services and schedules
 
@@ -456,19 +473,21 @@ After `module:disable Blog` and a restart, `blog:send-digest` is an unknown comm
 
 ### Service providers
 
-A module may add service providers, which run while the module is enabled, after the providers of modules with a lower priority:
+A module may add service providers, which run while the module is enabled, after the providers of modules with a lower priority. This one runs a middleware made with `module:make-middleware EnsureBlogIsOpen Blog` on every page of the application, not only the module's:
 
 ```rust
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 use laravel_app_modules::Module;
 
+use crate::http::middleware::EnsureBlogIsOpen;
+
 pub struct BlogServiceProvider;
 
 impl ServiceProvider for BlogServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.middleware().web(|web| {
-            // ...
+            web.append(EnsureBlogIsOpen);
         });
     }
 }
@@ -476,6 +495,19 @@ impl ServiceProvider for BlogServiceProvider {
 pub fn module() -> Module {
     laravel_app_modules::module!("Blog").provider(BlogServiceProvider)
 }
+# mod http {
+#     pub mod middleware {
+#         use laravel::http::{Middleware, Next, Request, Response};
+#
+#         pub struct EnsureBlogIsOpen;
+#
+#         impl Middleware for EnsureBlogIsOpen {
+#             async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+#                 Ok(next.run(request).await)
+#             }
+#         }
+#     }
+# }
 # fn main() {}
 ```
 
@@ -521,7 +553,7 @@ A module names the modules it needs with `.requires(["Users", "Billing"])`. When
 Module [Blog] requires [Users], which is disabled. Enable it with `module:enable Users`, or disable Blog with `module:disable Blog`.
 ```
 
-The commands that change and show statuses, `module:enable`, `module:disable`, `module:list`, `module:make` and the generators, still run, so that you can fix it. `module:enable` refuses to enable a module whose requirements stay disabled, and `module:disable` refuses to disable a module that an enabled module requires; pass both modules to change them together.
+The commands that change and show statuses, `module:enable`, `module:disable`, `module:list`, `module:make` and the generators, still run, so that you can fix it. `module:enable` refuses to enable a module whose requirements stay disabled, and `module:disable` refuses to disable a module that an enabled module requires; pass both modules to change them together. `module:delete` refuses to delete a module that another module requires, whether that one is enabled or not.
 
 To use another module's code, such as its models, a module also depends on its crate in its `Cargo.toml`: `users = { path = "../users" }`.
 
@@ -623,7 +655,7 @@ copies every stub to `stubs/modules` in your application. The generators read a 
 laravel module:delete Blog
 ```
 
-asks first, unless you pass `--force`, then removes the module from the workspace members, the application's dependencies and `src/modules.rs`, forgets its status, and deletes its directory. It only deletes modules in the modules directory. The module stays in the running binary until you build the application again.
+asks first, unless you pass `--force`, then removes the module from the workspace members, the application's dependencies and `src/modules.rs`, forgets its status, and deletes its directory. It only deletes modules in the modules directory, and keeps a module that another module requires. The module stays in the running binary until you build the application again.
 
 ### Finding modules in code
 
@@ -640,12 +672,11 @@ assert_eq!(blog.alias(), "blog");
 assert_eq!(blog.view("index"), "blog::index");
 
 let directory = laravel_app_modules::module_path("Blog")?; // the crate's directory
-let lang = directory.join("lang");
-
 let names: Vec<String> = laravel_app_modules::enabled()
     .iter()
     .map(|module| module.name().to_owned())
     .collect();
+tracing::info!(?names, blog = %directory.display(), "The modules that run");
 # Ok(())
 # }
 ```
@@ -666,7 +697,7 @@ A `ModuleInfo` has the module's `name`, `alias`, `description`, `keywords`, `pri
 | Command | What it does |
 | --- | --- |
 | `module:make <name>...` | Create modules |
-| `module:list` | List the modules, with `--only=enabled`, `--only=disabled`, `--only=priority`, `--direction` and `--json` |
+| `module:list` | List the modules, with `--only=enabled`, `--only=disabled`, `--only=priority` (the enabled ones, by priority), `--direction` and `--json` |
 | `module:enable <module>...` | Enable modules, or `--all` |
 | `module:disable <module>...` | Disable modules, or `--all` |
 | `module:delete <module>...` | Delete modules, after asking, unless `--force` |
@@ -685,26 +716,38 @@ The commands that take modules accept several names, or `--all`, and check every
 
 ## Testing your application
 
-Your application's tests run with its `modules_statuses.json`, so a test sees the modules your application runs. To test with other statuses, give the application another activator in `src/testing.rs`:
+Your application's tests run with its `modules_statuses.json`, so a test sees the modules your application runs. To test with other statuses, call `with_modules` again in the `configure` function of `src/testing.rs`, with another activator. A later call replaces the modules of an earlier one, here the call in `src/app.rs`:
 
 ```rust,no_run
 # mod modules { pub fn modules() -> laravel_app_modules::Modules { laravel_app_modules::modules![] } }
+# pub fn configure() -> laravel::foundation::ApplicationBuilder {
+#     laravel_app_modules::WithModules::with_modules(laravel::Application::configure(), modules::modules())
+# }
+# mod testing {
 use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
 use laravel_app_modules::{MemoryActivator, WithModules};
 
 pub fn create() -> Application {
-    Application::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_modules(crate::modules::modules().activator(MemoryActivator::new([("Blog", true), ("Shop", false)])))
-        .create()
+    configure().create()
 }
+
+pub fn configure() -> ApplicationBuilder {
+    crate::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        // ...
+        .with_modules(crate::modules::modules().activator(MemoryActivator::new([("Blog", true), ("Shop", false)])))
+}
+# }
 # fn main() {}
 ```
+
+`MemoryActivator::new` disables every module it isn't told about, so list the modules that the enabled ones require too.
 
 A module's own tests, in `modules/blog/tests`, run the module in an application of its own, which `module:make` writes in `tests/module.rs`. `MemoryActivator::all_enabled()` enables every module that it hasn't been told about:
 
 ```rust,no_run
-# mod blog { pub fn module() -> laravel_app_modules::Module { laravel_app_modules::Module::new("Blog").api(|route| { route.get("/", async || "Blog"); }) } }
+# mod blog { pub fn module() -> laravel_app_modules::Module { laravel_app_modules::Module::new("Blog").prefix("/blog").api(|route| { route.get("/", async || "Blog"); }) } }
 use laravel::testing::prelude::*;
 use laravel_app_modules::{MemoryActivator, WithModules};
 
@@ -719,14 +762,14 @@ fn create() -> Application {
 
 #[laravel::test(app = create)]
 async fn the_module_answers_its_api_route(app: Application) {
-    app.get("/api").await.assert_ok().assert_see("Blog");
+    app.get("/api/blog").await.assert_ok().assert_see("Blog");
 
     assert!(laravel_app_modules::is_enabled("Blog"));
 }
 # fn main() {}
 ```
 
-Run them with `cargo test -p blog`.
+Run them with `cargo test -p blog`. A module that requires others needs them in its test application too: add them to its `[dev-dependencies]`, such as `users = { path = "../users" }`, and to the list, as `modules![blog, users]`.
 
 ## Coming from the PHP package
 

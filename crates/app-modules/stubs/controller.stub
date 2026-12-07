@@ -1,4 +1,4 @@
-//! The $TITLE$ pages of the $MODULE$ module.
+//! The $TITLE$ pages of the $MODULE$ module. The paths below are under the module's prefix.
 
 use laravel::prelude::*;
 
@@ -14,7 +14,7 @@ pub async fn create() -> &'static str {
 
 /// `POST /$KEBAB$`: store a new one.
 pub async fn store() -> Redirect {
-    Redirect::to("/$KEBAB$")
+    redirect!(index)
 }
 
 /// `GET /$KEBAB$/{id}`: one of them.
@@ -29,10 +29,10 @@ pub async fn edit(Params(id): Params<i64>) -> String {
 
 /// `PUT /$KEBAB$/{id}`: change one.
 pub async fn update(Params(id): Params<i64>) -> Redirect {
-    Redirect::to(format!("/$KEBAB$/{id}"))
+    redirect!(show, id)
 }
 
 /// `DELETE /$KEBAB$/{id}`: delete one.
 pub async fn destroy(Params(_id): Params<i64>) -> Redirect {
-    Redirect::to("/$KEBAB$")
+    redirect!(index)
 }

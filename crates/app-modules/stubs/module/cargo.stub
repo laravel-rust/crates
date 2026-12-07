@@ -9,3 +9,4 @@ description = "The $MODULE$ module"
 laravel-rust = { workspace = true }
 laravel-app-modules = { workspace = true }
 serde = { version = "1", features = ["derive"] }
+tracing = "0.1"

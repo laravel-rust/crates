@@ -1,6 +1,7 @@
 //! `module:make`: a new module crate, wired into the application.
 
 use std::fs;
+use std::path::Path;
 
 use laravel::console::{Console, command};
 
@@ -125,9 +126,14 @@ pub(crate) fn make_module(
     )))?;
     let mut manifest = Manifest::parse(&manifest_text)?;
 
+    // A module the running binary knows counts while its directory is there: after
+    // `module:delete`, the binary keeps it until the application is built again.
     let ours = manifest.depends_on_path(&names.kebab, &member)
         || directory.exists()
-        || setup.registry.find(&names.studly).is_some();
+        || setup
+            .registry
+            .find(&names.studly)
+            .is_some_and(|info| info.path().is_none_or(Path::exists));
     if ours && !force {
         return Err(Error::ModuleExists(names.studly));
     }

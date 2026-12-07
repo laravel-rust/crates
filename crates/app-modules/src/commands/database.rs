@@ -539,11 +539,18 @@ async fn seed_module(
         .iter()
         .find_map(|name| seeders.find(Some(name)).ok())
     else {
-        console.warn(format!(
+        let message = format!(
             "Module [{}] has no seeder named `{}`.",
             info.name(),
             candidates[0]
-        ));
+        );
+        // A module without its own seeder has nothing to seed, but a seeder asked for by name
+        // must exist.
+        if class.is_some() {
+            console.error(message);
+            return Ok(1);
+        }
+        console.warn(message);
         return Ok(0);
     };
 

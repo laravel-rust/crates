@@ -1,6 +1,6 @@
 [package]
 name = "laravel-app-modules"
-version = "0.1.0"
+version = "0.1.1"
 description = "Modules for Laravel Rust applications: crates in the application's workspace, each with its own routes, views, translations, config, migrations, seeders, commands and listeners, enabled or disabled without recompiling, with module:* commands and generators"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "modules", "modular", "scaffolding"]
