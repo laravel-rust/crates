@@ -14,6 +14,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-composite-relations`](crates/composite-relations) | Relations on keys of more than one column: has-one, has-many and belongs-to with eager loading in one query, existence filters, counts, and writes that set every key column |
 | [`laravel-cookie-consent`](crates/cookie-consent) | Cookie banner: one include in your layout, the answer stored in an encrypted cookie and available to views and handlers |
 | [`laravel-deep-relations`](crates/deep-relations) | Relations through any number of tables: has-many-deep, has-one-deep and belongs-to-through, with eager loading in one query, pivots and polymorphic steps |
+| [`laravel-dusk`](crates/dusk) | Browser tests: your application served on a real port inside the test and Chrome driven over the DevTools Protocol, with Dusk's steps, waits and assertions, pages, components, `login_as` and failure screenshots |
 | [`laravel-dynamodb`](crates/dynamodb) | DynamoDB models: keys, a query builder that chooses Get, Query or Scan, conditional writes, counters, batches and paging, with requests signed for AWS and an in-memory fake |
 | [`laravel-heroicons`](crates/heroicons) | Heroicons for views: all 1,288 icons embedded |
 | [`laravel-html`](crates/html) | Painless HTML: a fluent element builder, and form fields that fill themselves in from old input, a model or a starting value, in Rust and in templates |
