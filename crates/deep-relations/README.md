@@ -67,7 +67,7 @@ This one crate is the counterpart of two PHP packages by Jonas Staudenmeir, [sta
 
 ## Requirements
 
-- Laravel Rust 0.2, with one of its database drivers
+- Laravel Rust 0.2, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
 - Rust 1.99 or later
 - SQLite, PostgreSQL or MySQL. The crate is tested on SQLite (as SQLx bundles it), PostgreSQL 16 and MySQL 8.0. MariaDB isn't tested.
 
@@ -77,6 +77,20 @@ Add the crate to your application:
 
 ```shell
 cargo add laravel-deep-relations
+```
+
+The crate uses your application's database driver and doesn't choose one. If `laravel-rust` in your `Cargo.toml` has none of the three features yet, enable the one for your database:
+
+```shell
+cargo add laravel-rust --features database-sqlite
+```
+
+Without a driver, the build stops inside `laravel-rust-database` with errors such as ``non-exhaustive patterns: type `&AnyConnection` is non-empty``.
+
+The example in [Join table and intermediate columns](#join-table-and-intermediate-columns) derives `serde::Serialize` for a struct of its own, so that the struct can go in a response. That takes `serde` with its `derive` feature:
+
+```shell
+cargo add serde --features derive
 ```
 
 There is no service provider to register. A deep relation is a function on your model that returns a [`HasManyDeep`], a [`HasOneDeep`] or a [`BelongsToThrough`], and the crate's queries run on your application's database connections.
@@ -329,7 +343,8 @@ use laravel_deep_relations::{HasManyDeep, HasOneDeep, Pivot};
 #     HasManyDeep::new("permissions").belongs_to_many::<Role>(Pivot::new()).has_many(Permission::role_id)
 # } }
 impl Comment {
-    pub fn country() -> HasOneDeep<Comment, Country> {
+    /// The country that `Comment::country` above reaches, from `Country::comments` turned around.
+    pub fn post_author_country() -> HasOneDeep<Comment, Country> {
         Country::comments().reverse("country")
     }
 }
@@ -682,7 +697,7 @@ Laravel Rust's ORM declares relations through `#[model]` fields, and offers no w
 
 ## Testing your application
 
-Deep relations are queries, so test them as you test your other queries, in tests that [`refresh_database`](https://laravel.com/rust/docs/testing). A test can also count the statements a page or a load sends with `db::listen`, to keep an N+1 from coming back. This test makes its own tables in SQLite, so that it runs as it is; yours would get them from your migrations:
+Deep relations are queries, so test them as you test your other queries, in tests that [`refresh_database`](https://laravel.com/rust/docs/testing). A test can also count the statements a page or a load sends with `db::listen`, to keep an N+1 from coming back. This test makes its own tables in SQLite, so that it runs as it is, in a file such as `tests/deep_relations.rs`; yours would get them from your migrations. It needs the `database-sqlite` feature of `laravel-rust`; with only another driver, set `DB_CONNECTION` and `DATABASE_URL` in `app()` to a test database of yours instead:
 
 ```rust,test_harness
 use std::sync::Arc;

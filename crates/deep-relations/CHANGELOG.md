@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1
+
+Fixes in the README, from installing 0.1.0 from crates.io into a new application and following it:
+
+- Requirements and Installation name the database driver features of `laravel-rust`. With `cargo add laravel-rust` alone, the build failed inside `laravel-rust-database`.
+- Installation says that the examples that derive `serde::Serialize` need `serde` with its `derive` feature.
+- The example in Reversing a relation is `Comment::post_author_country`, so that it no longer has the name of the `Comment::country` in Belongs to through, and the two compile in one application.
+- Testing your application says that its test needs the `database-sqlite` feature, and where the file goes.
+
 ## 0.1.0
 
 - `HasManyDeep` and `HasOneDeep`: relations through any number of tables, with `has_many`, `has_one`, `belongs_to`, `belongs_to_many`, `morph_many`, `morph_one`, `morph_to`, `morph_to_many` and `morphed_by_many` steps, typed columns as keys, custom keys, keys of more than one column, table aliases, and conditions and an ordering in the definition.

@@ -1,6 +1,6 @@
 [package]
 name = "laravel-deep-relations"
-version = "0.1.0"
+version = "0.1.1"
 description = "Deep relations for Laravel Rust models: has-many-deep and has-one-deep through any number of tables, and belongs-to-through, with eager loading and existence queries"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "orm", "relations", "database"]
