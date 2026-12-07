@@ -1,0 +1,35 @@
+use std::ops::Deref;
+
+$IMPORTS$
+/// The $PLURAL_WORDS$, read and written through the `$MODEL$` model.
+#[derive(Debug, Clone)]
+pub struct $CLASS$RepositoryEloquent {
+    repository: Repository<$MODEL$>,
+}
+
+impl $CLASS$RepositoryEloquent {
+    /// The repository: the fields a request may search, and the criteria every read applies.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            repository: Repository::new()
+$DEFINITION$                .push_criteria(RequestCriteria::new()),
+        }
+    }
+}
+
+impl Default for $CLASS$RepositoryEloquent {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Deref for $CLASS$RepositoryEloquent {
+    type Target = Repository<$MODEL$>;
+
+    fn deref(&self) -> &Repository<$MODEL$> {
+        &self.repository
+    }
+}
+
+impl $CLASS$Repository for $CLASS$RepositoryEloquent {}

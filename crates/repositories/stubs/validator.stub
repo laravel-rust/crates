@@ -1,0 +1,17 @@
+$IMPORTS$
+use laravel_repositories::{Action, Validator};
+
+use $MODEL_PATH$;
+
+/// The rules a $WORDS$ must pass to be created or updated.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct $CLASS$Validator;
+
+impl Validator<$MODEL$> for $CLASS$Validator {
+    fn rules(&self, action: Action<'_, $MODEL$>) -> Rules {
+        match action {
+            Action::Create => $CREATE_RULES$,
+            Action::Update($ID$) => $UPDATE_RULES$,
+        }
+    }
+}

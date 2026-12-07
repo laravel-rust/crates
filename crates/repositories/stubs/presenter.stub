@@ -1,0 +1,16 @@
+use laravel_repositories::FractalPresenter;
+
+use $MODEL_PATH$;
+use $TRANSFORMER_PATH$;
+
+/// Presents $PLURAL_WORDS$ with `$CLASS$Transformer`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct $CLASS$Presenter;
+
+impl FractalPresenter<$MODEL$> for $CLASS$Presenter {
+    type Transformer = $CLASS$Transformer;
+
+    fn transformer(&self) -> $CLASS$Transformer {
+        $CLASS$Transformer
+    }
+}

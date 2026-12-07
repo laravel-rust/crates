@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to `laravel-repositories` are documented here.
+
+## 0.1.0
+
+- `Repository<M>`: searchable fields with their conditions, including fields of related models, declared relations, a validator, a presenter, cache settings and criteria. Its methods return changed copies, so one repository can serve every request.
+- Reads: `all`, `get`, `first`, `limit`, `paginate`, `simple_paginate`, `find`, `find_by_field`, `find_where` with typed conditions, `find_where_in`, `find_where_not_in`, `find_where_between`, `count`, `count_where` and `pluck`, with `with`, `with_eager`, `with_count`, `has`, `where_has`, `order_by`, `take` and `scope_query`.
+- Writes through the model, with its hooks and events: `create`, `update`, `update_or_create`, `first_or_create`, `first_or_new`, `delete`, `delete_where`, `sync` and `sync_without_detaching`.
+- Criteria: the `Criterion` trait, closures as criteria, `push_criteria`, `pop_criteria`, `get_criteria`, `skip_criteria`, `reset_criteria` and `get_by_criteria`.
+- `RequestCriteria` with the PHP package's parameters: `search`, `searchFields`, `searchJoin`, `filter`, `orderBy` (with joins such as `author|name`), `sortedBy`, `with` and `withCount`. It accepts only what the repository declares, binds every value, and answers bad input with a `422`.
+- Cached reads in any cache store, cleared by the repository's writes, with `REPOSITORY_CACHE_*` settings, `cache_only`, `cache_except`, `cache_minutes`, `skip_cache` and `?skipCache=true`.
+- Validators with create and update rules from the framework's validation, which answer a failed write with a `422`.
+- Presenters and transformers: the `data` and `meta.pagination` envelope, includes from `?include=`, the `array` serializer, `ModelPresenter` and `Transformable`, `skip_presenter`, and `filter`, `visible` and `hidden` without a presenter.
+- The `RepositoryEntityCreating`, `Created`, `Updating`, `Updated`, `Deleting` and `Deleted` events.
+- The `make:entity`, `make:repository`, `make:bindings`, `make:criteria`, `make:validator`, `make:presenter`, `make:transformer`, `make:rest-controller` and `repository:stubs` commands, with stubs you can replace.
+- `sometimes::serialize`, which serializes the framework's `Sometimes` fields of an input.
+- Tested on SQLite.

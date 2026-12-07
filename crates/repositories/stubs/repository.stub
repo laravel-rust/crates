@@ -1,0 +1,9 @@
+use std::ops::Deref;
+
+use laravel_repositories::Repository;
+
+use $MODEL_PATH$;
+
+/// The repository of $PLURAL_WORDS$. Handlers ask the container for it as
+/// `Inject<dyn $CLASS$Repository>`, and get every method of `Repository<$MODEL$>` through it.
+pub trait $CLASS$Repository: Deref<Target = Repository<$MODEL$>> + Send + Sync {}

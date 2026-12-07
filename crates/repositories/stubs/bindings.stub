@@ -1,0 +1,5 @@
+//! The repositories in the container: each trait bound to its implementation, which Laravel
+//! finds by the attribute. A handler asks for one as `Inject<dyn PostRepository>`.
+//!
+//! A repository never changes: its methods return changed copies. So one instance serves every
+//! request, and each binding is a singleton.

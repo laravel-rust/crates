@@ -1,0 +1,13 @@
+use laravel::db::Builder;
+use laravel::model::Model;
+use laravel_repositories::{Criterion, Repository};
+
+/// A change to the query of a repository's reads.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct $CLASS$;
+
+impl<M: Model> Criterion<M> for $CLASS$ {
+    fn apply(&self, query: Builder<M>, _repository: &Repository<M>) -> laravel::Result<Builder<M>> {
+        Ok(query)
+    }
+}

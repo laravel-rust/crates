@@ -1,0 +1,85 @@
+//! The handlers of $PLURAL_WORDS$, which serve `$CLASS$Repository` as a JSON API.
+//!
+//! Add their routes to `src/routes/api.rs`:
+//!
+//! ```text
+//! route.get("/$ROUTE$", $MODULE$::index);
+//! route.post("/$ROUTE$", $MODULE$::store);
+//! route.get("/$ROUTE$/{id}", $MODULE$::show);
+//! route.put("/$ROUTE$/{id}", $MODULE$::update);
+//! route.delete("/$ROUTE$/{id}", $MODULE$::destroy);
+//! ```
+
+$IMPORTS$
+use $MODEL_PATH$;
+use $REPOSITORY_PATH$;
+
+type Key = <$MODEL$ as Model>::Key;
+
+/// The input of a new $WORDS$.
+#[laravel::input(fills = $MODEL$)]
+#[validate(anyone)]
+#[derive(Serialize)]
+pub struct $CLASS$CreateRequest {
+$CREATE_FIELDS$}
+
+/// The input of a $WORDS$'s update.
+#[laravel::input(fills = $MODEL$)]
+#[validate(anyone)]
+#[derive(Serialize)]
+pub struct $CLASS$UpdateRequest {
+$UPDATE_FIELDS$}
+
+/// Lists the $PLURAL_WORDS$ a page at a time, as the query string searches, sorts and filters them.
+pub async fn index(repository: Inject<dyn $CLASS$Repository>) -> laravel::Result<Json<Value>> {
+    let page = repository.paginate(None).await?;
+
+    Ok(Json(repository.present(&page)?))
+}
+
+/// Stores a new $WORDS$.
+pub async fn store(
+    repository: Inject<dyn $CLASS$Repository>,
+    Valid(input): Valid<$CLASS$CreateRequest>,
+) -> laravel::Result<(StatusCode, Json<Value>)> {
+    let $SNAKE$ = repository.create(input).await?;
+
+    Ok((StatusCode::CREATED, Json(with_message("$HUMAN$ created.", repository.present(&$SNAKE$)?))))
+}
+
+/// Shows one $WORDS$.
+pub async fn show(repository: Inject<dyn $CLASS$Repository>, Params(id): Params<Key>) -> laravel::Result<Json<Value>> {
+    let $SNAKE$ = repository.find(id).await?;
+
+    Ok(Json(repository.present(&$SNAKE$)?))
+}
+
+/// Updates a $WORDS$.
+pub async fn update(
+    repository: Inject<dyn $CLASS$Repository>,
+    Params(id): Params<Key>,
+    Valid(input): Valid<$CLASS$UpdateRequest>,
+) -> laravel::Result<Json<Value>> {
+    let $SNAKE$ = repository.update(input, id).await?;
+
+    Ok(Json(with_message("$HUMAN$ updated.", repository.present(&$SNAKE$)?)))
+}
+
+/// Deletes a $WORDS$.
+pub async fn destroy(repository: Inject<dyn $CLASS$Repository>, Params(id): Params<Key>) -> laravel::Result<Json<Value>> {
+    repository.delete(id).await?;
+
+    Ok(Json(json!({ "message": "$HUMAN$ deleted.", "deleted": true })))
+}
+
+/// The presented $WORDS$ under `data`, with a message beside it. A presenter's item already
+/// has its `data`; a $WORDS$ without one is put under it.
+fn with_message(message: &str, presented: Value) -> Value {
+    match presented {
+        Value::Object(mut object) if object.contains_key("data") => {
+            object.insert("message".to_owned(), message.into());
+            Value::Object(object)
+        }
+        presented => json!({ "message": message, "data": presented }),
+    }
+}

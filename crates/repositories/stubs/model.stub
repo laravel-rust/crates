@@ -1,0 +1,9 @@
+$IMPORTS$
+/// A $WORDS$, a row of the `$TABLE$` table.
+#[model]
+#[derive(serde::Deserialize)]
+pub struct $CLASS$ {
+    pub id: i64,
+$FIELDS$    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}

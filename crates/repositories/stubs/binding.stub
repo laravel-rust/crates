@@ -1,0 +1,6 @@
+
+/// Binds `$REPOSITORY$` to `$ELOQUENT$`.
+#[laravel::container::singleton(as = dyn $REPOSITORY_PATH$)]
+async fn $SNAKE$_repository() -> laravel::Result<$ELOQUENT_PATH$> {
+    Ok($ELOQUENT_PATH$::new())
+}

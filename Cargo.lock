@@ -2338,6 +2338,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-repositories"
+version = "0.1.0"
+dependencies = [
+ "heck",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "laravel-rollbar"
 version = "0.1.0"
 dependencies = [

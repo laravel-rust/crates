@@ -1,0 +1,13 @@
+use laravel_repositories::Transformer;
+$IMPORTS$
+use $MODEL_PATH$;
+
+/// Turns a $WORDS$ into the JSON of the API.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct $CLASS$Transformer;
+
+impl Transformer<$MODEL$> for $CLASS$Transformer {
+    fn transform(&self, $SNAKE$: &$MODEL$) -> Value {
+$BODY$
+    }
+}
