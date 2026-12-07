@@ -1,0 +1,12 @@
+//! The `$NAME$` email.
+
+use laravel::mail::Mailable;
+
+/// An email of the $MODULE$ module, rendered from `$VIEW$`:
+/// `laravel::mail::to("taylor@example.com").send($NAME$ { name: "Taylor".into() }).await?`.
+#[derive(Mailable)]
+#[mail(subject = "$TITLE$", view = "$VIEW$")]
+pub struct $NAME$ {
+    /// The name of the person the email is for.
+    pub name: String,
+}

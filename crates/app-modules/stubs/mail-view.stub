@@ -1,0 +1,3 @@
+<p>Hello {{ name }},</p>
+
+<p>This is the $TITLE$ email of the $MODULE$ module.</p>

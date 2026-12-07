@@ -1,0 +1,9 @@
+//! The `$FUNCTION$` seeder.
+
+use laravel::db::seeder;
+
+/// Seed $TITLE$ for the $MODULE$ module.
+#[seeder]
+pub async fn $FUNCTION$() -> laravel::Result<()> {
+    Ok(())
+}

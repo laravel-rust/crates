@@ -1,0 +1,4 @@
+/* The $MODULE$ module's styles, served at /vendor/$MODULE_LOWER$/css/$MODULE_KEBAB$.css. */
+body {
+    font-family: system-ui, sans-serif;
+}

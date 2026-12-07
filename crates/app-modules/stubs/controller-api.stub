@@ -1,0 +1,36 @@
+//! The $TITLE$ API of the $MODULE$ module.
+
+use laravel::prelude::*;
+use serde::Serialize;
+
+/// What the $TITLE$ API returns for one item.
+#[derive(Debug, Serialize)]
+pub struct Item {
+    /// The item's ID.
+    pub id: i64,
+}
+
+/// `GET /api/$KEBAB$`: the list.
+pub async fn index() -> Json<Vec<Item>> {
+    Json(Vec::new())
+}
+
+/// `POST /api/$KEBAB$`: store a new one.
+pub async fn store() -> (StatusCode, Json<Item>) {
+    (StatusCode::CREATED, Json(Item { id: 1 }))
+}
+
+/// `GET /api/$KEBAB$/{id}`: one of them.
+pub async fn show(Params(id): Params<i64>) -> Json<Item> {
+    Json(Item { id })
+}
+
+/// `PUT /api/$KEBAB$/{id}`: change one.
+pub async fn update(Params(id): Params<i64>) -> Json<Item> {
+    Json(Item { id })
+}
+
+/// `DELETE /api/$KEBAB$/{id}`: delete one.
+pub async fn destroy(Params(_id): Params<i64>) -> StatusCode {
+    StatusCode::NO_CONTENT
+}

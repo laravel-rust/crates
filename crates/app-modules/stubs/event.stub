@@ -1,0 +1,7 @@
+//! The `$NAME$` event.
+
+use laravel::event::Event;
+
+/// Something the $MODULE$ module did: `$NAME$ {}.dispatch().await?` tells its listeners.
+#[derive(Event)]
+pub struct $NAME$ {}

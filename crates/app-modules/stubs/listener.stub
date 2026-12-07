@@ -1,0 +1,11 @@
+//! The `$FUNCTION$` listener.
+
+use laravel::event::{Event, listener};
+
+use $EVENT$;
+
+/// Runs when `$EVENT_NAME$` is dispatched, while the $MODULE$ module is enabled.
+#[listener]
+pub async fn $FUNCTION$(_event: Event<$EVENT_NAME$>) -> laravel::Result<()> {
+    Ok(())
+}

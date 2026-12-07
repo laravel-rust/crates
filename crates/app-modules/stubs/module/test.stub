@@ -1,0 +1,20 @@
+//! The $MODULE$ module, in an application of its own.
+
+use laravel::testing::prelude::*;
+use laravel_app_modules::{MemoryActivator, WithModules};
+
+fn create() -> Application {
+    let modules = laravel_app_modules::modules![$MODULE_SNAKE$];
+
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_modules(modules.activator(MemoryActivator::all_enabled()))
+        .create()
+}
+
+#[laravel::test(app = create)]
+async fn the_module_answers_its_api_route(app: Application) {
+    let response = app.get("/api/$MODULE_KEBAB$").await;
+
+    response.assert_ok().assert_see("$MODULE$");
+}

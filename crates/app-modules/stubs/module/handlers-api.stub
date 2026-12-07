@@ -1,0 +1,24 @@
+//! The $MODULE$ module's API.
+
+use laravel::config::Section;
+use laravel::prelude::*;
+use serde::Serialize;
+
+use crate::config::$MODULE$Config;
+
+/// What `GET /api/$MODULE_KEBAB$` returns.
+#[derive(Debug, Serialize)]
+pub struct About {
+    /// The module's name.
+    pub module: &'static str,
+    /// The module's name as visitors see it.
+    pub name: String,
+}
+
+/// `GET /api/$MODULE_KEBAB$`: the module's name, as JSON.
+pub async fn show(config: Section<$MODULE$Config>) -> Json<About> {
+    Json(About {
+        module: "$MODULE$",
+        name: config.name.clone(),
+    })
+}

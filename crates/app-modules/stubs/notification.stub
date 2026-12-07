@@ -1,0 +1,21 @@
+//! The `$NAME$` notification.
+
+use laravel::mail::{Mailable, Message};
+use laravel::notification::{Mail, Notification, ReceivesMail, ToMail};
+
+/// A notification of the $MODULE$ module, sent by email to any notifiable that has an address:
+/// `laravel::notification::to(&user).send($NAME$).await?`.
+#[derive(Debug, Clone)]
+pub struct $NAME$;
+
+impl<N: ReceivesMail + Send + Sync + 'static> Notification<N> for $NAME$ {
+    type Channels = Mail;
+}
+
+impl<N: ReceivesMail> ToMail<N> for $NAME$ {
+    fn mail(&self, _notifiable: &N) -> laravel::Result<impl Mailable> {
+        Ok(Message::new()
+            .subject("$TITLE$")
+            .text("The $MODULE$ module has news for you."))
+    }
+}

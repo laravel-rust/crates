@@ -1,0 +1,10 @@
+//! The `$NAME$` resource.
+
+use serde::Serialize;
+
+/// How the $MODULE$ module's API shows one record. Build it from a model and return it in `Json`.
+#[derive(Debug, Clone, Serialize)]
+pub struct $NAME$ {
+    /// The record's ID.
+    pub id: i64,
+}

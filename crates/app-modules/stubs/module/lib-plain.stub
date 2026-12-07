@@ -1,0 +1,12 @@
+//! The $MODULE$ module.
+
+use laravel_app_modules::Module;
+
+/// The $MODULE$ module: its name, its place in the boot order, and what it adds to the
+/// application while it's enabled.
+pub fn module() -> Module {
+    laravel_app_modules::module!("$MODULE$")
+        .alias("$MODULE_LOWER$")
+        .description("")
+        .priority(0)
+}

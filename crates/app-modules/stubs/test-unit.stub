@@ -1,0 +1,6 @@
+//! $TITLE$.
+
+#[test]
+fn the_module_is_named_$MODULE_SNAKE$() {
+    assert_eq!($MODULE_SNAKE$::module().name(), "$MODULE$");
+}

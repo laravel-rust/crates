@@ -1,0 +1,4 @@
+{
+    "welcome": "Welcome to :name",
+    "posts": "{0} No posts yet|{1} One post|[2,*] :count posts"
+}

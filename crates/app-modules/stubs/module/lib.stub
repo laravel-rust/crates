@@ -1,0 +1,29 @@
+//! The $MODULE$ module.
+
+pub mod config;
+pub mod http;
+pub mod provider;
+pub mod routes;
+#[path = "../database/seeders/mod.rs"]
+pub mod seeders;
+
+use laravel_app_modules::Module;
+
+laravel::db::migrations!(fn migrations = "database/migrations");
+
+/// The $MODULE$ module: its name, its place in the boot order, and what it adds to the
+/// application while it's enabled.
+pub fn module() -> Module {
+    laravel_app_modules::module!("$MODULE$")
+        .alias("$MODULE_LOWER$")
+        .description("")
+        .priority(0)
+        .prefix("/$MODULE_KEBAB$")
+        .web(routes::web::routes)
+        .api(routes::api::routes)
+        .views(laravel::embed!("resources/views"))
+        .translations(laravel::embed!("lang"))
+        .assets(laravel::embed!("public"))
+        .migrations(migrations())
+        .provider(provider::$MODULE$ServiceProvider)
+}

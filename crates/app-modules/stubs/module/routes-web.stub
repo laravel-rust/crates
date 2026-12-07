@@ -1,0 +1,11 @@
+//! The $MODULE$ module's web routes. They run in the `web` middleware group, under
+//! `/$MODULE_KEBAB$`.
+
+use laravel::prelude::*;
+
+use crate::http::handlers::$MODULE_SNAKE$;
+
+/// The module's web routes.
+pub fn routes(route: &mut Router) {
+    route.get("/", $MODULE_SNAKE$::index);
+}

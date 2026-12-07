@@ -1,0 +1,7 @@
+{% extends "blog::layouts.master" %}
+
+{% block content %}
+<h1>{{ __("blog::messages.welcome", name=title) }}</h1>
+<p>{{ trans_choice("blog::messages.posts", count) }}</p>
+{% if module_enabled("Shop") %}<a href="/shop">Shop</a>{% endif %}
+{% endblock %}

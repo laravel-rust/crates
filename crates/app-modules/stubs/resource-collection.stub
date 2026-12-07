@@ -1,0 +1,10 @@
+//! The `$NAME$` resource collection.
+
+use serde::Serialize;
+
+/// How the $MODULE$ module's API shows a list of records, under `data`.
+#[derive(Debug, Clone, Serialize)]
+pub struct $NAME$<T: Serialize> {
+    /// The records.
+    pub data: Vec<T>,
+}

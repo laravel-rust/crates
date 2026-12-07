@@ -1,0 +1,13 @@
+//! The `$NAME$` service provider.
+
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+
+/// Registers what the $MODULE$ module needs beyond its routes, views and migrations, such as
+/// services and middleware. It runs only while the module is enabled.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct $NAME$;
+
+impl ServiceProvider for $NAME$ {
+    fn register(&self, _app: &mut Registrar) {}
+}

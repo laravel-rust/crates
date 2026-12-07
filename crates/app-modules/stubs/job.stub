@@ -1,0 +1,14 @@
+//! The `$NAME$` job.
+
+use laravel::queue::{Queueable, job};
+
+/// A job of the $MODULE$ module: `$NAME$ {}.dispatch().await?` queues it.
+#[derive(Queueable)]
+pub struct $NAME$ {}
+
+#[job]
+impl $NAME$ {
+    async fn handle(self) -> laravel::Result<()> {
+        Ok(())
+    }
+}

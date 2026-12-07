@@ -1,0 +1,14 @@
+//! The `$NAME$` middleware.
+
+use laravel::http::{Middleware, Next, Request, Response};
+
+/// Runs around the handlers of the routes it's attached to, such as all of the module's with
+/// `.middleware($NAME$)` in `src/lib.rs`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct $NAME$;
+
+impl Middleware for $NAME$ {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        Ok(next.run(request).await)
+    }
+}

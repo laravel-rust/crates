@@ -1,0 +1,9 @@
+//! The $MODULE$ module's `$SNAKE$` routes. Add them to the module in `src/lib.rs` with
+//! `.web(routes::$SNAKE$::routes)` or `.api(routes::$SNAKE$::routes)`.
+
+use laravel::prelude::*;
+
+/// The routes.
+pub fn routes(route: &mut Router) {
+    route.get("/$KEBAB$", async || "$TITLE$");
+}

@@ -1,0 +1,5 @@
+//! Makes Cargo rebuild the $MODULE$ module when a file is added to one of its directories.
+
+fn main() {
+$WATCHED$
+}

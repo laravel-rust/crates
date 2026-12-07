@@ -1,0 +1,38 @@
+//! The $TITLE$ pages of the $MODULE$ module.
+
+use laravel::prelude::*;
+
+/// `GET /$KEBAB$`: the list.
+pub async fn index() -> &'static str {
+    "$TITLE$"
+}
+
+/// `GET /$KEBAB$/create`: the form for a new one.
+pub async fn create() -> &'static str {
+    "New"
+}
+
+/// `POST /$KEBAB$`: store a new one.
+pub async fn store() -> Redirect {
+    Redirect::to("/$KEBAB$")
+}
+
+/// `GET /$KEBAB$/{id}`: one of them.
+pub async fn show(Params(id): Params<i64>) -> String {
+    format!("$TITLE$ {id}")
+}
+
+/// `GET /$KEBAB$/{id}/edit`: the form for changing one.
+pub async fn edit(Params(id): Params<i64>) -> String {
+    format!("Edit {id}")
+}
+
+/// `PUT /$KEBAB$/{id}`: change one.
+pub async fn update(Params(id): Params<i64>) -> Redirect {
+    Redirect::to(format!("/$KEBAB$/{id}"))
+}
+
+/// `DELETE /$KEBAB$/{id}`: delete one.
+pub async fn destroy(Params(_id): Params<i64>) -> Redirect {
+    Redirect::to("/$KEBAB$")
+}

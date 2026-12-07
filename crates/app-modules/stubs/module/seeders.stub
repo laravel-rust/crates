@@ -1,0 +1,10 @@
+//! The $MODULE$ module's seeders. `laravel module:seed $MODULE$` runs `$MODULE_SNAKE$`, which may
+//! call the module's other seeders.
+
+use laravel::db::seeder;
+
+/// Seed the $MODULE$ module's tables.
+#[seeder]
+pub async fn $MODULE_SNAKE$() -> laravel::Result<()> {
+    Ok(())
+}

@@ -1,0 +1,10 @@
+//! The `$NAME$` policy.
+
+use laravel::auth::policy;
+
+/// Who may do what. Add an ability for each action, taking the user first:
+/// `pub fn update(user: &User, post: &Post) -> bool`.
+pub struct $NAME$;
+
+#[policy]
+impl $NAME$ {}

@@ -1,0 +1,30 @@
+//! The $MODULE$ module's pages.
+
+use laravel::config::Section;
+use laravel::prelude::*;
+use laravel::view::View;
+use serde::Serialize;
+
+use crate::config::$MODULE$Config;
+
+/// `GET /$MODULE_KEBAB$`: the module's home page.
+pub async fn index(config: Section<$MODULE$Config>) -> View {
+    view("$MODULE_LOWER$::index", data! { name => config.name.clone() })
+}
+
+/// What `GET /api/$MODULE_KEBAB$` returns.
+#[derive(Debug, Serialize)]
+pub struct About {
+    /// The module's name.
+    pub module: &'static str,
+    /// The module's name as visitors see it.
+    pub name: String,
+}
+
+/// `GET /api/$MODULE_KEBAB$`: the module's name, as JSON.
+pub async fn show(config: Section<$MODULE$Config>) -> Json<About> {
+    Json(About {
+        module: "$MODULE$",
+        name: config.name.clone(),
+    })
+}

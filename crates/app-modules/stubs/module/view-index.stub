@@ -1,0 +1,7 @@
+{% extends "$MODULE_LOWER$::layouts.master" %}
+
+{% block content %}
+    <h1>{{ __("$MODULE_LOWER$::messages.welcome", name=name) }}</h1>
+
+    <p>{{ __("$MODULE_LOWER$::messages.enabled") }}</p>
+{% endblock %}

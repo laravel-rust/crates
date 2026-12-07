@@ -1,0 +1,9 @@
+//! The `$NAME$` event.
+
+use laravel::event::Event;
+use laravel::queue::Queueable;
+
+/// Something the $MODULE$ module did: `$NAME$ {}.dispatch().await?` tells its listeners, and queued
+/// listeners run on the queue.
+#[derive(Event, Queueable)]
+pub struct $NAME$ {}

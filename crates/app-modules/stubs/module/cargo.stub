@@ -1,0 +1,11 @@
+[package]
+name = "$MODULE_KEBAB$"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The $MODULE$ module"
+
+[dependencies]
+laravel-rust = { workspace = true }
+laravel-app-modules = { workspace = true }
+serde = { version = "1", features = ["derive"] }

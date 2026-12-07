@@ -1,0 +1,12 @@
+//! The `$FUNCTION$` listener.
+
+use laravel::event::{Event, listener};
+
+use $EVENT$;
+
+/// Runs on the queue when `$EVENT_NAME$` is dispatched, while the $MODULE$ module is enabled. The
+/// event derives `Queueable`.
+#[listener(queued)]
+pub async fn $FUNCTION$(_event: Event<$EVENT_NAME$>) -> laravel::Result<()> {
+    Ok(())
+}

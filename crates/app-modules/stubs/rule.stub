@@ -1,0 +1,15 @@
+//! The `$NAME$` validation rule.
+
+use laravel::validation::{Field, RuleError, ValidationRule};
+
+/// A validation rule of the $MODULE$ module: `#[validate(required, $NAME$)]`.
+pub struct $NAME$;
+
+impl ValidationRule for $NAME$ {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        match field.value.and_then(|value| value.as_str()) {
+            Some(value) if !value.trim().is_empty() => Ok(()),
+            _ => Err(field.reject("The :attribute field is invalid.")),
+        }
+    }
+}

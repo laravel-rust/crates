@@ -1,0 +1,11 @@
+//! The $MODULE$ module's settings.
+
+use laravel::config::Section;
+
+/// The $MODULE$ module's settings, read from the environment while the module is enabled.
+#[derive(Debug, Clone, Section)]
+pub struct $MODULE$Config {
+    /// The module's name as visitors see it.
+    #[env("$MODULE_UPPER$_NAME", default = "$MODULE$")]
+    pub name: String,
+}

@@ -1,0 +1,12 @@
+//! The `$NAME$` model.
+
+use laravel::model::model;
+use laravel::time::Timestamp;
+
+/// A row of the `$TABLE$` table.
+#[model]
+pub struct $NAME$ {
+    pub id: i64,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}

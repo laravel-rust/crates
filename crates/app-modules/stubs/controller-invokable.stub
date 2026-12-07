@@ -1,0 +1,6 @@
+//! The $TITLE$ handler of the $MODULE$ module.
+
+/// Handle the request.
+pub async fn handle() -> &'static str {
+    "$TITLE$"
+}

@@ -1,0 +1,5 @@
+{% extends "$MODULE_LOWER$::layouts.master" %}
+
+{% block content %}
+    <h1>$TITLE$</h1>
+{% endblock %}

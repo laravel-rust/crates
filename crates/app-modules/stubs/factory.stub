@@ -1,0 +1,10 @@
+
+/// Makes `$NAME$` rows for tests and seeders: `$NAME$::factory().count(3).create().await?`.
+#[laravel::model::factory($NAME$)]
+pub struct $NAME$Factory;
+
+impl $NAME$Factory {
+    fn definition(_fake: &mut laravel::model::Faker) -> impl laravel::model::IntoCreate<$NAME$> {
+        laravel::model::create!($NAME$ {})
+    }
+}

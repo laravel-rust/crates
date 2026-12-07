@@ -1,0 +1,11 @@
+//! The `$COMMAND$` command.
+
+use laravel::console::{Console, command};
+
+/// $TITLE$.
+#[command("$COMMAND$")]
+pub async fn $FUNCTION$(console: &mut Console) -> laravel::Result<()> {
+    console.success("Done.");
+
+    Ok(())
+}

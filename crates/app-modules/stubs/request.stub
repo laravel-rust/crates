@@ -1,0 +1,10 @@
+//! The `$NAME$` input.
+
+/// The input of a form or JSON body, checked before the handler that takes `Valid<$NAME$>` runs.
+#[laravel::input]
+#[validate(anyone)]
+pub struct $NAME$ {
+    /// The name.
+    #[validate(required, max_length(255))]
+    pub name: String,
+}
