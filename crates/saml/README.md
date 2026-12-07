@@ -156,6 +156,7 @@ The application needs its own key pair to sign its requests or to decrypt what t
 Make a key and a certificate that lasts ten years:
 
 ```shell
+mkdir -p storage/saml
 openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
     -keyout storage/saml/sp.key -out storage/saml/sp.crt -subj "/CN=example.com"
 ```
@@ -165,7 +166,7 @@ SAML2_OKTA_SP_X509=file://storage/saml/sp.crt
 SAML2_OKTA_SP_PRIVATEKEY=file://storage/saml/sp.key
 ```
 
-The certificate is published in the metadata. Keys are RSA of at least 2048 bits, PKCS #8 (`BEGIN PRIVATE KEY`) or PKCS #1 (`BEGIN RSA PRIVATE KEY`), without a passphrase. Keep the key out of version control.
+The certificate is published in the metadata. Keys are RSA of at least 2048 bits, PKCS #8 (`BEGIN PRIVATE KEY`) or PKCS #1 (`BEGIN RSA PRIVATE KEY`), without a passphrase. Keep the key out of version control: add `/storage/saml/*.key` to `.gitignore`.
 
 To replace the certificate without breaking logins, publish the next one first with `SAML2_OKTA_SP_X509_NEW`. Once the identity provider has read the metadata with both, swap the key and certificate and remove `SAML2_OKTA_SP_X509_NEW`.
 
@@ -297,12 +298,13 @@ An identity provider added here needs everything the variables would give it. `I
 
 When a user comes back from the identity provider and the answer passes [every check](#how-responses-are-checked), the `acs` route dispatches [`SamlLogin`]. The application then logs in *its own* user: listen to the event, find or create your user from what the identity provider said, and log them in with `event.auth::<User>()`, which is the same [`Auth`](https://laravel.com/rust/docs/authentication) your handlers take.
 
-Your `users` table needs columns for the identity provider and the user's NameID there, and a nullable password for users who never set one:
+Your `users` table needs columns for the identity provider and the user's NameID there. Users who log in this way never set a password, and some identity providers send no email address, so both may be missing; a new application's table requires them, so change those two columns:
 
 ```rust,ignore
+table.string("email").nullable().unique();
+table.string("password").nullable();
 table.string("saml_idp").nullable();
 table.string("saml_id").nullable();
-table.string("password").nullable();
 table.unique(["saml_idp", "saml_id"]);
 ```
 
@@ -321,7 +323,7 @@ use laravel_saml::{SamlLogin, SamlLogout};
 pub struct User {
     pub id: i64,
     pub name: String,
-    pub email: String,
+    pub email: Option<String>,
     pub saml_idp: Option<String>,
     pub saml_id: Option<String>,
     #[serde(skip)]
@@ -344,9 +346,16 @@ pub async fn log_in_saml_user(event: Event<SamlLogin>) -> laravel::Result<()> {
     let user = match existing {
         Some(user) => user,
         None => {
+            let email = saml.first("mail");
+            // Another account has this address: link them only as said below.
+            if let Some(email) = email
+                && User::first_where(User::email.eq(email)).await?.is_some()
+            {
+                return Err(laravel::abort(409));
+            }
             create!(User {
                 name: saml.first("displayName").unwrap_or(&saml.name_id),
-                email: saml.first("mail").unwrap_or_default(),
+                email: email,
                 saml_idp: &event.idp,
                 saml_id: &saml.name_id,
             })
@@ -365,7 +374,7 @@ pub async fn log_out_saml_user(event: Event<SamlLogout>) -> laravel::Result<()> 
 }
 ```
 
-Find users by the identity provider's name and the NameID, which stays the same when their email address changes. Linking a SAML login to an account that already exists by its email address lets whoever administers the identity provider log in as anyone whose address they can give their users, so do it only for identity providers you trust that much. The NameID's format isn't compared with `SP_NAMEID_FORMAT`, since identity providers often answer with another one; if yours can send several formats for the same people, keep `saml.name_id_format` with the NameID and find users by both.
+Find users by the identity provider's name and the NameID, which stays the same when their email address changes. When another account already has the address, such as one that logs in with a password or the same person through another identity provider, the listener refuses the login with `409 Conflict` rather than make a second account the unique address would refuse. Linking the SAML login to that account instead lets whoever administers the identity provider log in as anyone whose address they can give their users, so do it only for identity providers you trust that much. The NameID's format isn't compared with `SP_NAMEID_FORMAT`, since identity providers often answer with another one; if yours can send several formats for the same people, keep `saml.name_id_format` with the NameID and find users by both.
 
 The answer says how the user authenticated, but nothing makes the identity provider honor what the login request asked for (`REQUESTED_AUTHN_CONTEXT`, `.force_authn(true)`): login requests aren't signed by default, and a user can change them on the way. When a page needs a second factor, check `saml.authn_context` in the listener, with the class your identity provider sends for it:
 

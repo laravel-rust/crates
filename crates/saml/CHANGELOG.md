@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-saml` are documented here.
 
+## 0.1.1
+
+Fixes in the README, from installing 0.1.0 from crates.io into a new application made from the official skeleton, following the README, and logging in and out for real through SimpleSAMLphp and pysaml2, in Google Chrome with and without JavaScript:
+
+- The users table makes `email` nullable, as well as `password`, and the listener keeps no address when the identity provider sends none. It kept an empty one, which a new application's unique `email` column refused for the second such user, with a database error.
+- When another account already has the address the identity provider sends, the listener refuses the first login with `409 Conflict` instead of failing on the unique column, and the README says why it doesn't link the two.
+- The key pair is made in `storage/saml`, which the instructions now create first (`openssl` doesn't), and `.gitignore` keeps the key out of version control.
+
 ## 0.1.0
 
 - `SamlServiceProvider`, which reads the `SAML2_*` variables of aacotroneo/laravel-saml2: several identity providers named in `SAML2_IDPS`, each with its entity ID, single sign-on and logout URLs and bindings, certificates (several for a rollover) or a fingerprint, and the application's own key pair with a next certificate. Settings that can't work stop the application from starting.

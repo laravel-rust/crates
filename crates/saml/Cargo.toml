@@ -1,6 +1,6 @@
 [package]
 name = "laravel-saml"
-version = "0.1.0"
+version = "0.1.1"
 description = "SAML 2.0 single sign-on for Laravel Rust: a service provider for several identity providers, with signed and encrypted messages, single logout, metadata, and login and logout events"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "saml", "sso", "authentication"]
