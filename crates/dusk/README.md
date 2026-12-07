@@ -70,7 +70,7 @@ This is a community crate. It isn't affiliated with, or endorsed by, Laravel. It
 
 ## Requirements
 
-- Laravel Rust 0.2
+- Laravel Rust 0.2, with one of its database features, such as `database-sqlite`, for `refresh_database`, `truncate_database` and the examples that use models
 - Rust 1.99 or later
 - Google Chrome or Chromium, installed where the tests run. Any recent version works, since Dusk doesn't need a ChromeDriver that matches it.
 
@@ -80,6 +80,12 @@ Add the crate to your application:
 
 ```shell
 cargo add laravel-dusk
+```
+
+A new application's `src/testing.rs` refreshes the database, and the examples below use models, which both need one of Laravel Rust's database features. If your application has none yet, add the one for your database, such as SQLite's:
+
+```shell
+cargo add laravel-rust --features database-sqlite
 ```
 
 Then register the service provider in `src/app.rs`:
@@ -214,7 +220,7 @@ A few settings have no variable, and are set here: shortcuts for every page (`el
 
 ### Writing a browser test
 
-A browser test is an ordinary Laravel Rust test that asks its application for a browser. Put browser tests in a file of their own, such as `tests/browser.rs`, so you can run them apart from the others with `cargo test --test browser`:
+A browser test is an ordinary Laravel Rust test that asks its application for a browser. `#[laravel::test]` builds that application with `create` in your `src/testing.rs`, as for your other tests. A new application has that file, and Laravel Rust's [testing guide](https://laravel.com/rust/docs/testing) shows it under "Configuring your tests". Put browser tests in a file of their own, such as `tests/browser.rs`, so you can run them apart from the others with `cargo test --test browser`:
 
 ```rust,ignore
 use laravel::testing::prelude::*;
@@ -782,13 +788,40 @@ For tests that don't refresh the database, such as ones that need their rows com
 cargo add laravel-dusk --features database
 ```
 
+Such a test needs an application without `refresh_database`, and a database of its own, since truncation empties it. Migrate it and empty its tables at the start of the test:
+
 ```rust,ignore
-#[laravel::test]
-async fn the_report_counts_orders(app: Application) -> laravel::Result<()> {
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use laravel_dusk::prelude::*;
+
+/// The application, without `refresh_database`, on a database that tests may empty.
+fn committed() -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("DB_CONNECTION", "sqlite"),
+            ("DATABASE_URL", "sqlite://database/browser.sqlite?mode=rwc"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = committed)]
+async fn drafts_are_published(app: Application) -> laravel::Result<()> {
+    app.command("migrate").await.assert_successful();
     laravel_dusk::truncate_database(&["roles"]).await?;
-    // ...
+    create!(Post { title: "Draft", published: false }).await?;
+
+    app.browser().await.visit("/posts").press("Publish").assert_see("Published").await;
+
     Ok(())
 }
+```
+
+Tests that share such a database can't run at the same time, so put them in a file of their own and run it one test at a time:
+
+```shell
+cargo test --test committed -- --test-threads=1
 ```
 
 ### Screenshots, console logs and page sources

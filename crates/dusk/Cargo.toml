@@ -1,6 +1,6 @@
 [package]
 name = "laravel-dusk"
-version = "0.1.0"
+version = "0.1.1"
 description = "Browser tests for Laravel Rust: serves your application on a real port, drives Chrome, and gives you Dusk's browser API, pages, components and assertions"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "dusk", "browser-testing", "chrome"]

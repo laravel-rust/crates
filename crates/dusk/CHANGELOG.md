@@ -2,6 +2,13 @@
 
 All notable changes to `laravel-dusk` are documented here.
 
+## 0.1.1
+
+- `assert_url_is` compares a URL without a host, such as `about:blank`, as it is. Before, it failed for one with a message that showed the same URL on both sides.
+- The README's Requirements and Installation say that `refresh_database`, `truncate_database` and the examples that use models need one of Laravel Rust's database features, such as `database-sqlite`. An application set up from the README alone, without one, didn't compile its `src/testing.rs` or the examples.
+- The README says where a browser test's application comes from: `create` in `src/testing.rs`, which Laravel Rust's testing guide shows.
+- The truncation example is a whole test, on an application without `refresh_database` and with a database of its own, which the test migrates and empties first, and the README says to run such tests one at a time. Before, the example built the application of `src/testing.rs`, which refreshes the database, and left its body out.
+
 ## 0.1.0
 
 - `DuskServiceProvider` and `app.browser()`: a browser test serves the test's own application on a real port, on the test's runtime, and drives Google Chrome or Chromium over the Chrome DevTools Protocol, without ChromeDriver. Chrome runs headless by default, with a window when `DUSK_HEADLESS_DISABLED` is set, at `DUSK_WINDOW_SIZE` or maximized.

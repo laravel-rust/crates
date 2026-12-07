@@ -56,6 +56,15 @@ async fn routes_are_visited_by_their_handler(app: Application) {
         .assert_see("User 7")
         .assert_route_is(user_page, 7)
         .wait_for_route(user_page, 7)
+        .visit("/")
+        .back()
+        .assert_route_is(user_page, 7)
+        .forward()
+        .assert_path_is("/")
+        .refresh()
+        .assert_path_is("/")
+        .blank()
+        .assert_url_is("about:blank")
         .await;
 }
 

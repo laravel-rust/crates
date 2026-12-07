@@ -16,6 +16,27 @@ fn check(condition: bool, message: impl FnOnce() -> String) -> Result<()> {
     }
 }
 
+/// The URL as `assert_url_is` compares it, without its query string and fragment: from its
+/// scheme, host, port and path, as Dusk builds it, or as it is when it has no host, such as
+/// `about:blank`.
+pub(crate) fn url_without_query(url: &Url) -> String {
+    match url.host_str() {
+        Some(host) => {
+            let port = url
+                .port()
+                .map(|port| format!(":{port}"))
+                .unwrap_or_default();
+            format!("{}://{host}{port}{}", url.scheme(), url.path())
+        }
+        None => {
+            let mut url = url.clone();
+            url.set_query(None);
+            url.set_fragment(None);
+            url.to_string()
+        }
+    }
+}
+
 /// Whether `text` matches `pattern`, where `*` stands for any text, as in Dusk's URL
 /// assertions.
 pub(crate) fn glob(pattern: &str, text: &str) -> bool {
@@ -636,16 +657,7 @@ impl Run {
 
     pub(crate) async fn assert_url_is(&self, expected: &str) -> Result<()> {
         let url = self.current_url().await?;
-        let port = url
-            .port()
-            .map(|port| format!(":{port}"))
-            .unwrap_or_default();
-        let actual = format!(
-            "{}://{}{port}{}",
-            url.scheme(),
-            url.host_str().unwrap_or_default(),
-            url.path()
-        );
+        let actual = url_without_query(&url);
         check(
             glob(expected, &actual) || glob(expected, actual.trim_end_matches('/')),
             || format!("Actual URL [{url}] does not equal expected URL [{expected}]."),
@@ -810,6 +822,26 @@ fn capitalize(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn urls_are_compared_without_their_query_string() {
+        let url = |text: &str| Url::parse(text).unwrap();
+
+        assert_eq!(
+            url_without_query(&url("http://localhost:8000/users/1?tab=2#top")),
+            "http://localhost:8000/users/1"
+        );
+        assert_eq!(
+            url_without_query(&url("https://example.com/")),
+            "https://example.com/"
+        );
+        assert_eq!(url_without_query(&url("about:blank")), "about:blank");
+        assert_eq!(url_without_query(&url("about:blank#top")), "about:blank");
+        assert_eq!(
+            url_without_query(&url("data:text/html,hello")),
+            "data:text/html,hello"
+        );
+    }
 
     #[test]
     fn globs_match_like_dusks_patterns() {
