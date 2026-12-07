@@ -34,6 +34,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-repositories`](crates/repositories) | Repositories for models: criteria, a RequestCriteria that searches, filters, sorts and eager-loads from the query string, cached reads that clear themselves on writes, validators, transformers and generators |
 | [`laravel-rollbar`](crates/rollbar) | Rollbar error reporting: errors, panics, failed jobs and logged errors, with the person, the request, telemetry and deploy notifications |
 | [`laravel-salesforce`](crates/salesforce) | Salesforce's REST API: the web server, username-password, JWT bearer and client credentials sign-ins, SOQL and SOSL, records, composite and batch requests, with tokens kept encrypted |
+| [`laravel-saml`](crates/saml) | SAML 2.0 single sign-on as a service provider for several identity providers: signed and encrypted messages checked in pure Rust, single logout, metadata, and login and logout events, hardened over three rounds of independent security review |
 | [`laravel-scout-algolia`](crates/scout-algolia) | Algolia engine for Laravel Rust's search: models indexed and searched through Algolia, with filters, replicas for ordering, index settings kept in code and secured search keys |
 | [`laravel-short-url`](crates/short-url) | Short URLs: custom keys, single-use and scheduled links, query forwarding and visit tracking |
 | [`laravel-zipstream`](crates/zipstream) | Streaming zip downloads built from files, storage disks, URLs and raw data |
