@@ -10,8 +10,8 @@
 //! in the output declared it, so one long URI declared once and many small elements that use it
 //! make the output thousands of times larger than the message. A signature over SignedInfo
 //! doesn't stop that: a genuine one, copied from another message, verifies whatever element now
-//! carries its ID. So a verifier gives the output a limit, twice the message and 64 KiB, which
-//! no signed SAML message needs, and stops there; and the digest of a reference is taken as the
+//! carries its ID. So a verifier gives the output a limit, four times the message and 64 KiB,
+//! which signed SAML messages stay under, and stops there; and the digest of a reference is taken as the
 //! output is written, so the output is never held whole.
 
 use std::borrow::Cow;
@@ -30,19 +30,24 @@ pub(crate) const INCLUSIVE: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010
 pub(crate) const INCLUSIVE_WITH_COMMENTS: &str =
     "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments";
 
-/// The output a verifier allows beyond twice the message's size: room for the namespace
-/// declarations that canonicalization copies onto the first element.
+/// How many times its own size a message's canonical form may be. Real messages grow: an
+/// identity provider that declares `xsi` once and writes `xsi:type` on every empty value, as
+/// SimpleSAMLphp does, comes to under three times.
+pub(crate) const LIMIT_FACTOR: usize = 4;
+
+/// The output a verifier allows beyond [`LIMIT_FACTOR`] times the message's size: room for the
+/// namespace declarations that canonicalization copies onto the first element.
 pub(crate) const LIMIT_MARGIN: usize = 64 * 1024;
 
 /// How much output is kept before it goes into the digest.
 const CHUNK: usize = 64 * 1024;
 
-/// The most canonical output a verifier accepts from a message: twice its size and 64 KiB.
+/// The most canonical output a verifier accepts from a message: four times its size and 64 KiB.
 pub(crate) fn limit_for(document: &Document<'_>) -> usize {
     document
         .input_text()
         .len()
-        .saturating_mul(2)
+        .saturating_mul(LIMIT_FACTOR)
         .saturating_add(LIMIT_MARGIN)
 }
 
@@ -689,7 +694,7 @@ mod tests {
         let document = parse(&xml).unwrap();
         let apex = document.root_element();
         let limit = limit_for(&document);
-        assert_eq!(limit, 2 * xml.len() + 64 * 1024);
+        assert_eq!(limit, 4 * xml.len() + 64 * 1024);
 
         let started = std::time::Instant::now();
         assert_eq!(

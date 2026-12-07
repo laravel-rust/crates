@@ -261,14 +261,14 @@ pub(crate) fn verify(
         ));
     }
 
-    // The canonical forms may be no larger than twice the message and 64 KiB: see the c14n
+    // The canonical forms may be no larger than four times the message and 64 KiB: see the c14n
     // module for the shape that would make them thousands of times larger.
     let limit = c14n::limit_for(document);
     let too_large = |element: Node<'_, '_>, too_large: c14n::TooLarge| {
         Invalid::new(
             "invalid_signature",
             format!(
-                "the canonical form of the signed <{}> would be longer than {} KiB, twice the message's size and 64 KiB, which no signed message needs",
+                "the canonical form of the signed <{}> would be longer than {} KiB, four times the message's size and 64 KiB, which signed messages stay under",
                 element.tag_name().name(),
                 too_large.limit / 1024
             ),

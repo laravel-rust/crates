@@ -2520,6 +2520,49 @@ fn compat_large_group_lists_in_okta_style() {
     assert_eq!(accepted.attributes["groups"].len(), 2_500);
 }
 
+/// An assertion as SimpleSAMLphp writes attribute values: `xsi` declared once on the assertion
+/// and `xsi:type` on every value, so exclusive canonicalization writes the declaration again on
+/// each value. Signed by the identity provider.
+fn simplesamlphp_style(value: &str, count: usize) -> String {
+    let mut response = Response::new(Some("_req"));
+    response.sign_assertion = false;
+    let xml = response.xml();
+    let statement_start = xml.find("<saml:AttributeStatement>").expect("attributes");
+    let statement_end = xml.find("</saml:AttributeStatement>").expect("attributes")
+        + "</saml:AttributeStatement>".len();
+    let xml = format!(
+        "{}<saml:AttributeStatement><saml:Attribute Name=\"groups\">{}</saml:Attribute></saml:AttributeStatement>{}",
+        &xml[..statement_start],
+        value.repeat(count),
+        &xml[statement_end..]
+    );
+    idp_sign(&xml, &response.assertion_id)
+}
+
+#[test]
+fn compat_simplesamlphp_style_values_fit_under_the_canonical_limit() {
+    // The third review's: empty values written self-closing grow about 2.74 times when
+    // canonicalized, which a limit of twice the message refused from 2,500 values on.
+    let config = acme();
+    for (value, count) in [
+        ("<saml:AttributeValue xsi:type=\"xs:string\"/>", 9_000),
+        (
+            "<saml:AttributeValue xsi:type=\"xs:string\"></saml:AttributeValue>",
+            6_000,
+        ),
+        (
+            "<saml:AttributeValue xsi:type=\"xs:string\">x</saml:AttributeValue>",
+            6_000,
+        ),
+    ] {
+        let xml = simplesamlphp_style(value, count);
+        assert!(xml.len() <= 512 * 1024, "{}", xml.len());
+        let accepted = check_acme(&xml, &config, &["_req"])
+            .unwrap_or_else(|failure| panic!("{count} x {value}: {failure:?}"));
+        assert_eq!(accepted.attributes["groups"].len(), count);
+    }
+}
+
 #[test]
 fn fixed_f1_in_response_to_on_both_elements_and_signatures_elsewhere() {
     let config = acme();
