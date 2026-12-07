@@ -1,0 +1,24 @@
+From: "Newsletter" <news@example.test>
+To: jane@example.test
+Subject: Our new logo
+Date: Thu, 03 Dec 2026 10:30:00 +0000
+Message-ID: <logo-4@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="_004_related_"; type="text/html"
+
+--_004_related_
+Content-Type: text/html; charset="us-ascii"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p>Here it is:</p><img src=3D"cid:image001.png@01DB4F2A.12345670" alt=3D"logo"></body></html>
+
+--_004_related_
+Content-Type: image/png; name="image001.png"
+Content-Description: image001.png
+Content-Disposition: inline; filename="image001.png"; size=67
+Content-ID: <image001.png@01DB4F2A.12345670>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9
+awAAAABJRU5ErkJggg==
+--_004_related_--

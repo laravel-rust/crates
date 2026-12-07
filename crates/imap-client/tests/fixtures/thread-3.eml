@@ -1,0 +1,11 @@
+From: Jane Doe <jane@example.test>
+To: John Smith <john@example.test>
+Subject: Re: Re: Project kickoff
+Date: Mon, 07 Dec 2026 10:00:00 +0000
+Message-ID: <thread-reply-2@example.test>
+In-Reply-To: <thread-reply-1@example.test>
+References: <thread-root@example.test> <thread-reply-1@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+
+Great, 10am then.

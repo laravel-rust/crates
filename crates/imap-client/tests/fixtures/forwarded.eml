@@ -1,0 +1,26 @@
+From: Jane Doe <jane@example.test>
+To: support@example.test
+Subject: Fwd: Hello from a plain message
+Date: Mon, 07 Dec 2026 11:00:00 +0000
+Message-ID: <forward-9@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="fwd-boundary"
+
+--fwd-boundary
+Content-Type: text/plain; charset=us-ascii
+
+See the message below.
+
+--fwd-boundary
+Content-Type: message/rfc822
+Content-Disposition: attachment
+
+From: Someone <someone@example.test>
+To: jane@example.test
+Subject: The original
+Message-ID: <original@example.test>
+Date: Sun, 29 Nov 2026 07:00:00 +0000
+
+The original body.
+
+--fwd-boundary--

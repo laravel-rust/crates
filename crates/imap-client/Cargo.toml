@@ -1,0 +1,37 @@
+[package]
+name = "laravel-imap-client"
+version = "0.1.0"
+description = "IMAP for Laravel Rust: accounts from .env, folders, a query builder for messages, attachments, flags, IDLE with an imap:idle command and events, and in-memory mailboxes for tests"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "imap", "email", "mailbox"]
+categories = ["web-programming", "email", "network-programming"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+base64 = "0.23"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+infer = "0.19"
+mail-parser = { version = "1", features = ["full_encoding"] }
+mime_guess = "2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1", default-features = false, features = ["fs", "net", "sync", "time", "io-util", "macros"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+From: Mark <mark@example.test>
+To: jane@example.test
+Subject: =?windows-1252?Q?=93Quoted=94_news_=96_today?=
+Date: Sun, 06 Dec 2026 12:00:00 +0000
+Message-ID: <cp1252-8@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="windows-1252"
+Content-Transfer-Encoding: 8bit
+
+It’s “smart” – and costs €5.

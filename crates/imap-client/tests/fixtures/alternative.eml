@@ -1,0 +1,30 @@
+Return-Path: <renee@example.test>
+From: =?UTF-8?Q?Ren=C3=A9e_Dupont?= <renee@example.test>
+To: Jane Doe <jane@example.test>, "Support Team" <support@example.test>
+Cc: john@example.test
+Subject: =?UTF-8?B?Q2Fmw6ksIGNyw6htZSAmIGNyb2lzc2FudHMg4piV?=
+Date: Tue, 01 Dec 2026 14:22:01 +0100
+Message-ID: <CAF3x+alt-2@mail.example.test>
+MIME-Version: 1.0
+Content-Language: fr
+X-Priority: 1 (Highest)
+Content-Type: multipart/alternative; boundary="000000000000a1b2c3"
+
+--000000000000a1b2c3
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Jane,
+
+Le caf=C3=A9 est pr=C3=AAt =C3=A0 10h. =C3=80 bient=C3=B4t !
+
+Ren=C3=A9e
+
+--000000000000a1b2c3
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<div dir=3D"ltr"><p>Bonjour Jane,</p><p>Le caf=C3=A9 est pr=C3=AAt =C3=A0 1=
+0h. =C3=80 bient=C3=B4t&nbsp;!</p><p>Ren=C3=A9e</p></div>
+
+--000000000000a1b2c3--

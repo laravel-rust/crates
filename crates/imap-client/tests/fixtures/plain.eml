@@ -1,0 +1,16 @@
+Return-Path: <jane@example.test>
+From: Jane Doe <jane@example.test>
+To: support@example.test
+Subject: Hello from a plain message
+Date: Mon, 30 Nov 2026 09:15:00 +0000
+Message-ID: <plain-1@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+Content-Transfer-Encoding: 7bit
+X-Spam-Flag: NO
+
+Hi there,
+
+This is a plain text message, nothing more.
+
+Jane
