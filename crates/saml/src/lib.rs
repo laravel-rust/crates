@@ -78,8 +78,11 @@ pub fn failure(session: &laravel::session::Session) -> Option<Failure> {
 }
 
 /// Helpers for this crate's own tests: sign and encrypt as an identity provider would. Not part
-/// of the API.
+/// of the API: they exist only with the `__test-helpers` feature, which the crate's own tests
+/// turn on.
+#[cfg(feature = "__test-helpers")]
 #[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 pub mod __private {
     use crate::crypto::{Certificate, PrivateKey};
 
@@ -112,8 +115,8 @@ pub mod __private {
     /// Read the message of an HTTP-Redirect URL: its XML and its RelayState.
     pub fn read_redirect(url: &str) -> Result<(String, Option<String>), String> {
         let query = url.split_once('?').map_or("", |(_, query)| query);
-        let received =
-            crate::binding::read_redirect(query, true).map_err(|invalid| invalid.reason)?;
+        let received = crate::binding::read_redirect(query, true, crate::xml::Limits::LOCAL.bytes)
+            .map_err(|invalid| invalid.reason)?;
         Ok((received.xml, received.relay_state))
     }
 
@@ -154,9 +157,10 @@ pub mod __private {
         crate::crypto::base64_encode(bytes)
     }
 
-    /// Exclusive canonicalization of the root element, for comparing with other implementations.
+    /// Canonicalize a whole document, for comparing with other implementations.
     pub fn canonicalize(xml: &str, exclusive: bool, comments: bool) -> Result<String, String> {
-        let document = crate::xml::parse(xml).map_err(|invalid| invalid.reason)?;
+        let document = crate::xml::parse_with(xml, crate::xml::Limits::LOCAL)
+            .map_err(|invalid| invalid.reason)?;
         let method = crate::xml::c14n::Method {
             exclusive,
             comments,
@@ -169,10 +173,46 @@ pub mod __private {
         ))
         .map_err(|error| error.to_string())
     }
+
+    /// Canonicalize the element with this `ID`, with an `InclusiveNamespaces` prefix list for
+    /// the exclusive method.
+    pub fn canonicalize_id(
+        xml: &str,
+        id: &str,
+        exclusive: bool,
+        comments: bool,
+        prefixes: &str,
+    ) -> Result<String, String> {
+        let document = crate::xml::parse_with(xml, crate::xml::Limits::LOCAL)
+            .map_err(|invalid| invalid.reason)?;
+        let node = document
+            .descendants()
+            .find(|node| node.attribute("ID") == Some(id))
+            .ok_or("no element has this ID")?;
+        let method = crate::xml::c14n::Method {
+            exclusive,
+            comments,
+            inclusive_prefixes: Vec::new(),
+        }
+        .with_prefix_list(prefixes);
+        String::from_utf8(crate::xml::c14n::canonicalize(node, None, &method))
+            .map_err(|error| error.to_string())
+    }
+
+    /// Parse a message as messages from identity providers are, with the default limits, and
+    /// count its nodes.
+    pub fn parse(xml: &str) -> Result<usize, String> {
+        crate::xml::parse(xml)
+            .map(|document| document.descendants().count())
+            .map_err(|invalid| invalid.reason)
+    }
 }
 
-/// Validation without an application, for this crate's hostile test suite. Not part of the API.
+/// Validation without an application, for this crate's hostile test suite. Not part of the
+/// API: it exists only with the `__test-helpers` feature.
+#[cfg(feature = "__test-helpers")]
 #[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
 pub mod __check {
     use std::collections::BTreeMap;
 
@@ -186,13 +226,21 @@ pub mod __check {
         pub attributes: BTreeMap<String, Vec<String>>,
         pub friendly_attributes: BTreeMap<String, Vec<String>>,
         pub in_response_to: Option<String>,
+        pub response_id: Option<String>,
         pub assertion_id: String,
         pub session_index: Option<String>,
     }
 
     fn idp(name: &str, config: &IdpConfig, app_url: &str) -> Idp {
-        Idp::prepare(name, config, app_url, "/saml2", std::path::Path::new("."))
-            .unwrap_or_else(|error| panic!("the test settings are wrong: {error}"))
+        Idp::prepare(
+            name,
+            config,
+            app_url,
+            "/saml2",
+            std::path::Path::new("."),
+            crate::xml::Limits::MESSAGES,
+        )
+        .unwrap_or_else(|error| panic!("the test settings are wrong: {error}"))
     }
 
     /// Check a response as the `acs` route does (without the replay cache), at `now`.
@@ -225,12 +273,14 @@ pub mod __check {
             attributes,
             friendly_attributes,
             in_response_to: validated.in_response_to,
+            response_id: validated.response_id,
             assertion_id: validated.assertion_id,
             session_index: validated.session_index,
         })
     }
 
-    /// Check a logout request from an HTTP-Redirect query string, or posted XML.
+    /// Check a logout request from an HTTP-Redirect query string, or posted XML. Returns its
+    /// NameID, session indexes, and whether it was signed.
     pub fn logout_request(
         name: &str,
         config: &IdpConfig,
@@ -239,10 +289,29 @@ pub mod __check {
         posted: Option<&str>,
         now: i64,
     ) -> Result<(String, Vec<String>), (&'static str, String)> {
+        logout_request_signed(name, config, app_url, query, posted, now)
+            .map(|(name_id, indexes, _)| (name_id, indexes))
+    }
+
+    /// [`logout_request`], with whether a verified signature covered it.
+    pub fn logout_request_signed(
+        name: &str,
+        config: &IdpConfig,
+        app_url: &str,
+        query: Option<&str>,
+        posted: Option<&str>,
+        now: i64,
+    ) -> Result<(String, Vec<String>, bool), (&'static str, String)> {
         let idp = idp(name, config, app_url);
         let received = received(query, posted, config.security.allow_sha1)?;
         crate::messages::read_logout_request(&received, &idp, now)
-            .map(|request| (request.name_id.value, request.session_indexes))
+            .map(|request| {
+                (
+                    request.name_id.value,
+                    request.session_indexes,
+                    request.signed,
+                )
+            })
             .map_err(|invalid| (invalid.code, invalid.reason))
     }
 
@@ -267,12 +336,16 @@ pub mod __check {
         posted: Option<&str>,
         allow_sha1: bool,
     ) -> Result<crate::binding::Received, (&'static str, String)> {
+        let limit = crate::xml::Limits::MESSAGES.bytes;
         let received = match (query, posted) {
-            (Some(query), _) => crate::binding::read_redirect(query, allow_sha1),
-            (None, Some(xml)) => crate::binding::read_post(&format!(
-                "SAMLRequest={}",
-                crate::binding::encode(&crate::crypto::base64_encode(xml.as_bytes()))
-            ))
+            (Some(query), _) => crate::binding::read_redirect(query, allow_sha1, limit),
+            (None, Some(xml)) => crate::binding::read_post(
+                &format!(
+                    "SAMLRequest={}",
+                    crate::binding::encode(&crate::crypto::base64_encode(xml.as_bytes()))
+                ),
+                limit,
+            )
             .map(|mut received| {
                 if xml.contains(":LogoutResponse") {
                     received.kind = crate::binding::Kind::Response;

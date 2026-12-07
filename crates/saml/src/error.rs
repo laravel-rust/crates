@@ -75,17 +75,65 @@ pub(crate) struct Invalid {
     pub(crate) reason: String,
 }
 
+/// The longest reason kept, in characters. Reasons quote values from messages that anyone can
+/// send, and they go to the log and the session.
+const MAX_REASON: usize = 300;
+/// The longest value quoted in a reason, in characters.
+const MAX_QUOTED: usize = 100;
+
 impl Invalid {
     pub(crate) fn new(code: &'static str, reason: impl Into<String>) -> Self {
         Self {
             code,
-            reason: reason.into(),
+            reason: clean(&reason.into(), MAX_REASON),
         }
     }
+}
+
+/// A value from a message, for quoting in a reason: shortened, with control characters
+/// escaped, so it can't forge log lines or fill the session.
+pub(crate) fn quoted(value: &str) -> String {
+    clean(value, MAX_QUOTED)
+}
+
+/// `text` with control characters escaped (a newline becomes `\n`) and cut at `max`
+/// characters.
+fn clean(text: &str, max: usize) -> String {
+    let mut cleaned = String::with_capacity(text.len().min(max * 2));
+    for (count, character) in text.chars().enumerate() {
+        if count == max {
+            cleaned.push('\u{2026}');
+            break;
+        }
+        if character.is_control() {
+            cleaned.extend(character.escape_default());
+        } else {
+            cleaned.push(character);
+        }
+    }
+    cleaned
 }
 
 impl std::fmt::Display for Invalid {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{} ({})", self.reason, self.code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasons_are_short_and_on_one_line() {
+        let long = format!(
+            "the identity provider answered {}\nWARN forged",
+            "A".repeat(10_000)
+        );
+        let reason = Invalid::new("status", long).reason;
+        assert!(reason.chars().count() <= MAX_REASON + 1, "{}", reason.len());
+        assert!(!reason.contains('\n'));
+        assert_eq!(quoted("a\r\nb\u{1b}[31m"), r"a\r\nb\u{1b}[31m");
+        assert_eq!(quoted(&"x".repeat(500)).chars().count(), MAX_QUOTED + 1);
     }
 }

@@ -65,6 +65,12 @@ pub struct SamlConfig {
     /// How long a login or logout request waits for the identity provider's answer:
     /// `SAML2_REQUEST_LIFETIME`, in seconds.
     pub request_lifetime: Duration,
+    /// The largest message accepted from an identity provider, in bytes of XML once decoded
+    /// (and decrypted): `SAML2_MAX_MESSAGE_SIZE`, 512 KiB by default.
+    pub max_message_size: usize,
+    /// The most XML nodes (elements, text, comments) a message may have:
+    /// `SAML2_MAX_MESSAGE_NODES`, 20,000 by default.
+    pub max_message_nodes: u32,
 }
 
 impl Default for SamlConfig {
@@ -77,6 +83,8 @@ impl Default for SamlConfig {
             error_route: "/".to_owned(),
             raw_assertion: false,
             request_lifetime: Duration::from_secs(3600),
+            max_message_size: crate::xml::Limits::MESSAGES.bytes,
+            max_message_nodes: crate::xml::Limits::MESSAGES.nodes,
         }
     }
 }
@@ -92,6 +100,8 @@ impl fmt::Debug for SamlConfig {
             .field("error_route", &self.error_route)
             .field("raw_assertion", &self.raw_assertion)
             .field("request_lifetime", &self.request_lifetime)
+            .field("max_message_size", &self.max_message_size)
+            .field("max_message_nodes", &self.max_message_nodes)
             .finish()
     }
 }
@@ -117,6 +127,9 @@ impl SamlConfig {
                     .get::<String>("SAML2_ROUTES_PREFIX")
                     .unwrap_or(defaults.routes.prefix),
                 middleware: MiddlewareGroup::new(),
+                throttle: env
+                    .get("SAML2_ROUTES_THROTTLE")
+                    .unwrap_or(defaults.routes.throttle),
             },
             login_route: env.get("SAML2_LOGIN_ROUTE").unwrap_or(defaults.login_route),
             logout_route: env
@@ -127,6 +140,21 @@ impl SamlConfig {
             request_lifetime: env
                 .get::<u64>("SAML2_REQUEST_LIFETIME")
                 .map_or(defaults.request_lifetime, Duration::from_secs),
+            max_message_size: env
+                .get("SAML2_MAX_MESSAGE_SIZE")
+                .unwrap_or(defaults.max_message_size),
+            max_message_nodes: env
+                .get("SAML2_MAX_MESSAGE_NODES")
+                .unwrap_or(defaults.max_message_nodes),
+        }
+    }
+
+    /// The limits messages from identity providers are parsed with.
+    pub(crate) fn limits(&self) -> crate::xml::Limits {
+        crate::xml::Limits {
+            bytes: self.max_message_size,
+            nodes: self.max_message_nodes,
+            ..crate::xml::Limits::MESSAGES
         }
     }
 
@@ -148,6 +176,10 @@ pub struct RoutesConfig {
     pub prefix: String,
     /// More middleware for the routes, set in `with_config`.
     pub middleware: MiddlewareGroup,
+    /// How many requests a minute each client (an IP address, or a logged-in user) may make
+    /// to the routes, all of them together: `SAML2_ROUTES_THROTTLE`, 120 by default. `0` turns
+    /// the limit off, for when your own middleware limits them.
+    pub throttle: u32,
 }
 
 impl Default for RoutesConfig {
@@ -156,6 +188,7 @@ impl Default for RoutesConfig {
             enabled: true,
             prefix: "/saml2".to_owned(),
             middleware: MiddlewareGroup::new(),
+            throttle: 120,
         }
     }
 }
@@ -167,6 +200,7 @@ impl fmt::Debug for RoutesConfig {
             .field("enabled", &self.enabled)
             .field("prefix", &self.prefix)
             .field("middleware", &self.middleware.names().collect::<Vec<_>>())
+            .field("throttle", &self.throttle)
             .finish()
     }
 }
@@ -277,6 +311,10 @@ impl IdpConfig {
             logout_response_signed: flag("LOGOUT_RESPONSE_SIGNED", defaults.logout_response_signed),
             sign_metadata: flag("SIGN_METADATA", defaults.sign_metadata),
             want_messages_signed: flag("WANT_MESSAGES_SIGNED", defaults.want_messages_signed),
+            want_logout_requests_signed: flag(
+                "WANT_LOGOUT_REQUESTS_SIGNED",
+                defaults.want_logout_requests_signed,
+            ),
             want_assertions_signed: flag("WANT_ASSERTIONS_SIGNED", defaults.want_assertions_signed),
             want_assertions_encrypted: flag(
                 "WANT_ASSERTIONS_ENCRYPTED",
@@ -421,8 +459,8 @@ pub(crate) fn env_prefix(name: &str) -> String {
     format!("SAML2_{upper}_")
 }
 
-/// This application as a SAML service provider.
-#[derive(Debug, Clone, Default)]
+/// This application as a SAML service provider. Its `Debug` output leaves the private key out.
+#[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct ServiceProviderConfig {
     /// The application's entity ID: `SAML2_<NAME>_SP_ENTITYID`. Without it, the URL of the
@@ -451,6 +489,29 @@ pub struct ServiceProviderConfig {
     /// The attributes the application asks for, published in the metadata. Set it in
     /// `with_config`.
     pub attribute_consuming_service: Option<AttributeConsumingService>,
+}
+
+impl fmt::Debug for ServiceProviderConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServiceProviderConfig")
+            .field("entity_id", &self.entity_id)
+            .field("acs_url", &self.acs_url)
+            .field("sls_url", &self.sls_url)
+            .field("sls_binding", &self.sls_binding)
+            .field("name_id_format", &self.name_id_format)
+            .field("x509_cert", &self.x509_cert)
+            .field("x509_cert_new", &self.x509_cert_new)
+            .field(
+                "private_key",
+                &self.private_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "attribute_consuming_service",
+                &self.attribute_consuming_service,
+            )
+            .finish()
+    }
 }
 
 /// The identity provider's endpoints and keys.
@@ -573,9 +634,13 @@ pub struct SecurityConfig {
     pub logout_response_signed: bool,
     /// Sign the metadata: `SAML2_<NAME>_SIGN_METADATA`.
     pub sign_metadata: bool,
-    /// Require responses and logout messages to be signed as a whole:
+    /// Require responses and logout responses to be signed as a whole:
     /// `SAML2_<NAME>_WANT_MESSAGES_SIGNED`.
     pub want_messages_signed: bool,
+    /// Require logout requests to be signed (in the query string with HTTP-Redirect, in the
+    /// XML with HTTP-POST), as SAML's profiles say they must be:
+    /// `SAML2_<NAME>_WANT_LOGOUT_REQUESTS_SIGNED`, on by default.
+    pub want_logout_requests_signed: bool,
     /// Require assertions to be signed themselves: `SAML2_<NAME>_WANT_ASSERTIONS_SIGNED`.
     pub want_assertions_signed: bool,
     /// Require assertions to be encrypted: `SAML2_<NAME>_WANT_ASSERTIONS_ENCRYPTED`.
@@ -604,8 +669,10 @@ pub struct SecurityConfig {
     /// Accept signatures, digests and fingerprints made with SHA-1:
     /// `SAML2_<NAME>_ALLOW_SHA1`.
     pub allow_sha1: bool,
-    /// Accept assertions encrypted with AES-CBC, which isn't authenticated:
-    /// `SAML2_<NAME>_ALLOW_CBC_ENCRYPTION`, on by default as in php-saml.
+    /// Accept assertions and NameIDs encrypted with AES-CBC or Triple DES, which don't detect
+    /// changes to the ciphertext: `SAML2_<NAME>_ALLOW_CBC_ENCRYPTION`, off by default. Even
+    /// when on, they are only decrypted when a verified signature of the whole message covers
+    /// them.
     pub allow_cbc: bool,
     /// Accept two attributes with the same name, merging their values:
     /// `SAML2_<NAME>_ALLOW_REPEAT_ATTRIBUTE_NAME`.
@@ -621,6 +688,7 @@ impl Default for SecurityConfig {
             logout_response_signed: false,
             sign_metadata: false,
             want_messages_signed: false,
+            want_logout_requests_signed: true,
             want_assertions_signed: false,
             want_assertions_encrypted: false,
             want_name_id: true,
@@ -635,7 +703,7 @@ impl Default for SecurityConfig {
             reject_unsolicited_responses: true,
             allowed_clock_skew: Duration::from_secs(180),
             allow_sha1: false,
-            allow_cbc: true,
+            allow_cbc: false,
             allow_repeat_attribute_name: false,
         }
     }
@@ -778,6 +846,30 @@ fn list(env: &Env, key: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_output_leaves_the_private_key_out() {
+        let mut config = IdpConfig::default();
+        config.sp.private_key =
+            Some("-----BEGIN PRIVATE KEY-----\nsecret-key-material\n".to_owned());
+        let shown = format!("{config:?}");
+        assert!(!shown.contains("secret-key-material"), "{shown}");
+        assert!(shown.contains("<redacted>"));
+    }
+
+    #[test]
+    fn the_secure_defaults() {
+        let security = SecurityConfig::default();
+        assert!(!security.allow_cbc);
+        assert!(security.want_logout_requests_signed);
+        assert!(security.reject_unsolicited_responses);
+        let config = SamlConfig::default();
+        assert_eq!(
+            (config.max_message_size, config.max_message_nodes),
+            (512 * 1024, 20_000)
+        );
+        assert_eq!(config.routes.throttle, 120);
+    }
 
     #[test]
     fn variable_prefixes_are_upper_case() {

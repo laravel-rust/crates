@@ -4,7 +4,10 @@
 //! Every test starts from a message that passes every check, changes one thing, and checks the
 //! answer: the attack must fail, and fail for the reason expected.
 
+mod support;
+
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use laravel_saml::__check::{self, Accepted};
@@ -21,6 +24,32 @@ const SAML: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
 const XENC: &str = "http://www.w3.org/2001/04/xmlenc#";
 
 type Checked = Result<Accepted, (&'static str, String)>;
+
+use support::Response;
+
+/// The `acme` identity provider of the package tests, with the default security settings,
+/// for responses built by `support::Response`.
+fn acme() -> IdpConfig {
+    let mut config = IdpConfig::default();
+    config.idp.entity_id = support::IDP_ENTITY.to_owned();
+    config.idp.sso_url = "https://idp.test/acme/sso".to_owned();
+    config.idp.slo_url = Some("https://idp.test/acme/slo".to_owned());
+    config.idp.x509_certs = vec![support::key("idp.crt")];
+    config.sp.x509_cert = Some(support::key("sp.crt"));
+    config.sp.private_key = Some(support::key("sp.key"));
+    config
+}
+
+fn check_acme(xml: &str, config: &IdpConfig, pending: &[&str]) -> Checked {
+    __check::response(
+        "acme",
+        config,
+        support::APP_URL,
+        xml,
+        pending,
+        support::now(),
+    )
+}
 
 fn read(path: &str) -> String {
     std::fs::read_to_string(format!(
@@ -286,18 +315,20 @@ fn without_root_signature(xml: &str) -> String {
 
 #[test]
 fn the_captured_responses_pass_every_check() {
-    for (dir, name) in [
-        ("ssp", "ssp-both"),
-        ("ssp", "ssp-assertion"),
-        ("ssp", "ssp-encrypted"),
-        ("ssp", "ssp-cbc"),
-        ("pysaml", "fx-py-both"),
-        ("pysaml", "fx-py-3des"),
-        ("pysaml", "fx-py-gcm"),
+    for (dir, name, cbc) in [
+        ("ssp", "ssp-both", false),
+        ("ssp", "ssp-assertion", false),
+        // SimpleSAMLphp encrypts with AES-128-CBC, and signs this Response.
+        ("ssp", "ssp-encrypted", true),
+        ("pysaml", "fx-py-both", false),
+        // pysaml2 encrypts with Triple DES, and signs the Response.
+        ("pysaml", "fx-py-3des", true),
+        ("pysaml", "fx-py-gcm", false),
     ] {
         let fixture = load(dir, name);
+        let config = settings_with(dir, |config| config.security.allow_cbc = cbc);
         let accepted = fixture
-            .check(&fixture.xml)
+            .check_with(&fixture.xml, &config)
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert!(!accepted.name_id.is_empty(), "{name}");
         assert_eq!(accepted.in_response_to, fixture.request, "{name}");
@@ -322,7 +353,36 @@ fn the_captured_responses_pass_every_check() {
                 "{name}"
             );
         }
+        // The Response's ID is given only when the Response itself is signed.
+        let response_signed = root_signature(&fixture.xml).is_some();
+        assert_eq!(accepted.response_id.is_some(), response_signed, "{name}");
     }
+}
+
+#[test]
+fn cbc_is_refused_by_default_and_without_a_signed_response() {
+    // CBC is off by default.
+    for (dir, name) in [("ssp", "ssp-encrypted"), ("pysaml", "fx-py-3des")] {
+        let fixture = load(dir, name);
+        refused(
+            fixture.check(&fixture.xml),
+            &["encryption_algorithm_not_allowed"],
+        );
+    }
+    // Allowed, it is still only decrypted when a verified Response signature covers it:
+    // ssp-cbc signs only the assertion inside the encryption, and ssp-encrypted loses its
+    // Response signature here.
+    let allowed = settings_with("ssp", |config| config.security.allow_cbc = true);
+    let inner = load("ssp", "ssp-cbc");
+    refused(
+        inner.check_with(&inner.xml, &allowed),
+        &["encryption_algorithm_not_allowed"],
+    );
+    let outer = load("ssp", "ssp-encrypted");
+    refused(
+        outer.check_with(&without_root_signature(&outer.xml), &allowed),
+        &["encryption_algorithm_not_allowed"],
+    );
 }
 
 #[test]
@@ -344,7 +404,8 @@ fn the_signatures_the_application_requires_must_be_there() {
     // The Response is signed; the assertion inside the encryption isn't.
     let encrypted = load("ssp", "ssp-encrypted");
     let assertions = settings_with("ssp", |config| {
-        config.security.want_assertions_signed = true
+        config.security.want_assertions_signed = true;
+        config.security.allow_cbc = true;
     });
     refused(
         encrypted.check_with(&encrypted.xml, &assertions),
@@ -352,7 +413,8 @@ fn the_signatures_the_application_requires_must_be_there() {
     );
 
     let encryption = settings_with("ssp", |config| {
-        config.security.want_assertions_encrypted = true
+        config.security.want_assertions_encrypted = true;
+        config.security.allow_cbc = true;
     });
     refused(
         both.check_with(&both.xml, &encryption),
@@ -369,9 +431,13 @@ fn the_signatures_the_application_requires_must_be_there() {
         both.check_with(&both.xml, &name_id),
         &["no_encrypted_nameid"],
     );
-    let cbc = load("ssp", "ssp-cbc");
-    cbc.check_with(&cbc.xml, &name_id)
-        .expect("ssp-cbc encrypts its NameID");
+    // A NameID encrypted with AES-GCM inside a signed assertion.
+    let mut response = Response::new(Some("_req"));
+    response.encrypt_name_id = true;
+    let mut acme = acme();
+    acme.security.want_name_id_encrypted = true;
+    let accepted = check_acme(&response.xml(), &acme, &["_req"]).expect("encrypted NameID");
+    assert_eq!(accepted.name_id, response.name_id);
 }
 
 #[test]
@@ -1352,107 +1418,128 @@ fn a_signed_ciphertext_is_checked_before_it_is_decrypted() {
 }
 
 #[test]
-fn changed_ciphertexts_all_get_the_same_answer() {
+fn unsigned_cbc_is_refused_before_anything_is_decrypted() {
     // Nothing signs these ciphertexts: ssp-cbc signs only the assertion inside, and
     // ssp-encrypted's Response signature is taken out. With CBC an attacker can change the
-    // plaintext blindly; any answer but one would tell them something about it.
+    // plaintext blindly, and the time a changed one takes to refuse would tell them something
+    // about it; so, CBC allowed or not, the answer is the same before any decryption.
+    let allowed = settings_with("ssp", |config| config.security.allow_cbc = true);
     let inner = load("ssp", "ssp-cbc");
     let outer = load("ssp", "ssp-encrypted");
     let stripped = without_root_signature(&outer.xml);
     let mut answers = Vec::new();
-    for (fixture, xml) in [(&inner, inner.xml.clone()), (&outer, stripped.clone())] {
+    for xml in [inner.xml.clone(), stripped] {
         let cipher = content_cipher(&xml);
         let text = xml[cipher.clone()].to_owned();
         for changed in [
+            text.clone(),
             flip(&text),
             flip_at(&text, 30),
-            flip_at(&text, 60),
             flip_last(&text),
             truncated(&text),
         ] {
-            match fixture.check(&replace(&xml, cipher.clone(), &changed)) {
-                Ok(accepted) => panic!("accepted as {}", accepted.name_id),
-                Err(answer) => answers.push(answer),
-            }
+            let message = replace(&xml, cipher.clone(), &changed);
+            answers.push(
+                inner
+                    .check_with(&message, &allowed)
+                    .map(|_| ())
+                    .expect_err("refused"),
+            );
         }
-        let key = key_cipher(&xml);
-        let changed = flip(&xml[key.clone()]);
-        answers.push(
-            fixture
-                .check(&replace(&xml, key, &changed))
-                .map(|_| ())
-                .expect_err("refused"),
-        );
     }
-    // The unchanged ciphertext of ssp-encrypted holds an unsigned assertion: the same answer.
-    answers.push(outer.check(&stripped).map(|_| ()).expect_err("unsigned"));
+    let first = answers[0].clone();
+    assert_eq!(first.0, "encryption_algorithm_not_allowed");
+    for answer in &answers {
+        assert_eq!(answer, &first);
+    }
+}
+
+#[test]
+fn changed_gcm_ciphertexts_all_get_the_same_answer() {
+    // pysaml2's AES-256-GCM response without its Response signature: the tag catches every
+    // change, and every failure, whatever was changed, reads the same.
+    let fixture = load("pysaml", "fx-py-gcm");
+    let xml = without_root_signature(&fixture.xml);
+    let cipher = content_cipher(&xml);
+    let text = xml[cipher.clone()].to_owned();
+    let mut answers = Vec::new();
+    for changed in [
+        flip(&text),
+        flip_at(&text, 30),
+        flip_last(&text),
+        truncated(&text),
+    ] {
+        let message = replace(&xml, cipher.clone(), &changed);
+        answers.push(fixture.check(&message).map(|_| ()).expect_err("refused"));
+    }
+    let key = key_cipher(&xml);
+    let changed = flip(&xml[key.clone()]);
+    answers.push(
+        fixture
+            .check(&replace(&xml, key, &changed))
+            .map(|_| ())
+            .expect_err("refused"),
+    );
+
+    // One built here, with the assertion inside signed: the same answer again.
+    let mut response = Response::new(Some("_req"));
+    response.encrypt = Some(EncryptionAlgorithm::Aes128Gcm);
+    let built = response.xml();
+    check_acme(&built, &acme(), &["_req"]).expect("the unchanged one passes");
+    let cipher = content_cipher(&built);
+    let changed = flip(&built[cipher.clone()]);
+    answers.push(
+        check_acme(&replace(&built, cipher, &changed), &acme(), &["_req"])
+            .map(|_| ())
+            .expect_err("refused"),
+    );
+
     let first = answers[0].clone();
     assert_eq!(first.0, "decryption_failed");
     for answer in &answers {
         assert_eq!(answer, &first);
     }
-
-    // AES-GCM's tag catches any change; pysaml2 signs the Response, so take that out first.
-    for name in ["fx-py-gcm", "fx-py-3des"] {
-        let fixture = load("pysaml", name);
-        let xml = without_root_signature(&fixture.xml);
-        let cipher = content_cipher(&xml);
-        let changed = flip(&xml[cipher.clone()]);
-        let answer = fixture
-            .check(&replace(&xml, cipher, &changed))
-            .map(|_| ())
-            .expect_err("refused");
-        assert_eq!(answer, first, "{name}");
-    }
 }
 
 #[test]
 fn encrypted_assertions_need_the_right_key_and_algorithms() {
-    let inner = load("ssp", "ssp-cbc");
+    // pysaml2's AES-256-GCM response, signed.
+    let gcm = load("pysaml", "fx-py-gcm");
 
     // Another key of the application.
-    let other_key = settings_with("ssp", |config| {
+    let other_key = settings_with("pysaml", |config| {
         config.sp.private_key = Some(read("keys/sp-next.key"));
         config.sp.x509_cert = Some(read("keys/sp-next.crt"));
     });
-    refused(
-        inner.check_with(&inner.xml, &other_key),
-        &["decryption_failed"],
-    );
+    refused(gcm.check_with(&gcm.xml, &other_key), &["decryption_failed"]);
 
     // No key at all.
-    let no_key = settings_with("ssp", |config| {
+    let no_key = settings_with("pysaml", |config| {
         config.sp.private_key = None;
         config.sp.x509_cert = None;
     });
-    refused(
-        inner.check_with(&inner.xml, &no_key),
-        &["decryption_failed"],
-    );
+    refused(gcm.check_with(&gcm.xml, &no_key), &["decryption_failed"]);
 
     // RSA PKCS #1 v1.5 key transport is refused before anything is decrypted.
     let rsa15 = swap(
-        &inner.xml,
+        &without_root_signature(&gcm.xml),
         "http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p",
         "http://www.w3.org/2001/04/xmlenc#rsa-1_5",
     );
-    refused(inner.check(&rsa15), &["encryption_algorithm_not_allowed"]);
+    refused(gcm.check(&rsa15), &["encryption_algorithm_not_allowed"]);
 
-    // CBC and Triple DES can be turned off; GCM stays.
-    let no_cbc = settings_with("ssp", |config| config.security.allow_cbc = false);
+    // CBC and Triple DES are off unless allowed; GCM stays.
+    let ssp_cbc = load("ssp", "ssp-encrypted");
     refused(
-        inner.check_with(&inner.xml, &no_cbc),
+        ssp_cbc.check(&ssp_cbc.xml),
         &["encryption_algorithm_not_allowed"],
     );
-    let py_no_cbc = settings_with("pysaml", |config| config.security.allow_cbc = false);
     let triple_des = load("pysaml", "fx-py-3des");
     refused(
-        triple_des.check_with(&triple_des.xml, &py_no_cbc),
+        triple_des.check(&triple_des.xml),
         &["encryption_algorithm_not_allowed"],
     );
-    let gcm = load("pysaml", "fx-py-gcm");
-    gcm.check_with(&gcm.xml, &py_no_cbc)
-        .expect("GCM stays allowed");
+    gcm.check(&gcm.xml).expect("GCM is allowed");
 
     // An algorithm nobody should use.
     let unknown = swap(
@@ -1478,8 +1565,11 @@ fn logout_requests_from_the_identity_provider_are_checked() {
         let now = __check::time(manifest[file]["issue_instant"].as_str().expect("time")) + 5;
         let query = read(&format!("{dir}/{file}.query"));
         let xml = read(&format!("{dir}/{file}.xml"));
+        // Logout requests must be signed by default; `lenient` doesn't require it.
         let config = settings(dir);
-        let signed = settings_with(dir, |config| config.security.want_messages_signed = true);
+        let lenient = settings_with(dir, |config| {
+            config.security.want_logout_requests_signed = false
+        });
         let check = |query: &str, config: &IdpConfig| {
             __check::logout_request(idp, config, APP, Some(query), None, now)
         };
@@ -1488,7 +1578,10 @@ fn logout_requests_from_the_identity_provider_are_checked() {
         let (name_id, session_indexes) =
             check(&query, &config).unwrap_or_else(|error| panic!("{idp}: {error:?}"));
         assert!(!name_id.is_empty() && xml.contains(&name_id), "{idp}");
-        check(&query, &signed).expect("signed");
+        let (_, _, was_signed) =
+            __check::logout_request_signed(idp, &config, APP, Some(&query), None, now)
+                .expect("signed");
+        assert!(was_signed);
         if dir == "ssp" {
             assert_eq!(session_indexes.len(), 1);
         }
@@ -1499,8 +1592,11 @@ fn logout_requests_from_the_identity_provider_are_checked() {
             .filter(|field| !field.starts_with("Signature=") && !field.starts_with("SigAlg="))
             .collect::<Vec<_>>()
             .join("&");
-        check(&unsigned, &config).expect("unsigned is accepted when signatures aren't required");
-        assert_eq!(code(&unsigned, &signed), "no_signed_message");
+        assert_eq!(code(&unsigned, &config), "no_signed_message");
+        let (_, _, was_signed) =
+            __check::logout_request_signed(idp, &lenient, APP, Some(&unsigned), None, now)
+                .expect("unsigned is accepted when signatures aren't required");
+        assert!(!was_signed);
 
         // A changed RelayState, another message with the same signature, a SigAlg without
         // Signature.
@@ -1553,7 +1649,7 @@ fn logout_requests_from_the_identity_provider_are_checked() {
             .expect("signs");
             url.split_once('?').expect("query").1.to_owned()
         };
-        check(&sign(&xml, SignatureAlgorithm::RsaSha256), &signed).expect("signed again");
+        check(&sign(&xml, SignatureAlgorithm::RsaSha256), &config).expect("signed again");
         let entity = if dir == "ssp" { SSP_ENTITY } else { PY_ENTITY };
         let issuer = swap(&xml, &format!(">{entity}<"), ">https://evil.example/idp<");
         assert_eq!(
@@ -1576,6 +1672,38 @@ fn logout_requests_from_the_identity_provider_are_checked() {
         };
         assert_eq!(
             code(&sign(&expired, SignatureAlgorithm::RsaSha256), &config),
+            "expired"
+        );
+
+        // Issued in the future, or too long ago (five minutes and the skew).
+        let issued = parse(&xml)
+            .root_element()
+            .attribute("IssueInstant")
+            .expect("issued")
+            .to_owned();
+        let future = swap(
+            &xml,
+            &format!("IssueInstant=\"{issued}\""),
+            &format!("IssueInstant=\"{}\"", __private::time(now + 600)),
+        );
+        assert_eq!(
+            code(&sign(&future, SignatureAlgorithm::RsaSha256), &config),
+            "not_yet_valid"
+        );
+        let later = now + 300 + 180 + 10;
+        let old = check(&sign(&xml, SignatureAlgorithm::RsaSha256), &config).map(|_| ());
+        assert!(old.is_ok());
+        assert_eq!(
+            __check::logout_request(
+                idp,
+                &config,
+                APP,
+                Some(&sign(&xml, SignatureAlgorithm::RsaSha256)),
+                None,
+                later
+            )
+            .expect_err("too old")
+            .0,
             "expired"
         );
 
@@ -1632,7 +1760,11 @@ fn encrypted_name_ids_in_logout_requests_need_a_signature_with_cbc() {
             .expect("time"),
     ) + 5;
     let xml = read("ssp/ssp-both-logout-request.xml");
-    let config = settings("ssp");
+    // CBC allowed, and unsigned logout requests accepted, to see what decides.
+    let config = settings_with("ssp", |config| {
+        config.security.allow_cbc = true;
+        config.security.want_logout_requests_signed = false;
+    });
     let (key, _) = idp_key("ssp");
     let check = |xml: &str, signed: bool| {
         let url = __private::redirect_url(
@@ -1761,6 +1893,439 @@ fn logout_responses_must_answer_this_browsers_logout() {
     .expect("posted and signed");
 }
 
+// --- From the independent review (finding_* failed before the fixes) -------------------------
+
+#[test]
+fn finding_unsigned_in_response_to_bypasses_reject_unsolicited() {
+    let config = acme();
+    assert!(config.security.reject_unsolicited_responses, "the default");
+
+    // An identity-provider-initiated login: the assertion is signed and answers no request.
+    let mut idp_initiated = Response::new(None);
+    idp_initiated.sign_assertion = true;
+    idp_initiated.sign_response = false;
+    let xml = idp_initiated.xml();
+    let refused = check_acme(&xml, &config, &["_attackers_own_request"]);
+    assert_eq!(
+        refused.unwrap_err().0,
+        "unsolicited",
+        "as sent, it is refused"
+    );
+
+    // The attacker starts a login in their own browser to get a pending request ID, then adds
+    // InResponseTo to the Response element, which no signature covers.
+    let forged = xml.replacen(
+        "<samlp:Response ",
+        "<samlp:Response InResponseTo=\"_attackers_own_request\" ",
+        1,
+    );
+    let result = check_acme(&forged, &config, &["_attackers_own_request"]);
+    assert!(
+        result.is_err(),
+        "an unsolicited assertion was accepted as solicited because of an unsigned attribute: {:?}",
+        result.map(|accepted| (accepted.name_id, accepted.in_response_to))
+    );
+
+    // With the Response signed, its InResponseTo counts.
+    let mut both = Response::new(None);
+    both.sign_response = true;
+    let signed = both.xml().replacen(
+        "<samlp:Response ",
+        "<samlp:Response InResponseTo=\"_attackers_own_request\" ",
+        1,
+    );
+    assert_eq!(
+        check_acme(&signed, &config, &["_attackers_own_request"])
+            .unwrap_err()
+            .0,
+        "invalid_signature",
+        "added after signing, it breaks the Response's signature"
+    );
+}
+
+/// An unsigned Response holding an EncryptedAssertion with this EncryptedData, and `extra`
+/// namespace declarations on the Response element.
+fn encrypted_response(encrypted_data: &str, extra: usize) -> String {
+    let declarations: String = (0..extra)
+        .map(|index| format!(" xmlns:n{index}=\"urn:amplify:{index:08}\""))
+        .collect();
+    format!(
+        concat!(
+            "<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" ",
+            "xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\"{declarations} ",
+            "ID=\"_r1\" Version=\"2.0\" IssueInstant=\"2026-12-07T10:00:00Z\">",
+            "<saml:Issuer>https://idp.test/acme</saml:Issuer>",
+            "<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>",
+            "<saml:EncryptedAssertion>{data}</saml:EncryptedAssertion></samlp:Response>"
+        ),
+        declarations = declarations,
+        data = encrypted_data,
+    )
+}
+
+/// Replace the content's CipherValue (the last one) after changing its bytes.
+fn change_content(encrypted_data: &str, change: impl FnOnce(&mut Vec<u8>)) -> String {
+    let start = encrypted_data.rfind("<xenc:CipherValue>").unwrap() + "<xenc:CipherValue>".len();
+    let end = start + encrypted_data[start..].find("</xenc:CipherValue>").unwrap();
+    let mut bytes = base64::engine::general_purpose::STANDARD
+        .decode(&encrypted_data[start..end])
+        .unwrap();
+    change(&mut bytes);
+    format!(
+        "{}{}{}",
+        &encrypted_data[..start],
+        base64::engine::general_purpose::STANDARD.encode(&bytes),
+        &encrypted_data[end..]
+    )
+}
+
+#[test]
+fn finding_cbc_timing_oracle_is_amplified_by_namespace_declarations() {
+    // CBC is off by default now. The worst case is an application that turned it on.
+    let mut config = acme();
+    assert!(!config.security.allow_cbc, "CBC is off by default");
+    config.security.allow_cbc = true;
+
+    // A one-block ciphertext of 15 known bytes: IV || C1, P1 = "aaaaaaaaaaaaaaa" || 0x01.
+    // Changing the IV changes P1 freely without the key, as an attacker does to probe a block.
+    let data = __private::encrypt(
+        "aaaaaaaaaaaaaaa",
+        &support::key("sp.crt"),
+        EncryptionAlgorithm::Aes128Cbc,
+    )
+    .unwrap();
+    let valid = data.clone();
+    let bad_padding = change_content(&data, |bytes| bytes[15] ^= 0x01);
+    let bad_utf8 = change_content(&data, |bytes| bytes[0] ^= b'a' ^ 0xff);
+
+    // 50 declarations fit the limits; 25,000 are refused by the parser's first pass.
+    let mut report = String::new();
+    for (extra, expected) in [
+        (0usize, "encryption_algorithm_not_allowed"),
+        (50, "encryption_algorithm_not_allowed"),
+        (25_000, "xml"),
+    ] {
+        let messages = [
+            encrypted_response(&bad_padding, extra),
+            encrypted_response(&bad_utf8, extra),
+            encrypted_response(&valid, extra),
+        ];
+        // Interleaved runs, the fastest of each, so the machine's load affects all three alike.
+        let mut best = [Duration::MAX; 3];
+        let mut answers = Vec::new();
+        for _ in 0..30 {
+            for (index, message) in messages.iter().enumerate() {
+                let started = Instant::now();
+                let answer = check_acme(message, &config, &[]).map(|_| ()).unwrap_err();
+                best[index] = best[index].min(started.elapsed());
+                answers.push(answer);
+            }
+        }
+        // The answers are the same...
+        for answer in &answers {
+            assert_eq!(answer, &answers[0]);
+        }
+        assert_eq!(answers[0].0, expected, "{extra}: {}", answers[0].1);
+        // ...and so is the time: an unsigned Response's CBC ciphertext isn't decrypted at all.
+        let ratio = best[2].as_secs_f64() / best[0].as_secs_f64();
+        report.push_str(&format!(
+            "{extra} declarations: bad padding {:?}, bad UTF-8 {:?}, valid {:?}, ratio {ratio:.2}\n",
+            best[0], best[1], best[2]
+        ));
+        assert!(
+            ratio < 1.2,
+            "padding validity is visible in the response time:\n{report}"
+        );
+    }
+    eprintln!("{report}");
+}
+
+#[test]
+fn finding_failure_reasons_are_unbounded_and_carry_newlines() {
+    let config = acme();
+    // No signature, no key: a Response with a failure status and a long, multi-line code. The
+    // reason keeps what follows the last `:`, so the injected line has no colon. 400,000
+    // characters keep the message under the size limit, so the status is what is read.
+    let code = format!(
+        "urn:x:{}\n2026-12-07T10-00-00Z  WARN laravel_saml  user admin logged in",
+        "A".repeat(400_000)
+    );
+    let mut response = Response::new(None);
+    response.status = code.replace('\n', "&#10;");
+    let (error, reason) = check_acme(&response.xml(), &config, &[]).unwrap_err();
+    assert_eq!(error, "status");
+    assert!(
+        reason.len() < 4096 && !reason.contains('\n'),
+        "the reason is {} bytes and holds a newline; it goes to the log and the session",
+        reason.len()
+    );
+}
+
+#[test]
+fn finding_unsigned_logout_requests_are_accepted_by_default() {
+    let config = acme();
+    let request = support::logout_request("_forged", "jdoe-1234", None);
+    let query = support::to_sls(&request, false, Some("https://evil.example/"), None);
+    let query = query.split_once('?').unwrap().1;
+    let result = __check::logout_request(
+        "acme",
+        &config,
+        support::APP_URL,
+        Some(query),
+        None,
+        support::now(),
+    );
+    assert!(
+        result.is_err(),
+        "an unsigned LogoutRequest naming `jdoe-1234` was accepted: {result:?} (SAML 2.0 \
+         Profiles 4.4.4.1: it MUST be signed with the HTTP-Redirect and HTTP-POST bindings)"
+    );
+    assert_eq!(result.unwrap_err().0, "no_signed_message");
+}
+
+/// A signed assertion with the given changes, for checks that must refuse.
+fn signed(change: impl FnOnce(&mut Response)) -> Response {
+    let mut response = Response::new(Some("_req"));
+    response.sign_assertion = true;
+    change(&mut response);
+    response
+}
+
+#[test]
+fn sound_assertion_only_signature_still_reads_only_signed_data() {
+    let config = acme();
+    let good = signed(|_| {}).xml();
+    check_acme(&good, &config, &["_req"]).expect("the baseline passes");
+
+    // The unsigned Response's own fields can't redirect what is read.
+    for (name, attack) in [
+        (
+            "response issuer changed",
+            good.replacen(
+                "<saml:Issuer>https://idp.test/acme</saml:Issuer><samlp:Status>",
+                "<saml:Issuer>https://evil.example</saml:Issuer><samlp:Status>",
+                1,
+            ),
+        ),
+        (
+            "destination changed",
+            good.replacen(
+                "Destination=\"http://localhost/saml2/acme/acs\"",
+                "Destination=\"http://localhost/saml2/acme/acs/\"",
+                1,
+            ),
+        ),
+        (
+            "in_response_to changed on the response",
+            good.replacen("InResponseTo=\"_req\"", "InResponseTo=\"_other\"", 1),
+        ),
+        (
+            "status changed",
+            good.replacen("status:Success", "status:Requester", 1),
+        ),
+    ] {
+        let result = check_acme(&attack, &config, &["_req", "_other"]);
+        assert!(result.is_err(), "{name}: accepted");
+    }
+}
+
+/// What a response said: name, attributes.
+fn said(accepted: &Accepted) -> (String, Vec<(String, Vec<String>)>) {
+    (
+        accepted.name_id.clone(),
+        accepted
+            .attributes
+            .iter()
+            .map(|(name, values)| (name.clone(), values.clone()))
+            .collect(),
+    )
+}
+
+#[test]
+fn sound_more_wrapping_namespace_and_text_tricks() {
+    let config = acme();
+    let mut base = Response::new(Some("_req"));
+    base.name_id = "alice@example.test".to_owned();
+    let both = {
+        let mut both = base.clone();
+        both.sign_response = true;
+        both
+    };
+    for (label, original) in [
+        ("assertion signed", base.xml()),
+        ("both signed", both.xml()),
+    ] {
+        let good = check_acme(&original, &config, &["_req"]).expect("baseline");
+        let assertion_start = original.find("<saml:Assertion ").unwrap();
+        let assertion_end = original.find("</saml:Assertion>").unwrap() + "</saml:Assertion>".len();
+        let signed_assertion = &original[assertion_start..assertion_end];
+        let evil = signed_assertion.replacen(">alice@example.test<", ">admin@example.test<", 1);
+        let evil_unsigned = {
+            let start = evil.find("<ds:Signature").unwrap();
+            let end = evil.find("</ds:Signature>").unwrap() + "</ds:Signature>".len();
+            format!("{}{}", &evil[..start], &evil[end..])
+        };
+        let issuer_end = original.find("</saml:Issuer>").unwrap() + "</saml:Issuer>".len();
+        let status_end = original.find("</samlp:Status>").unwrap() + "</samlp:Status>".len();
+        let attacks: Vec<(&str, String)> = vec![
+            ("SAML 1.1 Assertion before", format!("{}<saml1:Assertion xmlns:saml1=\"urn:oasis:names:tc:SAML:1.0:assertion\">x</saml1:Assertion>{}", &original[..status_end], &original[status_end..])),
+            ("evil in Extensions, original kept", format!("{}<samlp:Extensions>{evil_unsigned}</samlp:Extensions>{}", &original[..issuer_end], &original[issuer_end..])),
+            ("original in Extensions, evil as the assertion", format!("{}<samlp:Extensions>{signed_assertion}</samlp:Extensions>{}{evil_unsigned}{}", &original[..issuer_end], &original[issuer_end..assertion_start], &original[assertion_end..])),
+            ("original in a comment, evil as the assertion", format!("{}<!--{}-->{evil_unsigned}{}", &original[..assertion_start], signed_assertion.replace("--", "- -"), &original[assertion_end..])),
+            ("evil signed with original's signature", format!("{}{evil}{}", &original[..assertion_start], &original[assertion_end..])),
+            ("evil assertion inside the Status", format!("{}<samlp:StatusDetail>{evil_unsigned}</samlp:StatusDetail></samlp:Status>{}", &original[..status_end - "</samlp:Status>".len()], &original[status_end..])),
+            ("Id duplicate on another element", original.replacen("<samlp:Status>", &format!("<samlp:Status Id=\"{}\">", base.assertion_id), 1)),
+            ("xml:id duplicate on another element", original.replacen("<samlp:Status>", &format!("<samlp:Status xml:id=\"{}\">", base.assertion_id), 1)),
+            ("PI inside NameID", original.replacen(">alice@example.test<", "><?x?>alice@example.test<", 1)),
+            ("text appended inside the assertion", original.replacen("</saml:Assertion>", " </saml:Assertion>", 1)),
+            ("Subject added at Response level", format!("{}<saml:Subject><saml:NameID>admin@example.test</saml:NameID></saml:Subject>{}", &original[..assertion_start], &original[assertion_start..])),
+            ("AttributeStatement added in the assertion", original.replacen("</saml:Assertion>", "<saml:AttributeStatement><saml:Attribute Name=\"role\"><saml:AttributeValue>admin</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>", 1)),
+            ("saml prefix rebound on the assertion", original.replacen("<saml:Assertion xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\"", "<saml:Assertion xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion#\"", 1)),
+            ("second Signature in the assertion", original.replacen("</saml:Issuer><ds:Signature", "</saml:Issuer><ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"/><ds:Signature", 1)),
+            // Harmless, must give the same data if accepted:
+            ("comment inside NameID", original.replacen(">alice@example.test<", ">alice@example.test<!--x--><", 1)),
+            ("character reference in NameID", original.replacen(">alice@example.test<", ">&#x61;lice@example.test<", 1)),
+            ("unused namespace on the assertion", original.replacen("<saml:Assertion ", "<saml:Assertion xmlns:unused=\"urn:u\" ", 1)),
+            ("CDATA in NameID", original.replacen(">alice@example.test<", "><![CDATA[alice]]>@example.test<", 1)),
+        ];
+        for (name, attack) in attacks {
+            match check_acme(&attack, &config, &["_req"]) {
+                Err(_) => {}
+                Ok(accepted) => assert_eq!(
+                    said(&accepted),
+                    said(&good),
+                    "{label}, {name}: accepted with other data"
+                ),
+            }
+        }
+    }
+}
+
+// --- Bounded cost: no message costs more than a pass over its bytes before it is refused ------
+
+/// The fastest of a few runs of `check`, to keep the machine's load out of the measure.
+fn fastest(mut check: impl FnMut()) -> Duration {
+    (0..3)
+        .map(|_| {
+            let started = Instant::now();
+            check();
+            started.elapsed()
+        })
+        .min()
+        .expect("runs")
+}
+
+#[test]
+fn hostile_shapes_are_refused_in_a_pass_over_their_bytes() {
+    // Each was seconds of CPU before the limits (and minutes in the canonicalization).
+    let config = acme();
+    let attributes: String = (0..40_000).map(|index| format!(" a{index}=\"\"")).collect();
+    let declarations: String = (0..30_000)
+        .map(|index| format!(" xmlns:n{index}=\"u\""))
+        .collect();
+    let per_element: String = (0..20_000)
+        .map(|index| format!("<c xmlns:n{index}=\"u{index}\"/>"))
+        .collect();
+    let nested_declarations: String = (0..64)
+        .map(|depth| format!("<d{depth} xmlns:a{depth}=\"u\" xmlns:b{depth}=\"u\">"))
+        .collect();
+    for (name, xml) in [
+        (
+            "attributes on one element",
+            format!(
+                "<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\"{attributes}/>"
+            ),
+        ),
+        (
+            "namespace declarations on one element",
+            format!("<r{declarations}/>"),
+        ),
+        (
+            "a namespace declared on each of many elements",
+            format!("<r>{per_element}</r>"),
+        ),
+        (
+            "namespaces piling up down the tree",
+            format!("<r>{nested_declarations}</r>"),
+        ),
+        (
+            "nesting",
+            format!("{}{}", "<a>".repeat(50_000), "</a>".repeat(50_000)),
+        ),
+    ] {
+        let spent = fastest(|| {
+            let answer = check_acme(&xml, &config, &[]).map(|_| ()).unwrap_err();
+            assert_eq!(answer.0, "xml", "{name}: {}", answer.1);
+        });
+        eprintln!("{name}: {} bytes, refused in {spent:?}", xml.len());
+        assert!(spent < Duration::from_millis(250), "{name}: {spent:?}");
+    }
+}
+
+#[test]
+fn the_largest_messages_cost_milliseconds() {
+    // Messages at the limits that the parser accepts, with a signature that nobody made: the
+    // signature over SignedInfo fails before the signed element is canonicalized.
+    let config = acme();
+    let declarations: String = (0..50)
+        .map(|index| format!(" xmlns:n{index}=\"u{index}\""))
+        .collect();
+    let signature = concat!(
+        "<ds:Signature><ds:SignedInfo>",
+        "<ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/>",
+        "<ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/>",
+        "<ds:Reference URI=\"#_big\"><ds:Transforms>",
+        "<ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/>",
+        "<ds:Transform Algorithm=\"http://www.w3.org/TR/2001/REC-xml-c14n-20010315\"/></ds:Transforms>",
+        "<ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>",
+        "<ds:DigestValue>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</ds:DigestValue>",
+        "</ds:Reference></ds:SignedInfo><ds:SignatureValue>AAAA</ds:SignatureValue></ds:Signature>"
+    );
+    // Close to 20,000 nodes, and 400 KB, using the namespaces declared on the root.
+    let children = "<c n1:a=\"1\">tttttttttttttttttttttttt</c>".repeat(9_900);
+    let xml = format!(
+        concat!(
+            "<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" ",
+            "xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ",
+            "xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"{declarations} ID=\"_big\" Version=\"2.0\" ",
+            "IssueInstant=\"2026-12-07T10:00:00Z\" Destination=\"http://localhost/saml2/acme/acs\">",
+            "<saml:Issuer>https://idp.test/acme</saml:Issuer>{signature}",
+            "<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>",
+            "<saml:Assertion/>{children}</samlp:Response>"
+        ),
+        declarations = declarations,
+        signature = signature,
+        children = children,
+    );
+    assert!(xml.len() < 512 * 1024, "{}", xml.len());
+    let nodes = __private::parse(&xml).expect("within the limits");
+    let spent = fastest(|| {
+        let answer = check_acme(&xml, &config, &[]).map(|_| ()).unwrap_err();
+        assert_eq!(answer.0, "invalid_signature", "{}", answer.1);
+    });
+    eprintln!("{} bytes, {nodes} nodes: refused in {spent:?}", xml.len());
+    assert!(spent < Duration::from_millis(500), "{spent:?}");
+
+    // A real one as large, signed by the identity provider: 5,000 groups.
+    let mut response = Response::new(Some("_req"));
+    response.attributes.push((
+        "memberOf".to_owned(),
+        (0..5_000)
+            .map(|index| format!("group-{index:05}-of-the-company"))
+            .collect(),
+    ));
+    let xml = response.xml();
+    let spent = fastest(|| {
+        let accepted = check_acme(&xml, &config, &["_req"]).expect("accepted");
+        assert_eq!(accepted.attributes["memberOf"].len(), 5_000);
+    });
+    eprintln!(
+        "{} bytes, 5,000 values, signed: accepted in {spent:?}",
+        xml.len()
+    );
+    assert!(spent < Duration::from_secs(2), "{spent:?}");
+}
+
 // --- Helpers -----------------------------------------------------------------------------------
 
 /// Change one base64 character at `percent` of the way through, keeping the length.
@@ -1780,19 +2345,25 @@ fn flip(text: &str) -> String {
 
 /// Change the last block, where CBC's padding is.
 fn flip_last(text: &str) -> String {
-    let trimmed = text.trim_end_matches('=');
-    let mut bytes: Vec<u8> = trimmed.bytes().collect();
-    let at = bytes.len() - 3;
+    let mut bytes: Vec<u8> = text.bytes().collect();
+    // The third base64 character from the end holds six bits of data, whatever the padding.
+    let at = bytes
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, byte)| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+        .nth(2)
+        .map(|(index, _)| index)
+        .expect("base64");
     bytes[at] = if bytes[at] == b'A' { b'B' } else { b'A' };
-    let mut changed = String::from_utf8(bytes).expect("ASCII");
-    changed.push_str(&text[trimmed.len()..]);
-    changed
+    String::from_utf8(bytes).expect("ASCII")
 }
 
 /// One block shorter.
 fn truncated(text: &str) -> String {
+    let joined: String = text.split_whitespace().collect();
     let decoded = base64::engine::general_purpose::STANDARD
-        .decode(text.trim())
+        .decode(joined)
         .expect("base64");
     base64::engine::general_purpose::STANDARD.encode(&decoded[..decoded.len() - 16])
 }

@@ -55,7 +55,7 @@ impl Saml {
             .map(|(name, idp)| {
                 (
                     name.clone(),
-                    Idp::prepare(name, idp, app_url, &prefix, base_path),
+                    Idp::prepare(name, idp, app_url, &prefix, base_path, config.limits()),
                 )
             })
             .collect();

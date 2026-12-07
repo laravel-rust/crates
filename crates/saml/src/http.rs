@@ -22,10 +22,7 @@ use crate::state::{self, Saml, StoredLogin};
 use crate::user::SamlUser;
 
 /// How long a posted message waits for the browser to come back for it.
-const HANDOFF_SECONDS: i64 = 300;
-/// The largest posted form the routes keep. A message as large as the XML parser takes (1 MiB)
-/// fits, after base64 and form encoding.
-const MAX_FORM: usize = 2 * 1024 * 1024;
+const HANDOFF_SECONDS: i64 = 60;
 /// The query parameter that names a posted message.
 const HANDOFF: &str = "saml_handoff";
 
@@ -166,7 +163,7 @@ impl LoginRequest {
         {
             fake.record_redirect(self.idp.name());
         }
-        let relay_state = self.return_to.filter(|url| is_safe_redirect(url));
+        let relay_state = self.return_to.and_then(|url| safe_redirect(&url));
         (relay_state, xml)
     }
 }
@@ -233,7 +230,7 @@ fn send(
                         "signing needs the SP private key and certificate",
                     ));
                 };
-                let id = crate::xml::parse(xml)
+                let id = crate::xml::parse_with(xml, crate::xml::Limits::LOCAL)
                     .ok()
                     .and_then(|document| document.root_element().attribute("ID").map(str::to_owned))
                     .unwrap_or_default();
@@ -265,22 +262,37 @@ fn no_store(response: Response) -> Response {
     response.with_header("cache-control", "no-store")
 }
 
-/// Whether a URL may be redirected to: a path on this application, or a URL whose host is the
-/// application's (`APP_URL`). Protocol-relative URLs, backslashes and control characters are
-/// refused, so a RelayState can't send users to another site.
-pub(crate) fn is_safe_redirect(url: &str) -> bool {
+/// A URL that users may be redirected to, ready for a `Location` header: a path on this
+/// application, or a URL whose origin is the application's (`APP_URL`). Protocol-relative
+/// URLs, backslashes and control characters are refused, so a RelayState can't send users to
+/// another site. Characters outside ASCII are percent-encoded.
+pub(crate) fn safe_redirect(url: &str) -> Option<String> {
     if url.is_empty() || url.len() > 2048 || url.chars().any(|c| c.is_control() || c == '\\') {
-        return false;
+        return None;
     }
-    if url.starts_with('/') {
-        return !url.starts_with("//");
+    let allowed = if url.starts_with('/') {
+        !url.starts_with("//")
+    } else {
+        let lower = url.to_ascii_lowercase();
+        (lower.starts_with("https://") || lower.starts_with("http://"))
+            && origin(url)
+                .is_some_and(|origin| Some(origin) == self::origin(&laravel::config().app.url))
+    };
+    if !allowed {
+        return None;
     }
-    let lower = url.to_ascii_lowercase();
-    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
-        return false;
+    let mut encoded = String::with_capacity(url.len());
+    for character in url.chars() {
+        if character.is_ascii() {
+            encoded.push(character);
+        } else {
+            let mut bytes = [0; 4];
+            for byte in character.encode_utf8(&mut bytes).bytes() {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        }
     }
-    let app = laravel::config().app.url.clone();
-    origin(url).is_some_and(|origin| Some(origin) == self::origin(&app))
+    Some(encoded)
 }
 
 /// `scheme://host:port` of an absolute URL, lower-cased.
@@ -360,8 +372,9 @@ pub async fn login(
     Ok(login.send(&session)?)
 }
 
-/// `GET {prefix}/{idp}/logout?returnTo=...`: log the user out at the identity provider, which
-/// answers at the `sls` route. Without single logout there, the user is logged out here only.
+/// `GET {prefix}/{idp}/logout?returnTo=...`: log the user out here, dispatching [`SamlLogout`],
+/// and then at the identity provider, which answers at the `sls` route. Without single logout
+/// there, or without a SAML login in this session, the user is logged out here only.
 ///
 /// # Errors
 ///
@@ -374,28 +387,31 @@ pub async fn logout(
 ) -> laravel::Result<Response> {
     let saml = Saml::current()?;
     let idp = saml.idp(&idp)?;
-    let return_to = query_value(&request, "returnTo").filter(|url| is_safe_redirect(url));
+    let return_to = query_value(&request, "returnTo").and_then(|url| safe_redirect(&url));
     let stored = state::stored_login(&session).filter(|login| login.idp == idp.name());
 
+    // Out of the application first, so the user is logged out here even when the identity
+    // provider never answers.
+    if let Some(fake) = saml.fake() {
+        fake.record_logout(idp.name());
+    }
+    session.forget(state::LOGIN);
+    SamlLogout {
+        idp: idp.name().to_owned(),
+        name_id: stored.as_ref().map(|login| login.name_id.value.clone()),
+        session_indexes: stored
+            .as_ref()
+            .and_then(|login| login.session_index.clone())
+            .into_iter()
+            .collect(),
+        origin: LogoutOrigin::Application,
+        request: RequestHandle::new(parts),
+    }
+    .dispatch()
+    .await?;
+
     let slo_url = idp.config().idp.slo_url.clone();
-    let (Some(slo_url), Some(stored), None) = (slo_url, stored.clone(), saml.fake()) else {
-        // Log out here only: no single logout, no SAML login in this session, or a fake.
-        if let Some(fake) = saml.fake() {
-            fake.record_logout(idp.name());
-        }
-        session.forget(state::LOGIN);
-        SamlLogout {
-            idp: idp.name().to_owned(),
-            name_id: stored.as_ref().map(|login| login.name_id.value.clone()),
-            session_indexes: stored
-                .and_then(|login| login.session_index)
-                .into_iter()
-                .collect(),
-            origin: LogoutOrigin::Application,
-            request: RequestHandle::new(parts),
-        }
-        .dispatch()
-        .await?;
+    let (Some(slo_url), Some(stored), None) = (slo_url, stored, saml.fake()) else {
         let target = return_to.unwrap_or_else(|| saml.config().logout_route.clone());
         return Ok(no_store(Redirect::to(target).into_response()));
     };
@@ -421,39 +437,45 @@ pub async fn logout(
     )?)
 }
 
-/// A message posted by the identity provider, waiting for the browser to come back for it.
+/// A message posted by the identity provider, decoded, waiting for the browser to come back for
+/// it.
 #[derive(Debug, Serialize, Deserialize)]
 struct Handoff {
     idp: String,
-    body: String,
+    request: bool,
+    xml: String,
+    relay_state: Option<String>,
 }
 
 /// Keep a posted message and send the browser back for it with a `GET`, which carries the
 /// session cookie that a cross-site `POST` doesn't (`SameSite=Lax`).
+///
+/// Only a form with exactly one `SAMLResponse` or `SAMLRequest`, which decodes to a message no
+/// larger than the limit, is kept, decoded, for a minute. Anything else is answered `400` here,
+/// where there is no session to report it in.
 async fn hand_off(idp: String, request: Request) -> laravel::Result<Response> {
     let saml = Saml::current()?;
-    saml.idp(&idp)?;
+    let idp = saml.idp(&idp)?;
     let body = request
         .content()
         .and_then(|content| std::str::from_utf8(content).ok())
-        .unwrap_or_default()
-        .to_owned();
-    // What's wrong with the form is said by the GET route, which has the session to flash it in.
-    if body.len() > MAX_FORM {
-        return Ok(failed(
-            &saml,
-            &idp,
-            &Invalid::new("invalid_binding", "the posted form is too large"),
-        ));
-    }
+        .unwrap_or_default();
+    let received = match binding::read_post(body, idp.inner().limits.bytes) {
+        Ok(received) => received,
+        Err(invalid) => {
+            tracing::warn!(idp = idp.name(), error = invalid.code, reason = %invalid.reason, "A posted SAML form was refused");
+            return Err(laravel::abort(400));
+        }
+    };
 
     let token = hex(&random_bytes(32));
-    laravel::cache::put(
-        &handoff_key(&token),
-        Handoff { idp, body },
-        HANDOFF_SECONDS.seconds(),
-    )
-    .await?;
+    let handoff = Handoff {
+        idp: idp.name().to_owned(),
+        request: received.kind == Kind::Request,
+        xml: received.xml,
+        relay_state: received.relay_state,
+    };
+    laravel::cache::put(&handoff_key(&token), handoff, HANDOFF_SECONDS.seconds()).await?;
     let target = format!("{}?{HANDOFF}={token}", request.uri().path());
     Ok(no_store(Redirect::to(target).status(303).into_response()))
 }
@@ -471,14 +493,25 @@ async fn take_handoff(idp: &str, token: &str) -> laravel::Result<Result<Received
             "the identity provider's message was already used or waited too long",
         )));
     };
-    Ok(binding::read_post(&handoff.body))
+    Ok(Ok(Received {
+        kind: if handoff.request {
+            Kind::Request
+        } else {
+            Kind::Response
+        },
+        xml: handoff.xml,
+        relay_state: handoff.relay_state,
+        query_signature: None,
+        redirect: false,
+    }))
 }
 
 /// `POST {prefix}/{idp}/acs`: the identity provider posts its response here.
 ///
 /// # Errors
 ///
-/// Answers `404` for an unknown identity provider.
+/// Answers `404` for an unknown identity provider, and `400` for a form without one SAML
+/// message of the allowed size.
 pub async fn acs_post(Params(idp): Params<String>, request: Request) -> laravel::Result<Response> {
     hand_off(idp, request).await
 }
@@ -538,23 +571,29 @@ pub async fn acs(
         ));
     }
 
+    // Parsing and checking take CPU time: off the async workers.
     let now = crate::time::now();
     let request_ids = state::pending_requests(&session, idp.name(), now);
-    let validated = match response::validate(
-        &received.xml,
-        &Expected {
-            idp: &idp,
+    let (xml, relay_state) = (received.xml, received.relay_state);
+    let checking = idp.clone();
+    let (xml, validated) = laravel::task::spawn_blocking(move || {
+        let expected = Expected {
+            idp: &checking,
             request_ids: &request_ids,
             now,
-        },
-    ) {
+        };
+        let validated = response::validate(&xml, &expected);
+        (xml, validated)
+    })
+    .await?;
+    let validated = match validated {
         Ok(validated) => validated,
         Err(invalid) => return Ok(failed(&saml, idp.name(), &invalid)),
     };
 
     // Each assertion is used once, for as long as it could be replayed.
     let fingerprint = hex(&DigestAlgorithm::Sha256
-        .digest(format!("{}\n{}", idp.name(), validated.assertion_id).as_bytes()));
+        .digest(format!("{}\n{}", validated.issuer, validated.assertion_id).as_bytes()));
     let ttl = validated.replayable_until.saturating_sub(now).max(1);
     if !laravel::cache::add(
         &format!("saml2:assertion:{fingerprint}"),
@@ -570,7 +609,7 @@ pub async fn acs(
                 "replayed",
                 format!(
                     "the assertion `{}` was already used",
-                    validated.assertion_id
+                    crate::error::quoted(&validated.assertion_id)
                 ),
             ),
         ));
@@ -609,9 +648,9 @@ pub async fn acs(
         response_id: validated.response_id.clone(),
         assertion_id: validated.assertion_id.clone(),
         raw_assertion: raw.then(|| validated.assertion_xml.clone()),
-        raw_response: raw.then(|| received.xml.clone()),
+        raw_response: raw.then_some(xml),
     };
-    log_in(&saml, &idp, &session, parts, user, received.relay_state).await
+    log_in(&saml, &idp, &session, parts, user, relay_state).await
 }
 
 /// Dispatch [`SamlLogin`], remember the login for logging out, and redirect.
@@ -624,11 +663,11 @@ async fn log_in(
     relay_state: Option<String>,
 ) -> laravel::Result<Response> {
     let redirect_to = relay_state
-        .filter(|url| is_safe_redirect(url))
+        .and_then(|url| safe_redirect(&url))
         .or_else(|| {
             session
                 .pull::<String>(state::INTENDED)
-                .filter(|url| is_safe_redirect(url))
+                .and_then(|url| safe_redirect(&url))
         })
         .unwrap_or_else(|| saml.config().login_route.clone());
 
@@ -660,13 +699,21 @@ async fn log_in(
 ///
 /// # Errors
 ///
-/// Answers `404` for an unknown identity provider.
+/// Answers `404` for an unknown identity provider, and `400` for a form without one SAML
+/// message of the allowed size.
 pub async fn sls_post(Params(idp): Params<String>, request: Request) -> laravel::Result<Response> {
     hand_off(idp, request).await
 }
 
+/// What the `sls` route read, checked.
+enum Logout {
+    Request(messages::IncomingLogoutRequest, Option<String>),
+    Response(messages::IncomingLogoutResponse, Option<String>),
+}
+
 /// `GET {prefix}/{idp}/sls`: a logout request from the identity provider, or its answer to the
-/// application's. Dispatches [`SamlLogout`].
+/// application's. A logout request that names the user logged in here dispatches
+/// [`SamlLogout`].
 ///
 /// # Errors
 ///
@@ -702,61 +749,88 @@ pub async fn sls(
         ));
     }
 
-    let received = match query_value(&request, HANDOFF) {
-        Some(token) => take_handoff(idp.name(), &token).await?,
-        None => binding::read_redirect(
-            request.uri().query().unwrap_or_default(),
-            idp.config().security.allow_sha1,
-        ),
+    let posted = match query_value(&request, HANDOFF) {
+        Some(token) => match take_handoff(idp.name(), &token).await? {
+            Ok(received) => Some(received),
+            Err(invalid) => return Ok(failed(&saml, idp.name(), &invalid)),
+        },
+        None => None,
     };
-    let received = match received {
-        Ok(received) => received,
+    let query = request.uri().query().unwrap_or_default().to_owned();
+    let expected = state::take_logout(&session, idp.name(), now);
+
+    // Decoding, parsing and checking take CPU time: off the async workers.
+    let checking = idp.clone();
+    let read = laravel::task::spawn_blocking(move || {
+        let received = match posted {
+            Some(received) => received,
+            None => binding::read_redirect(
+                &query,
+                checking.config().security.allow_sha1,
+                checking.inner().limits.bytes,
+            )?,
+        };
+        match received.kind {
+            Kind::Response => {
+                messages::read_logout_response(&received, &checking, expected.as_deref())
+                    .map(|response| Logout::Response(response, received.relay_state))
+            }
+            Kind::Request => messages::read_logout_request(&received, &checking, now)
+                .map(|request| Logout::Request(request, received.relay_state)),
+        }
+    })
+    .await?;
+    let read = match read {
+        Ok(read) => read,
         Err(invalid) => return Ok(failed(&saml, idp.name(), &invalid)),
     };
 
-    match received.kind {
-        Kind::Response => {
-            let expected = state::take_logout(&session, idp.name(), now);
-            let response =
-                match messages::read_logout_response(&received, &idp, expected.as_deref()) {
-                    Ok(response) => response,
-                    Err(invalid) => return Ok(failed(&saml, idp.name(), &invalid)),
-                };
-            let stored = state::stored_login(&session).filter(|login| login.idp == idp.name());
+    match read {
+        Logout::Response(response, relay_state) => {
+            // The user was logged out of the application when the logout started.
             session.forget(state::LOGIN);
-            SamlLogout {
-                idp: idp.name().to_owned(),
-                name_id: stored.as_ref().map(|login| login.name_id.value.clone()),
-                session_indexes: stored
-                    .and_then(|login| login.session_index)
-                    .into_iter()
-                    .collect(),
-                origin: LogoutOrigin::Application,
-                request: RequestHandle::new(parts),
-            }
-            .dispatch()
-            .await?;
             if response.status != STATUS_SUCCESS {
                 return Ok(failed(
                     &saml,
                     idp.name(),
                     &Invalid::new(
                         "logout_not_success",
-                        format!("the identity provider answered {}", response.status),
+                        format!(
+                            "the identity provider answered {}",
+                            crate::error::quoted(&response.status)
+                        ),
                     ),
                 ));
             }
-            let target = received
-                .relay_state
-                .filter(|url| is_safe_redirect(url))
+            let target = relay_state
+                .and_then(|url| safe_redirect(&url))
                 .unwrap_or_else(|| saml.config().logout_route.clone());
             Ok(no_store(Redirect::to(target).into_response()))
         }
-        Kind::Request => {
-            let logout = match messages::read_logout_request(&received, &idp, now) {
-                Ok(logout) => logout,
-                Err(invalid) => return Ok(failed(&saml, idp.name(), &invalid)),
-            };
+        Logout::Request(logout, relay_state) => {
+            // Each logout request is used once.
+            let fingerprint = hex(&DigestAlgorithm::Sha256
+                .digest(format!("{}\n{}", idp.config().idp.entity_id, logout.id).as_bytes()));
+            let ttl = logout.valid_until.saturating_sub(now).max(1);
+            if !laravel::cache::add(
+                &format!("saml2:logout-request:{fingerprint}"),
+                true,
+                ttl.seconds(),
+            )
+            .await?
+            {
+                return Ok(failed(
+                    &saml,
+                    idp.name(),
+                    &Invalid::new(
+                        "replayed",
+                        format!(
+                            "the logout request `{}` was already used",
+                            crate::error::quoted(&logout.id)
+                        ),
+                    ),
+                ));
+            }
 
             // Log out only the user this logout names, if they logged in here.
             let stored = state::stored_login(&session).filter(|login| login.idp == idp.name());
@@ -795,14 +869,16 @@ pub async fn sls(
                 ));
             };
             let (_, xml) = messages::logout_response(&idp, &logout.id, STATUS_SUCCESS, now);
-            let sign = idp.config().security.logout_response_signed;
+            // An answer to an unsigned request is never signed: the application's key would
+            // otherwise sign whatever ID and RelayState anyone sends.
+            let sign = idp.config().security.logout_response_signed && logout.signed;
             Ok(send(
                 &idp,
                 &endpoint,
                 config.slo_binding,
                 Kind::Response,
                 &xml,
-                received.relay_state.as_deref(),
+                relay_state.as_deref(),
                 sign,
                 &[],
             )?)

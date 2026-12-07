@@ -5,8 +5,7 @@
 //! element and everything under it: the `Signature` that the enveloped-signature transform
 //! removes. The walk keeps its own stack, so deep documents can't overflow the call stack.
 
-use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::collections::HashMap;
 
 use roxmltree::{Node, NodeId, NodeType};
 
@@ -72,13 +71,39 @@ impl Method {
     }
 }
 
-/// The namespace declarations rendered by the output ancestors: prefix (`""` for the default
-/// namespace) to URI.
-type Rendered = Rc<BTreeMap<String, String>>;
+/// The namespace state of the walk, kept as a stack per prefix (`""` for the default
+/// namespace) so that an element costs work only for the declarations it makes itself.
+#[derive(Default)]
+struct Namespaces<'a> {
+    /// The bindings in scope: the apex's, then each open element's own changes.
+    in_scope: HashMap<&'a str, Vec<&'a str>>,
+    /// The declarations the output has made on the open elements.
+    rendered: HashMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> Namespaces<'a> {
+    fn scope(&self, prefix: &str) -> Option<&'a str> {
+        self.in_scope
+            .get(prefix)
+            .and_then(|uris| uris.last().copied())
+    }
+
+    fn rendered(&self, prefix: &str) -> Option<&'a str> {
+        self.rendered
+            .get(prefix)
+            .and_then(|uris| uris.last().copied())
+    }
+}
+
+/// What an element pushed, to pop when it closes.
+struct Pushed<'a> {
+    in_scope: Vec<&'a str>,
+    rendered: Vec<&'a str>,
+}
 
 enum Step<'a, 'input> {
-    Open(Node<'a, 'input>, Rendered),
-    Close(&'input str),
+    Open(Node<'a, 'input>),
+    Close(&'input str, Pushed<'a>),
 }
 
 /// Canonicalize `apex` (an element, or the document's root node) without `exclude` and its
@@ -126,26 +151,42 @@ pub(crate) fn canonicalize(
     output.into_bytes()
 }
 
-fn walk(apex: Node<'_, '_>, exclude: Option<NodeId>, method: &Method, output: &mut String) {
-    let mut stack = vec![Step::Open(apex, Rc::new(BTreeMap::new()))];
+fn walk<'a, 'input>(
+    apex: Node<'a, 'input>,
+    exclude: Option<NodeId>,
+    method: &Method,
+    output: &mut String,
+) {
+    let mut namespaces = Namespaces::default();
+    let mut stack = vec![Step::Open(apex)];
 
     while let Some(step) = stack.pop() {
         match step {
-            Step::Close(qname) => {
+            Step::Close(qname, pushed) => {
                 output.push_str("</");
                 output.push_str(qname);
                 output.push('>');
+                for prefix in pushed.in_scope {
+                    if let Some(uris) = namespaces.in_scope.get_mut(prefix) {
+                        uris.pop();
+                    }
+                }
+                for prefix in pushed.rendered {
+                    if let Some(uris) = namespaces.rendered.get_mut(prefix) {
+                        uris.pop();
+                    }
+                }
             }
-            Step::Open(node, rendered) => match node.node_type() {
+            Step::Open(node) => match node.node_type() {
                 NodeType::Element => {
                     if Some(node.id()) == exclude {
                         continue;
                     }
-                    let rendered = open_element(node, node == apex, &rendered, method, output);
-                    stack.push(Step::Close(super::qname(node)));
-                    for child in node.children().collect::<Vec<_>>().into_iter().rev() {
-                        stack.push(Step::Open(child, Rc::clone(&rendered)));
-                    }
+                    let pushed = open_element(node, node == apex, &mut namespaces, method, output);
+                    stack.push(Step::Close(super::qname(node), pushed));
+                    let first = stack.len();
+                    stack.extend(node.children().map(Step::Open));
+                    stack[first..].reverse();
                 }
                 NodeType::Text => push_text(node.text().unwrap_or_default(), output),
                 NodeType::Comment if method.comments => push_comment(node, output),
@@ -156,85 +197,127 @@ fn walk(apex: Node<'_, '_>, exclude: Option<NodeId>, method: &Method, output: &m
     }
 }
 
-/// Write an element's start tag and return the namespace context its children inherit.
-fn open_element(
-    node: Node<'_, '_>,
+/// The namespace bindings that `node` changes from its parent's, with the default namespace as
+/// `""` and an undeclared default namespace as the URI `""`. For the apex, every binding in
+/// scope. Elements whose start tag declares nothing cost nothing here.
+fn own_bindings<'a>(
+    node: Node<'a, '_>,
     is_apex: bool,
-    rendered: &Rendered,
-    method: &Method,
-    output: &mut String,
-) -> Rendered {
-    // The namespaces in scope here, with the default namespace as "".
-    let mut in_scope: BTreeMap<&str, &str> = BTreeMap::new();
+    namespaces: &Namespaces<'a>,
+) -> Vec<(&'a str, &'a str)> {
+    let mut own = Vec::new();
+    if !is_apex {
+        let source = node.document().input_text();
+        let tag = &source[node.range().start..super::start_tag_end(node)];
+        if !tag.contains("xmlns") {
+            return own;
+        }
+    }
+    let mut default = "";
     for namespace in node.namespaces() {
-        let name = namespace.name().unwrap_or("");
-        if name == "xml" {
+        let prefix = namespace.name().unwrap_or("");
+        if prefix == "xml" {
             continue;
         }
-        in_scope.insert(name, namespace.uri());
+        if prefix.is_empty() {
+            default = namespace.uri();
+            continue;
+        }
+        if is_apex || namespaces.scope(prefix) != Some(namespace.uri()) {
+            own.push((prefix, namespace.uri()));
+        }
+    }
+    if namespaces.scope("").unwrap_or("") != default {
+        own.push(("", default));
+    }
+    own.sort_unstable();
+    own
+}
+
+/// Write an element's start tag, and push its namespace changes and rendered declarations.
+fn open_element<'a>(
+    node: Node<'a, '_>,
+    is_apex: bool,
+    namespaces: &mut Namespaces<'a>,
+    method: &Method,
+    output: &mut String,
+) -> Pushed<'a> {
+    let own = own_bindings(node, is_apex, namespaces);
+    let mut pushed = Pushed {
+        in_scope: Vec::with_capacity(own.len()),
+        rendered: Vec::new(),
+    };
+    for (prefix, uri) in &own {
+        namespaces.in_scope.entry(prefix).or_default().push(uri);
+        pushed.in_scope.push(prefix);
     }
 
-    // The prefixes whose declarations may be rendered here.
-    let mut candidates: Vec<String> = if method.exclusive {
-        let mut used = vec![prefix(node).to_owned()];
+    // The prefixes whose declarations may be rendered here: the visibly used ones and the
+    // PrefixList's (exclusive), or the bindings this element changes (inclusive).
+    let mut candidates: Vec<&str> = if method.exclusive {
+        let mut used = vec![prefix(node)];
         for attribute in node.attributes() {
             let attribute_prefix = attribute_prefix(node, &attribute);
             if !attribute_prefix.is_empty() {
-                used.push(attribute_prefix.to_owned());
+                used.push(attribute_prefix);
             }
         }
         for listed in &method.inclusive_prefixes {
-            if in_scope.contains_key(listed.as_str()) || listed.is_empty() {
-                used.push(listed.clone());
+            if listed.is_empty() || namespaces.scope(listed).is_some() {
+                used.push(listed);
             }
         }
         used
     } else {
-        let mut all: Vec<String> = in_scope.keys().map(|name| (*name).to_owned()).collect();
-        // The default namespace may need undeclaring even when nothing binds it here.
-        all.push(String::new());
-        all
+        own.iter().map(|(prefix, _)| *prefix).collect()
     };
-    candidates.sort();
+    candidates.sort_unstable();
     candidates.dedup();
 
-    let mut context = (**rendered).clone();
     let mut declarations = String::new();
-    for candidate in &candidates {
+    for candidate in candidates {
         if candidate == "xml" {
             continue;
         }
-        let uri = in_scope.get(candidate.as_str()).copied();
+        let uri = namespaces.scope(candidate);
         if candidate.is_empty() {
             let uri = uri.unwrap_or("");
-            let current = context.get("").map_or("", String::as_str);
-            if uri != current {
+            if uri != namespaces.rendered("").unwrap_or("") {
                 declarations.push_str(" xmlns=\"");
                 push_attribute_value(uri, &mut declarations);
                 declarations.push('"');
-                context.insert(String::new(), uri.to_owned());
+                namespaces.rendered.entry("").or_default().push(uri);
+                pushed.rendered.push("");
             }
         } else if let Some(uri) = uri
-            && context.get(candidate.as_str()).map(String::as_str) != Some(uri)
+            && namespaces.rendered(candidate) != Some(uri)
         {
             declarations.push_str(" xmlns:");
             declarations.push_str(candidate);
             declarations.push_str("=\"");
             push_attribute_value(uri, &mut declarations);
             declarations.push('"');
-            context.insert(candidate.clone(), uri.to_owned());
+            // The candidate is a prefix in scope, so `in_scope` holds it as a key that lives
+            // as long as the document.
+            let key: &'a str = namespaces
+                .in_scope
+                .get_key_value(candidate)
+                .map(|(key, _)| *key)
+                .expect("in scope");
+            namespaces.rendered.entry(key).or_default().push(uri);
+            pushed.rendered.push(key);
         }
     }
 
     // Attributes, sorted by namespace URI and then local name.
-    let mut attributes: Vec<(String, String, String, String)> = node
+    let mut attributes: Vec<(&str, &str, String, &str)> = node
         .attributes()
         .map(|attribute| {
             (
-                attribute.namespace().unwrap_or("").to_owned(),
-                attribute.name().to_owned(),
+                attribute.namespace().unwrap_or(""),
+                attribute.name(),
                 attribute_qname(node, &attribute).to_owned(),
-                attribute.value().to_owned(),
+                attribute.value(),
             )
         })
         .collect();
@@ -245,20 +328,20 @@ fn open_element(
             for attribute in ancestor.attributes() {
                 if attribute.namespace() == Some(NS_XML)
                     && !attributes.iter().any(|(namespace, name, ..)| {
-                        namespace == NS_XML && name == attribute.name()
+                        *namespace == NS_XML && *name == attribute.name()
                     })
                 {
                     attributes.push((
-                        NS_XML.to_owned(),
-                        attribute.name().to_owned(),
+                        NS_XML,
+                        attribute.name(),
                         format!("xml:{}", attribute.name()),
-                        attribute.value().to_owned(),
+                        attribute.value(),
                     ));
                 }
             }
         }
     }
-    attributes.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+    attributes.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
 
     output.push('<');
     output.push_str(super::qname(node));
@@ -272,11 +355,7 @@ fn open_element(
     }
     output.push('>');
 
-    if context == **rendered {
-        Rc::clone(rendered)
-    } else {
-        Rc::new(context)
-    }
+    pushed
 }
 
 /// An attribute's qualified name as written in the document.
@@ -392,6 +471,30 @@ mod tests {
                     String::from_utf8(canonicalize(document.root(), None, &method)).unwrap();
                 assert_eq!(actual, expected, "{name}, {suffix}");
             }
+        }
+    }
+
+    #[test]
+    fn many_namespaces_and_elements_cost_a_pass() {
+        // The shape that took minutes when every element collected every namespace in scope:
+        // as many declarations as the parser takes, then as many elements.
+        let declared: String = (0..60)
+            .map(|index| format!(" xmlns:n{index}=\"u{index}\""))
+            .collect();
+        let xml = format!(
+            "<r ID=\"_x\"{declared}>{}</r>",
+            "<c n1:a=\"1\"/>".repeat(19_000)
+        );
+        let document = parse(&xml).unwrap();
+        for method in [Method::exclusive(), Method::from_uri(INCLUSIVE).unwrap()] {
+            let started = std::time::Instant::now();
+            let output = canonicalize(document.root_element(), None, &method);
+            let spent = started.elapsed();
+            assert!(output.len() > xml.len() / 2);
+            assert!(
+                spent < std::time::Duration::from_millis(300),
+                "{method:?}: {spent:?}"
+            );
         }
     }
 

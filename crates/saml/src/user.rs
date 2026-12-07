@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 /// The user that came in a SAML assertion: the PHP package's `Saml2User`.
 ///
-/// Every value here comes from an assertion whose signature was verified.
+/// Every value here comes from an assertion whose signature was verified, except
+/// `response_id`, which is there only when the response's own signature was verified, and the
+/// raw XML, which is the message as it came.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SamlUser {
@@ -37,14 +39,18 @@ pub struct SamlUser {
     pub friendly_attributes: BTreeMap<String, Vec<String>>,
     /// The identity provider's entity ID.
     pub issuer: String,
-    /// The response's ID.
-    pub response_id: String,
+    /// The response's ID, when the identity provider signed the response itself. When only the
+    /// assertion is signed, nothing vouches for the response's ID, so it isn't given.
+    pub response_id: Option<String>,
     /// The assertion's ID.
     pub assertion_id: String,
     /// The assertion's XML (decrypted, if it came encrypted), when `SAML2_RAW_ASSERTION` is
-    /// on.
+    /// on. A signature covers it, except its comments, which signatures never cover: read
+    /// values from the fields above, not from this XML.
     pub raw_assertion: Option<String>,
     /// The response's XML as the identity provider sent it, when `SAML2_RAW_ASSERTION` is on.
+    /// When only the assertion is signed, nothing vouches for the rest of it; keep it for logs
+    /// and audits.
     pub raw_response: Option<String>,
 }
 
@@ -93,7 +99,7 @@ impl SamlUser {
             attributes: BTreeMap::new(),
             friendly_attributes: BTreeMap::new(),
             issuer: "https://idp.test".to_owned(),
-            response_id: "_fake-response".to_owned(),
+            response_id: Some("_fake-response".to_owned()),
             assertion_id: "_fake-assertion".to_owned(),
             raw_assertion: None,
             raw_response: None,

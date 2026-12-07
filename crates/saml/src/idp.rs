@@ -35,6 +35,8 @@ pub(crate) struct Inner {
     pub(crate) sp_cert: Option<Certificate>,
     pub(crate) sp_cert_new: Option<Certificate>,
     pub(crate) sp_key: Option<PrivateKey>,
+    /// How large the identity provider's messages may be.
+    pub(crate) limits: crate::xml::Limits,
 }
 
 impl fmt::Debug for Idp {
@@ -66,6 +68,7 @@ impl Idp {
         app_url: &str,
         prefix: &str,
         base_path: &Path,
+        limits: crate::xml::Limits,
     ) -> Result<Self, Error> {
         let fail = |message: String| Error::config(name, message);
         let mut config = config.clone();
@@ -289,6 +292,7 @@ impl Idp {
             sp_cert,
             sp_cert_new,
             sp_key,
+            limits,
         })))
     }
 
@@ -553,7 +557,8 @@ impl IdentityProviderConfig {
         sso: Binding,
         slo: Binding,
     ) -> Result<Self, String> {
-        let document = xml::parse(xml).map_err(|invalid| invalid.reason)?;
+        let document =
+            xml::parse_with(xml, xml::Limits::LOCAL).map_err(|invalid| invalid.reason)?;
         let entity = document
             .descendants()
             .filter(|node| is(*node, NS_MD, "EntityDescriptor"))

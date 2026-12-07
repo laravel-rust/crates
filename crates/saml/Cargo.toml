@@ -33,9 +33,26 @@ tracing = "0.1"
 x509-parser = "0.18"
 
 
+[features]
+# Only for this crate's own tests: hidden helpers that sign, encrypt and check messages without
+# an application. Not part of the API.
+__test-helpers = []
+
 [dev-dependencies]
 # The README's listener and the tests keep users in a database table.
 laravel-rust = { workspace = true, features = ["database-sqlite"] }
+# The tests use the hidden helpers.
+laravel-saml = { path = ".", features = ["__test-helpers"] }
+
+# The suites use the hidden helpers: in the published crate, run them with
+# `--features __test-helpers`.
+[[test]]
+name = "hostile"
+required-features = ["__test-helpers"]
+
+[[test]]
+name = "package"
+required-features = ["__test-helpers"]
 
 [lints]
 workspace = true

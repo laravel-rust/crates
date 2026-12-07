@@ -57,7 +57,7 @@ It is the Laravel Rust counterpart of [aacotroneo/laravel-saml2](https://github.
 - Rust 1.99 or later
 - An identity provider that speaks SAML 2.0, and a user model with the session guard, which needs one of Laravel Rust's database features, such as `database-postgres`, which new applications have
 - The `web` middleware group with its session, as new applications have it, and the session cookie's `SameSite` left at `lax` (the default)
-- When more than one process serves the application, a cache store they share, such as `CACHE_STORE=database` (new applications use it) or `redis`. The routes keep two things in the cache: the identity provider's posted answer until the browser comes back for it (at most five minutes), and the IDs of assertions already used
+- When more than one process serves the application, a cache store they share, such as `CACHE_STORE=database` (new applications use it) or `redis`. The routes keep their state in the cache: the identity provider's posted answer until the browser comes back for it (at most a minute), the IDs of assertions and logout requests already used, and each client's count of requests to the routes
 
 The XML signatures and encryption are done in Rust, so no system library (libxml2, xmlsec1, OpenSSL) is needed. See [Development](#development).
 
@@ -171,7 +171,7 @@ To replace the certificate without breaking logins, publish the next one first w
 
 ### Signing and encryption
 
-By default the application sends unsigned requests, and accepts an answer when the identity provider signed the response, the assertion in it, or both. To require more, or to sign what the application sends:
+By default the application sends unsigned requests, accepts an answer when the identity provider signed the response, the assertion in it, or both, and requires the identity provider's logout requests to be signed, as SAML's profiles say they must be. To require more, or to sign what the application sends:
 
 ```ini
 # The identity provider must sign the assertion itself.
@@ -186,7 +186,7 @@ SAML2_OKTA_LOGOUT_RESPONSE_SIGNED=true
 
 Signatures use RSA with SHA-256 unless you set `SAML2_OKTA_SIGNATURE_ALGORITHM` and `SAML2_OKTA_DIGEST_ALGORITHM`. SHA-1, in signatures, digests and certificate fingerprints, is refused unless you set `SAML2_OKTA_ALLOW_SHA1=true` for an identity provider that can't do better.
 
-Encrypted assertions and NameIDs are decrypted with the application's private key. The key itself must be encrypted with RSA-OAEP; RSA PKCS #1 v1.5 (`rsa-1_5`) is refused. AES-GCM is accepted, and so are AES-CBC and Triple DES (SimpleSAMLphp encrypts with AES-CBC by default, pysaml2 with Triple DES) until you turn them off with `SAML2_OKTA_ALLOW_CBC_ENCRYPTION=false`. Do that if your identity provider can use AES-GCM: CBC doesn't detect changes to the ciphertext. While CBC is on, prefer an identity provider that signs the whole response (and `SAML2_OKTA_WANT_MESSAGES_SIGNED=true`), so the ciphertext is checked before it is decrypted. Without that, every failure inside an encrypted assertion is reported as `decryption_failed`, so that a changed ciphertext tells nothing about what it holds; the debug log has the details. For the same reason, a NameID encrypted with CBC in a logout request is only read when the logout request is signed: an identity provider that encrypts NameIDs that way must sign its logout requests (`sign.logout` in SimpleSAMLphp).
+Encrypted assertions and NameIDs are decrypted with the application's private key. The key itself must be encrypted with RSA-OAEP; RSA PKCS #1 v1.5 (`rsa-1_5`) is refused. The content must be encrypted with AES-GCM. AES-CBC and Triple DES don't detect changes to the ciphertext, and how long a changed one takes to refuse can tell an attacker what it holds, so they are refused unless you set `SAML2_OKTA_ALLOW_CBC_ENCRYPTION=true`, and even then they are only decrypted inside a response whose own signature covers them. SimpleSAMLphp encrypts with AES-128-CBC and pysaml2 with Triple DES: for them, allow CBC and have them sign the whole response (`saml20.sign.response` in SimpleSAMLphp, `sign_response` in pysaml2). A NameID encrypted with CBC in a logout request is likewise only read from a signed logout request. When nothing signed the encrypted assertion from outside, every failure inside it is reported as `decryption_failed`; the debug log has the details.
 
 ### All variables
 
@@ -205,6 +205,9 @@ Variables for every identity provider:
 | `SAML2_CONTACT_TECHNICAL_NAME`, `SAML2_CONTACT_TECHNICAL_EMAIL` | *none* | A technical contact published in the metadata. `SUPPORT`, `ADMINISTRATIVE`, `BILLING` and `OTHER` work the same way |
 | `SAML2_ORGANIZATION_NAME`, `SAML2_ORGANIZATION_DISPLAYNAME`, `SAML2_ORGANIZATION_URL` | *none* | The organization published in the metadata. Its display name is the login request's `ProviderName` |
 | `SAML2_ORGANIZATION_LANG` | `en-US` | The language of the organization's names in the metadata |
+| `SAML2_ROUTES_THROTTLE` | `120` | How many requests a minute each client (an IP address, or a logged-in user) may make to the routes, all together. `0` turns the limit off, for when your own middleware limits them |
+| `SAML2_MAX_MESSAGE_SIZE` | `524288` | The largest message accepted from an identity provider, in bytes of XML once decoded (512 KiB: about 5,000 group names). See [How responses are checked](#how-responses-are-checked) |
+| `SAML2_MAX_MESSAGE_NODES` | `20000` | The most XML nodes (elements, text, comments) such a message may have |
 
 Variables of one identity provider, shown for the name `okta`. The contact and organization variables above may also be set per identity provider, as `SAML2_OKTA_CONTACT_TECHNICAL_NAME` and `SAML2_OKTA_ORGANIZATION_NAME`.
 
@@ -235,7 +238,8 @@ Variables of one identity provider, shown for the name `okta`. The contact and o
 | `SAML2_OKTA_LOGOUT_RESPONSE_SIGNED` | `false` | Sign logout responses |
 | `SAML2_OKTA_SIGN_METADATA` | `false` | Sign the metadata |
 | `SAML2_OKTA_NAMEID_ENCRYPTED` | `false` | Encrypt the NameID of logout requests for the identity provider |
-| `SAML2_OKTA_WANT_MESSAGES_SIGNED` | `false` | Require responses and logout messages to be signed as a whole |
+| `SAML2_OKTA_WANT_MESSAGES_SIGNED` | `false` | Require responses and logout responses to be signed as a whole |
+| `SAML2_OKTA_WANT_LOGOUT_REQUESTS_SIGNED` | `true` | Require the identity provider's logout requests to be signed. With only a fingerprint, ones sent with HTTP-Redirect can't be checked: give the certificate |
 | `SAML2_OKTA_WANT_ASSERTIONS_SIGNED` | `false` | Require assertions to be signed themselves |
 | `SAML2_OKTA_WANT_ASSERTIONS_ENCRYPTED` | `false` | Require assertions to be encrypted |
 | `SAML2_OKTA_WANT_NAMEID` | `true` | Require a NameID |
@@ -248,7 +252,7 @@ Variables of one identity provider, shown for the name `okta`. The contact and o
 | `SAML2_OKTA_REJECT_UNSOLICITED_RESPONSES` | `true` | Refuse answers to no request of the application. Set `false` to [allow logins that start at the identity provider](#logins-that-start-at-the-identity-provider) |
 | `SAML2_OKTA_ALLOWED_CLOCK_SKEW` | `180` | How many seconds the identity provider's clock may differ |
 | `SAML2_OKTA_ALLOW_SHA1` | `false` | Accept SHA-1 |
-| `SAML2_OKTA_ALLOW_CBC_ENCRYPTION` | `true` | Accept assertions and NameIDs encrypted with AES-CBC or Triple DES |
+| `SAML2_OKTA_ALLOW_CBC_ENCRYPTION` | `false` | Accept assertions and NameIDs encrypted with AES-CBC or Triple DES, from signed responses and logout requests only |
 | `SAML2_OKTA_ALLOW_REPEAT_ATTRIBUTE_NAME` | `false` | Accept an attribute that comes twice, merging its values |
 
 ### Changing the configuration in code
@@ -329,6 +333,10 @@ pub struct User {
 #[listener]
 pub async fn log_in_saml_user(event: Event<SamlLogin>) -> laravel::Result<()> {
     let saml = &event.user;
+    // Without a NameID (`WANT_NAMEID=false`) there is no one to find: refuse.
+    if saml.name_id.is_empty() {
+        return Err(laravel::abort(403));
+    }
     let existing = User::first_where(User::saml_idp.eq(&event.idp) & User::saml_id.eq(&saml.name_id)).await?;
 
     let user = match existing {
@@ -355,7 +363,15 @@ pub async fn log_out_saml_user(event: Event<SamlLogout>) -> laravel::Result<()> 
 }
 ```
 
-Find users by the identity provider's name and the NameID, which stays the same when their email address changes. Linking a SAML login to an account that already exists by its email address lets whoever administers the identity provider log in as anyone whose address they can give their users, so do it only for identity providers you trust that much.
+Find users by the identity provider's name and the NameID, which stays the same when their email address changes. Linking a SAML login to an account that already exists by its email address lets whoever administers the identity provider log in as anyone whose address they can give their users, so do it only for identity providers you trust that much. The NameID's format isn't compared with `SP_NAMEID_FORMAT`, since identity providers often answer with another one; if yours can send several formats for the same people, keep `saml.name_id_format` with the NameID and find users by both.
+
+The answer says how the user authenticated, but nothing makes the identity provider honor what the login request asked for (`REQUESTED_AUTHN_CONTEXT`, `.force_authn(true)`): login requests aren't signed by default, and a user can change them on the way. When a page needs a second factor, check `saml.authn_context` in the listener, with the class your identity provider sends for it:
+
+```rust,ignore
+if saml.authn_context.as_deref() != Some("http://schemas.microsoft.com/claims/multipleauthn") {
+    return Err(laravel::abort(403));
+}
+```
 
 To refuse a login, return an error from the listener; it becomes the response. `laravel::abort(403)` refuses with `403 Forbidden`. A listener that returns without logging anyone in leaves the user a guest, and they are still redirected.
 
@@ -386,7 +402,7 @@ pub async fn login(session: Session) -> laravel::Result<Response> {
 
 ### What the identity provider tells you
 
-[`SamlUser`], in `event.user`, is what the identity provider said about the user, all of it from a signed assertion:
+[`SamlUser`], in `event.user`, is what the identity provider said about the user, all of it from a signed assertion, except as the table says:
 
 | Field or method | What it holds |
 | --- | --- |
@@ -399,8 +415,9 @@ pub async fn login(session: Session) -> laravel::Result<Response> {
 | `session_index` | The identity provider's session, which single logout uses |
 | `session_not_on_or_after` | When the identity provider wants the application's session to end, if it says |
 | `authn_instant`, `authn_context` | When and how the user authenticated |
-| `issuer`, `response_id`, `assertion_id` | The identity provider's entity ID, and the IDs of the response and its assertion |
-| `raw_response`, `raw_assertion` | The response's XML and the assertion's (decrypted), with `SAML2_RAW_ASSERTION=true` |
+| `issuer`, `assertion_id` | The identity provider's entity ID, and the assertion's ID |
+| `response_id` | The response's ID, when the identity provider signed the response itself, `None` otherwise |
+| `raw_response`, `raw_assertion` | The response's XML and the assertion's (decrypted), with `SAML2_RAW_ASSERTION=true`, as they came. When only the assertion is signed, nothing vouches for the rest of the response, and signatures never cover comments: keep them for logs and audits, and read values from the fields above |
 
 Attribute names depend on the identity provider: Okta and Keycloak use the names you map, Entra ID uses claim URIs such as `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`, and many universities use `urn:oid:` names with friendly names.
 
@@ -414,9 +431,9 @@ There are two ways a user logs out, as in the PHP package.
 <a href="/saml2/okta/logout?returnTo=/">Log out</a>
 ```
 
-The route sends a logout request for the user's NameID and session to the identity provider, which logs them out there (and of the other applications of the same single sign-on), and sends them back to the `sls` route. Only then is [`SamlLogout`] dispatched, and your listener logs the user out of the application, before they go to `returnTo` or `SAML2_LOGOUT_ROUTE`. When the identity provider has no single logout URL, or the user didn't log in through it in this session, the route dispatches the event and redirects at once.
+The route dispatches [`SamlLogout`] at once, so your listener logs the user out of the application even if the identity provider never answers. Then it sends a logout request for the user's NameID and session to the identity provider, which logs them out there (and of the other applications of the same single sign-on), and sends them back to the `sls` route, which sends them on to `returnTo` or `SAML2_LOGOUT_ROUTE`. When the identity provider has no single logout URL, or the user didn't log in through it in this session, the route redirects there at once.
 
-**From the identity provider.** When the user logs out elsewhere, the identity provider sends a logout request to the `sls` route. If it names the user that logged in through it in this browser, [`SamlLogout`] is dispatched and your listener logs them out; then the route answers the identity provider, which carries on. A request for another user, or for a browser without a SAML login, is answered without logging anyone out.
+**From the identity provider.** When the user logs out elsewhere, the identity provider sends a logout request to the `sls` route. It must be signed (unless `WANT_LOGOUT_REQUESTS_SIGNED=false`), issued in the last five minutes give or take the clock skew, and used once. If it names the user that logged in through it in this browser, [`SamlLogout`] is dispatched and your listener logs them out; then the route answers the identity provider, which carries on. A request for another user, or for a browser without a SAML login, is answered without logging anyone out. The answer is signed with `LOGOUT_RESPONSE_SIGNED`, but never the answer to an unsigned request.
 
 The `log_out_saml_user` listener [above](#logging-users-in) handles both. `event.origin` says which it was.
 
@@ -435,7 +452,7 @@ pub async fn login_failed(session: Session) -> String {
 }
 ```
 
-`failure.error` is a short name for the reason, such as `invalid_signature`, `expired`, `not_yet_valid`, `wrong_audience`, `wrong_destination`, `wrong_issuer`, `wrong_in_response_to`, `unsolicited`, `replayed`, `status`, `decryption_failed` or `sha1_refused`. `failure.reason` says what was wrong in a sentence, sometimes with values from the message; show it to your developers rather than to everyone. Every failure is also written to the log as a warning.
+`failure.error` is a short name for the reason, such as `invalid_signature`, `expired`, `not_yet_valid`, `wrong_audience`, `wrong_destination`, `wrong_issuer`, `wrong_in_response_to`, `unsolicited`, `replayed`, `status`, `decryption_failed`, `encryption_algorithm_not_allowed` or `sha1_refused`. `failure.reason` says what was wrong in a sentence, sometimes quoting values from the message, shortened and with control characters escaped; show it to your developers rather than to everyone. Every failure is also written to the log as a warning.
 
 ### Logins that start at the identity provider
 
@@ -461,7 +478,9 @@ For each identity provider, with the default prefix:
 | `GET` | `/saml2/{idp}/sls` | Logout requests and responses with HTTP-Redirect; dispatches `SamlLogout` |
 | `POST` | `/saml2/{idp}/sls` | Logout requests and responses with HTTP-POST |
 
-The identity provider's site posts its answer to the application from another site. Browsers send no `SameSite=Lax` session cookie with such a post, so the `POST` routes run outside the `web` group, without a session and without CSRF protection. They keep the posted form in the cache for at most five minutes under a random token, and redirect the browser to the `GET` route of the same path, which carries the session cookie and does the work. That is why several processes need a cache store they share.
+The identity provider's site posts its answer to the application from another site. Browsers send no `SameSite=Lax` session cookie with such a post, so the `POST` routes run outside the `web` group, without a session and without CSRF protection. They answer `400` unless the form holds exactly one `SAMLResponse` or `SAMLRequest` that decodes to a message no larger than `SAML2_MAX_MESSAGE_SIZE` (and a `RelayState` of at most 8 KiB), keep the decoded message in the cache for at most a minute under a random token, and redirect the browser to the `GET` route of the same path, which carries the session cookie and does the work. That is why several processes need a cache store they share.
+
+Each client may make 120 requests a minute to all the routes together (`SAML2_ROUTES_THROTTLE`), counted by IP address for guests and by user for logged-in users. Messages are parsed and checked off the async workers, so slow ones don't hold up other requests.
 
 To register the routes yourself, set `SAML2_USE_ROUTES=false` and route [`laravel_saml::handlers`](https://docs.rs/laravel-saml/latest/laravel_saml/handlers/index.html): `login`, `logout`, `acs` and `sls` in the `web` group, `metadata`, `acs_post` and `sls_post` outside it.
 
@@ -469,19 +488,19 @@ To register the routes yourself, set `SAML2_USE_ROUTES=false` and route [`larave
 
 This is the part of SAML where mistakes let people log in as someone else, so here is everything the `acs` route checks before it dispatches [`SamlLogin`]:
 
-- The XML is parsed without DTDs: a document with a `DOCTYPE` or an entity declaration is refused, so external entities and entity expansion can't happen. Messages larger than 1 MiB, with more than 100,000 nodes, or nested deeper than 64 elements are refused too.
+- The XML is parsed without DTDs: a document with a `DOCTYPE` or an entity declaration is refused, so external entities and entity expansion can't happen. Before it is parsed, one pass over its bytes refuses messages larger than `SAML2_MAX_MESSAGE_SIZE` (512 KiB), with more than 64 attributes on an element, more than 64 namespace declarations in scope at an element, more than 4,096 in the whole message (some identity providers declare two on every attribute value), or elements nested deeper than 64; the parser then refuses more than `SAML2_MAX_MESSAGE_NODES` (20,000) nodes. No message costs more than a few passes over its bytes before it is refused: the largest that are accepted take milliseconds.
 - The response holds exactly one assertion, encrypted or not, in the whole document, directly under the response. A second assertion anywhere, such as hidden in `Extensions` or in a signature, is refused, as are two elements with the same `ID`. These are the signature wrapping attacks.
-- A signature is only accepted on the response or on its assertion, as their own child. It must reference its parent element by its `ID`, use one `Reference` with the enveloped-signature transform and exclusive or inclusive canonicalization and nothing else, and no `Object`. Its `KeyInfo` is never trusted: the key is the identity provider's certificate from the configuration. Every signature present must verify, at least one of the response and the assertion must be signed, and `WANT_MESSAGES_SIGNED` and `WANT_ASSERTIONS_SIGNED` require each.
-- What the application reads comes only from the assertion whose signature was verified, or from the response the verified signature covers.
+- A signature is only accepted on the response or on its assertion, as their own child. It must reference its parent element by its `ID`, use one `Reference` with the enveloped-signature transform and exclusive or inclusive canonicalization and nothing else, and no `Object`. Its `KeyInfo` is never trusted: the key is the identity provider's certificate from the configuration. The signature over `SignedInfo` is checked first, so a message nobody signed is refused before its signed element is canonicalized. Every signature present must verify, at least one of the response and the assertion must be signed, and `WANT_MESSAGES_SIGNED` and `WANT_ASSERTIONS_SIGNED` require each.
+- What the application reads comes only from the assertion whose signature was verified, or from the response the verified signature covers. The response's own `InResponseTo` and `ID` count only when its signature was verified.
 - A NameID or attribute value is all of its text: a comment inside it, which signatures don't cover, can't cut `admin@example.com<!---->.evil.example` short.
-- An encrypted assertion is decrypted with the application's key after the response's signature, if any, was checked. Every decryption failure gives the same answer, and when the response isn't signed, so does every other failure until the decrypted assertion's own signature has been checked.
+- An encrypted assertion is decrypted with the application's key after the response's signature, if any, was checked. AES-GCM is accepted; AES-CBC and Triple DES only when allowed and inside a signed response. Every decryption failure gives the same answer, and when the response isn't signed, so does every other failure until the decrypted assertion's own signature has been checked. The decrypted assertion is read with only the namespace prefixes it uses declared around it.
 - The issuer of the assertion and of the response is the identity provider's entity ID. The `Destination` is the `acs` URL (and present when the response is signed). The audience is the application's entity ID.
 - A bearer `SubjectConfirmation` names the `acs` URL as its `Recipient` and hasn't expired. The assertion's `NotBefore` and `NotOnOrAfter` hold now, give or take `ALLOWED_CLOCK_SKEW`.
-- The response answers a login request this browser sent and is still waiting for, and each request is answered once, unless the response answers none and [unsolicited responses are allowed](#logins-that-start-at-the-identity-provider).
-- Each assertion is used once: its ID is kept in the cache until it expires, and a second use is refused.
+- The response answers a login request this browser sent and is still waiting for, and each request is answered once, unless the response answers none and [unsolicited responses are allowed](#logins-that-start-at-the-identity-provider). The assertion's `InResponseTo` is what counts; the response's counts too only when the response is signed, so adding one to an unsigned response can't turn a login started at the identity provider into an answer to your request.
+- Each assertion is used once: the identity provider's entity ID and the assertion's ID are kept in the cache until the assertion's last `NotOnOrAfter`, and a second use is refused.
 - SHA-1 is refused unless allowed, and so are RSA keys under 2048 bits.
 
-Logout requests and responses are checked for their signature (in the query string with HTTP-Redirect, in the XML with HTTP-POST), issuer, destination, expiry, and that a logout response answers this browser's logout request. A logout request's NameID encrypted with CBC is only read when the request is signed.
+Logout requests and responses are checked for their signature (in the query string with HTTP-Redirect, in the XML with HTTP-POST; required for logout requests by default), issuer, destination, and that a logout response answers this browser's logout request. Logout requests must also be fresh (issued in the last five minutes, and not past their `NotOnOrAfter`, give or take the skew) and are used once. A logout request's NameID encrypted with CBC is only read when CBC is allowed and the request is signed.
 
 ## Testing your application
 
@@ -543,7 +562,7 @@ async fn users_log_in_with_okta(app: Application) -> laravel::Result<()> {
 | `getSessionIndex()` | `user.session_index` |
 | `getRawSamlAssertion()` | `user.raw_response`, with `SAML2_RAW_ASSERTION=true` |
 | `getIntendedUrl()` | `event.redirect_to` |
-| `$event->getSaml2Auth()->getLastMessageId()` | `user.response_id`; replays are refused for you |
+| `$event->getSaml2Auth()->getLastMessageId()` | `user.response_id` (when the response is signed); replays are refused for you |
 | `Saml2Auth::loadOneLoginAuthFromIpdConfig('okta')` | `laravel_saml::idp("okta")?` |
 | `$saml2Auth->login($returnTo, ...)` | `idp.login().return_to(..).send(&session)?` |
 | `$saml2Auth->logout(...)` | The `logout` route |
@@ -557,10 +576,12 @@ Some things work differently:
 - Each assertion is used once. The PHP package leaves replay protection to your listener.
 - `returnTo` and `RelayState` are only followed to your own host. The PHP package redirects to any `RelayState`.
 - The checks of php-saml's `strict` mode are always on, and some are stricter: a bearer `SubjectConfirmation` needs a `Recipient` and a `NotOnOrAfter`, every `AudienceRestriction` must name the application, a signed response needs a `Destination`, and the `Destination` must be the `acs` URL itself rather than start with it.
-- The `logout` route uses the NameID and session of the user's SAML login, kept in the session, instead of `nameId` and `sessionIndex` in the query string. An identity provider's logout request only logs out the user it names.
+- The `logout` route uses the NameID and session of the user's SAML login, kept in the session, instead of `nameId` and `sessionIndex` in the query string, and dispatches `SamlLogout` before it sends the user to the identity provider, rather than when the identity provider answers. An identity provider's logout request only logs out the user it names.
+- The identity provider's logout requests must be signed, as SAML's profiles say; php-saml requires that only with `wantMessagesSigned`. Set `WANT_LOGOUT_REQUESTS_SIGNED=false` for one that doesn't sign them.
 - Logout messages may come with HTTP-POST too, signed in the XML. Login and logout requests can be sent with HTTP-POST.
 - HTTP-Redirect signatures are always checked over the query string as it came, so `retrieveParametersFromServer` and `lowercaseUrlencoding` (for AD FS) aren't needed. A query string with `Signature` but no `SigAlg` is refused; php-saml assumes RSA-SHA1.
 - SHA-1 is refused unless you allow it, and `rsa-1_5` key transport is always refused. php-saml 4 refuses `rsa-1_5` by default and has a setting to allow it; this crate has none.
+- AES-CBC and Triple DES are refused unless you allow them, and then only inside a signed response; php-saml accepts them by default (`allowCBCEncryption`).
 - The fingerprint's algorithm defaults to the one its length says, rather than SHA-1.
 - URLs come from `APP_URL`, so `proxyVars` and `baseurl` aren't needed.
 - A failed logout redirects to `SAML2_ERROR_ROUTE` with the reason, instead of throwing.
@@ -588,13 +609,15 @@ XML signatures and encryption are where SAML implementations break, so the choic
 | [xml-sec](https://crates.io/crates/xml-sec) 0.7 | none | Apache-2.0 AND MIT | Pure Rust, from 2026, over 250,000 lines with post-quantum algorithms and an XSLT engine: a large surface to review for what SAML needs |
 | A narrow implementation on reviewed primitives | none | MIT | Only what SAML needs, with the checks tied to the parse |
 
-This crate takes the last option. XML is parsed by [roxmltree](https://crates.io/crates/roxmltree), which refuses DTDs and checks well-formedness strictly. Exclusive and inclusive canonicalization (with `InclusiveNamespaces`) are about 300 lines in `src/xml/c14n.rs`, walking the parsed tree without recursion. Signatures are verified with [ring](https://crates.io/crates/ring), which Laravel Rust already uses through rustls, and made with the [rsa](https://crates.io/crates/rsa) crate, whose 0.10 release is the one with the constant-time fixes for the Marvin attack (RUSTSEC-2023-0071); it also does RSA-OAEP. AES-CBC, AES-GCM and Triple DES (decryption only) come from RustCrypto's [aes](https://crates.io/crates/aes), [cbc](https://crates.io/crates/cbc), [aes-gcm](https://crates.io/crates/aes-gcm) and [des](https://crates.io/crates/des). The SAML layer reads the user only from the element a verified signature covers, which is what keeps signature wrapping out; a general XML security library would leave that to this crate anyway.
+This crate takes the last option. XML is parsed by [roxmltree](https://crates.io/crates/roxmltree), which refuses DTDs and checks well-formedness strictly. A first pass over the bytes refuses the shapes that make parsing slow before roxmltree reads them. Exclusive and inclusive canonicalization (with `InclusiveNamespaces`) are about 350 lines in `src/xml/c14n.rs`, walking the parsed tree without recursion and keeping a stack of each element's own namespace declarations, so an element that declares nothing costs nothing. Signatures are verified with [ring](https://crates.io/crates/ring), which Laravel Rust already uses through rustls, and made with the [rsa](https://crates.io/crates/rsa) crate, whose 0.10 release is the one with the constant-time fixes for the Marvin attack (RUSTSEC-2023-0071); it also does RSA-OAEP. AES-CBC, AES-GCM and Triple DES (decryption only) come from RustCrypto's [aes](https://crates.io/crates/aes), [cbc](https://crates.io/crates/cbc), [aes-gcm](https://crates.io/crates/aes-gcm) and [des](https://crates.io/crates/des). The SAML layer reads the user only from the element a verified signature covers, which is what keeps signature wrapping out; a general XML security library would leave that to this crate anyway.
+
+An independent review of the first version found no way to log in as someone else, and confirmed the signature, wrapping, canonicalization and encryption checks. It found ways to spend seconds to minutes of CPU with one unauthenticated message (attributes and namespace declarations that roxmltree and the canonicalization handled in quadratic time), an unsigned `InResponseTo` that could turn a captured login started at the identity provider into an answer to the attacker's own request, CBC accepted by default with a timing difference, posted forms kept in the cache without a SAML message, unsigned logout requests accepted by default, and unbounded text in failure reasons. All are fixed, and its reproductions are in the test suites (the `finding_*` tests). With the same canonicalization as before, a message with 10,000 namespace declarations and 40,000 elements took 43 s (exclusive) in a release build; it now takes 9 ms, and the parser's first pass refuses it before that.
 
 ### The tests
 
-- Unit tests for canonicalization, signatures, encryption, metadata, the bindings, times and settings. Canonicalization is compared byte for byte with libxml2's (`xmllint --exc-c14n` and `--c14n`, kept in `tests/fixtures/c14n`) for a document of edge cases and for messages of both identity providers.
-- Tests inside a booted application (`tests/package.rs`): logins with signed, encrypted and unsigned answers, the hand-off from the posted form, answers to other requests, replays (also of a real SimpleSAMLphp response, at the time it was made), `returnTo` and `RelayState` to other sites, logout both ways, metadata, settings errors, configuration in code, and the fake, with the README's test.
-- A hostile suite (`tests/hostile.rs`) built from real responses of SimpleSAMLphp 2.5 (xmlseclibs) and pysaml2 7.5 (xmlsec1), kept in `tests/fixtures/`: changed values, removed and moved signatures, the eight signature wrapping attacks of SAML Raider (XSW1 to XSW8) and six variants, against three responses, wrong audience, destination, recipient, issuer and subject confirmation signed by the identity provider's key, expired and early assertions with the clock skew, unknown `InResponseTo`, comments, CDATA and character references inside the NameID, DTDs and entities, other certificates and keys, fingerprints, SHA-1, changed ciphertexts (which must all get the same answer), and logout messages with bad signatures.
+- Unit tests for parsing limits, canonicalization, signatures, encryption, metadata, the bindings, times and settings. Canonicalization is compared byte for byte with libxml2's (`xmllint --exc-c14n` and `--c14n`, kept in `tests/fixtures/c14n`) for a document of edge cases and for messages of both identity providers. The rewritten canonicalization gave the same bytes as the first one for the review's 2,000 random cases, whose exclusive outputs all equal libxml2's.
+- Tests inside a booted application (`tests/package.rs`): logins with signed, encrypted and unsigned answers, the hand-off from the posted form and what it refuses, answers to other requests, replays (also of a real SimpleSAMLphp response, at the time it was made), `returnTo` and `RelayState` to other sites and outside ASCII, logout both ways with signatures and replays, metadata, settings errors, configuration in code, throttling, the time hostile messages take, and the fake, with the README's test.
+- A hostile suite (`tests/hostile.rs`) built from real responses of SimpleSAMLphp 2.5 (xmlseclibs) and pysaml2 7.5 (xmlsec1), kept in `tests/fixtures/`: changed values, removed and moved signatures, the eight signature wrapping attacks of SAML Raider (XSW1 to XSW8) and six variants, against three responses, wrong audience, destination, recipient, issuer and subject confirmation signed by the identity provider's key, expired and early assertions with the clock skew, unknown `InResponseTo`, comments, CDATA and character references inside the NameID, DTDs and entities, other certificates and keys, fingerprints, SHA-1, CBC refused without a signed response, changed ciphertexts (which must all get the same answer, in the same time), logout messages with bad signatures, and messages shaped to be slow, which must be refused in milliseconds.
 - While the crate was written, `xmlsec1` verified the signatures it makes (RSA-SHA256, 384 and 512, on responses, assertions and metadata) and decrypted what it encrypts (AES-CBC and AES-GCM).
 
 The crate was also run for real: a scratch application set up only from this README, served with `serve`, logged in and out over HTTP against SimpleSAMLphp and pysaml2 identity providers running locally, with a script that follows redirects and submits the identity providers' forms as a browser does, including dropping `SameSite=Lax` cookies on cross-site posts. Two processes of the application sharing a database cache were tested too: an answer posted to one was handed off to the other, which logged the user in, and the same answer sent again was refused as a replay by the first. It has not been run against commercial identity providers (Okta, Entra ID, AD FS, Google); their documented settings are the ones above. If one of them behaves differently, please open an issue with the failure's `error` and `reason`.

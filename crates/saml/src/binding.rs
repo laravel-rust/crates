@@ -9,7 +9,11 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_perc
 
 use crate::crypto::{Certificate, PrivateKey, SignatureAlgorithm, base64_decode, base64_encode};
 use crate::error::Invalid;
-use crate::xml::{MAX_XML_BYTES, escape_attribute};
+use crate::xml::escape_attribute;
+
+/// The longest RelayState accepted. SAML asks for at most 80 bytes; some identity providers
+/// send a whole URL.
+pub(crate) const MAX_RELAY_STATE: usize = 8 * 1024;
 
 /// What PHP's `urlencode` leaves alone: letters, digits and `-_.`. Spaces become `+`.
 const QUERY_VALUE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
@@ -46,15 +50,17 @@ fn deflate(xml: &str) -> String {
     base64_encode(&encoder.finish().expect("deflating in memory works"))
 }
 
-/// Undo the HTTP-Redirect binding's DEFLATE, refusing more than 1 MiB of output.
-fn inflate(data: &[u8]) -> Option<String> {
-    let limit = u64::try_from(MAX_XML_BYTES).unwrap_or(u64::MAX) + 1;
+/// Undo the HTTP-Redirect binding's DEFLATE, refusing more than `max_bytes` of output.
+fn inflate(data: &[u8], max_bytes: usize) -> Option<String> {
+    let limit = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
     let mut output = Vec::new();
     DeflateDecoder::new(data)
         .take(limit)
         .read_to_end(&mut output)
         .ok()?;
-    if output.len() > MAX_XML_BYTES {
+    if output.len() > max_bytes {
         return None;
     }
     String::from_utf8(output).ok()
@@ -163,7 +169,11 @@ pub(crate) struct Received {
 /// identity provider chose (upper- or lower-case escapes, as ADFS sends) doesn't matter. A
 /// query string with two of `SAMLRequest`, `SAMLResponse`, `RelayState`, `SigAlg` or
 /// `Signature` is refused, and so is one with both a request and a response.
-pub(crate) fn read_redirect(query: &str, allow_sha1: bool) -> Result<Received, Invalid> {
+pub(crate) fn read_redirect(
+    query: &str,
+    allow_sha1: bool,
+    max_bytes: usize,
+) -> Result<Received, Invalid> {
     let invalid = |reason: &str| Invalid::new("invalid_binding", reason.to_owned());
 
     let mut message = None;
@@ -205,8 +215,14 @@ pub(crate) fn read_redirect(query: &str, allow_sha1: bool) -> Result<Received, I
         .ok()
         .and_then(base64_decode)
         .ok_or_else(|| invalid("the message isn't base64"))?;
-    let xml = inflate(&deflated).ok_or_else(|| {
-        invalid("the message isn't DEFLATE-compressed XML, or is larger than 1 MiB")
+    let xml = inflate(&deflated, max_bytes).ok_or_else(|| {
+        Invalid::new(
+            "invalid_binding",
+            format!(
+                "the message isn't DEFLATE-compressed XML, or is larger than {} KiB",
+                max_bytes / 1024
+            ),
+        )
     })?;
 
     let relay = relay_state
@@ -218,6 +234,12 @@ pub(crate) fn read_redirect(query: &str, allow_sha1: bool) -> Result<Received, I
                 .map_err(|_| invalid("RelayState isn't UTF-8"))
         })
         .transpose()?;
+    if relay
+        .as_ref()
+        .is_some_and(|relay| relay.len() > MAX_RELAY_STATE)
+    {
+        return Err(invalid("RelayState is longer than 8 KiB"));
+    }
 
     let query_signature = match (sig_alg, signature) {
         (None, None) => None,
@@ -275,8 +297,10 @@ pub(crate) fn read_redirect(query: &str, allow_sha1: bool) -> Result<Received, I
     })
 }
 
-/// Read an HTTP-POST message from the raw `application/x-www-form-urlencoded` body.
-pub(crate) fn read_post(body: &str) -> Result<Received, Invalid> {
+/// Read an HTTP-POST message from the raw `application/x-www-form-urlencoded` body: exactly one
+/// `SAMLRequest` or `SAMLResponse` of at most `max_bytes` once decoded, and at most one
+/// `RelayState`.
+pub(crate) fn read_post(body: &str, max_bytes: usize) -> Result<Received, Invalid> {
     let invalid = |reason: &str| Invalid::new("invalid_binding", reason.to_owned());
 
     let mut message = None;
@@ -322,8 +346,17 @@ pub(crate) fn read_post(body: &str) -> Result<Received, Invalid> {
         .ok()
         .and_then(base64_decode)
         .ok_or_else(|| invalid("the message isn't base64"))?;
-    if bytes.len() > MAX_XML_BYTES {
-        return Err(Invalid::new("xml", "the XML message is larger than 1 MiB"));
+    if bytes.len() > max_bytes {
+        return Err(Invalid::new(
+            "xml",
+            format!("the XML message is larger than {} KiB", max_bytes / 1024),
+        ));
+    }
+    if relay_state
+        .as_ref()
+        .is_some_and(|relay_state| relay_state.len() > MAX_RELAY_STATE)
+    {
+        return Err(invalid("RelayState is longer than 8 KiB"));
     }
     let xml = String::from_utf8(bytes).map_err(|_| invalid("the message isn't UTF-8 XML"))?;
 
@@ -358,7 +391,7 @@ mod tests {
         .unwrap();
         assert!(url.starts_with("https://idp.example.com/sso?tenant=1&SAMLRequest="));
         let query = url.split_once("?tenant=1&").unwrap().1;
-        let received = read_redirect(query, false).unwrap();
+        let received = read_redirect(query, false, 1024 * 1024).unwrap();
         assert_eq!(received.kind, Kind::Request);
         assert_eq!(received.xml, "<samlp:AuthnRequest/>");
         assert_eq!(received.relay_state.as_deref(), Some("/dash board"));
@@ -371,29 +404,44 @@ mod tests {
         assert!(
             read_redirect(
                 &format!("SAMLRequest={message}&SAMLRequest={message}"),
-                false
+                false,
+                1024 * 1024
             )
             .is_err()
         );
         assert!(
             read_redirect(
                 &format!("SAMLRequest={message}&SAMLResponse={message}"),
-                false
+                false,
+                1024 * 1024
             )
             .is_err()
         );
         assert!(
             read_redirect(
                 &format!("SAMLRequest={message}&RelayState=a&RelayState=b"),
-                false
+                false,
+                1024 * 1024
             )
             .is_err()
         );
         assert!(
-            read_redirect(&format!("SAMLRequest={message}&%53igAlg=x&SigAlg=y"), false).is_err()
+            read_redirect(
+                &format!("SAMLRequest={message}&%53igAlg=x&SigAlg=y"),
+                false,
+                1024 * 1024
+            )
+            .is_err()
         );
-        assert!(read_redirect(&format!("SAMLRequest={message}&Signature=abc"), false).is_err());
-        assert!(read_redirect("RelayState=x", false).is_err());
+        assert!(
+            read_redirect(
+                &format!("SAMLRequest={message}&Signature=abc"),
+                false,
+                1024 * 1024
+            )
+            .is_err()
+        );
+        assert!(read_redirect("RelayState=x", false, 1024 * 1024).is_err());
     }
 
     #[test]
@@ -404,10 +452,10 @@ mod tests {
             encode(SignatureAlgorithm::RsaSha1.uri())
         );
         assert_eq!(
-            read_redirect(&query, false).unwrap_err().code,
+            read_redirect(&query, false, 1024 * 1024).unwrap_err().code,
             "sha1_refused"
         );
-        let received = read_redirect(&query, true).unwrap();
+        let received = read_redirect(&query, true, 1024 * 1024).unwrap();
         let signature = received.query_signature.unwrap();
         assert_eq!(
             String::from_utf8(signature.signed).unwrap(),
@@ -420,9 +468,9 @@ mod tests {
 
     #[test]
     fn deflate_bombs_are_refused() {
-        let big = "a".repeat(MAX_XML_BYTES + 10);
+        let big = "a".repeat(1024 * 1024 + 10);
         let message = encode(&deflate(&big));
-        assert!(read_redirect(&format!("SAMLRequest={message}"), false).is_err());
+        assert!(read_redirect(&format!("SAMLRequest={message}"), false, 1024 * 1024).is_err());
     }
 
     #[test]
@@ -444,10 +492,10 @@ mod tests {
             "SAMLResponse={}&RelayState=%2Fhome+page",
             encode(&base64_encode(b"<samlp:Response/>"))
         );
-        let received = read_post(&body).unwrap();
+        let received = read_post(&body, 1024 * 1024).unwrap();
         assert_eq!(received.kind, Kind::Response);
         assert_eq!(received.xml, "<samlp:Response/>");
         assert_eq!(received.relay_state.as_deref(), Some("/home page"));
-        assert!(read_post("RelayState=x").is_err());
+        assert!(read_post("RelayState=x", 1024 * 1024).is_err());
     }
 }

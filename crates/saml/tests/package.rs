@@ -6,6 +6,7 @@ mod support;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 use laravel::auth::{Authenticatable, Authenticated, RememberToken};
 use laravel::event::Event;
@@ -41,6 +42,10 @@ struct User {
 
 async fn log_in(event: Event<SamlLogin>) -> laravel::Result<()> {
     let saml = &event.user;
+    // Without a NameID (`WANT_NAMEID=false`) there is no one to find: refuse.
+    if saml.name_id.is_empty() {
+        return Err(laravel::abort(403));
+    }
     let found =
         User::first_where(User::saml_idp.eq(&event.idp) & User::saml_id.eq(&saml.name_id)).await?;
     let user = match found {
@@ -346,22 +351,74 @@ async fn a_signed_response_logs_the_user_in(app: Application) -> laravel::Result
 
 #[laravel::test(app = create)]
 async fn encrypted_responses_log_in(app: Application) -> laravel::Result<()> {
-    for (algorithm, name_id) in [
-        (EncryptionAlgorithm::Aes256Gcm, "encrypted-gcm"),
-        (EncryptionAlgorithm::Aes128Cbc, "encrypted-cbc"),
-    ] {
-        let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
-        let mut response = Response::new(Some(&request_id));
-        response.name_id = name_id.to_owned();
+    let encrypted = |request_id: &str, name_id: &str, algorithm| {
+        let mut response = Response::new(Some(request_id));
+        name_id.clone_into(&mut response.name_id);
         response.sign_response = true;
         response.sign_assertion = false;
         response.encrypt = Some(algorithm);
         response.encrypt_name_id = true;
-        let done = post_response(&app, &session, &response.posted(), None).await;
-        done.assert_redirect_to("/dashboard");
-        done.assert_authenticated();
-        assert_eq!(login_of(name_id).1.first("displayName"), Some("Jane Doe"));
-    }
+        response.posted()
+    };
+
+    let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
+    let done = post_response(
+        &app,
+        &session,
+        &encrypted(&request_id, "encrypted-gcm", EncryptionAlgorithm::Aes256Gcm),
+        None,
+    )
+    .await;
+    done.assert_redirect_to("/dashboard");
+    done.assert_authenticated();
+    assert_eq!(
+        login_of("encrypted-gcm").1.first("displayName"),
+        Some("Jane Doe")
+    );
+
+    // AES-CBC is off by default.
+    let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
+    let refused = post_response(
+        &app,
+        &session,
+        &encrypted(&request_id, "encrypted-cbc", EncryptionAlgorithm::Aes128Cbc),
+        None,
+    )
+    .await;
+    assert!(
+        failure_after(&app, &refused)
+            .await
+            .starts_with("acme failed: encryption_algorithm_not_allowed:")
+    );
+    Ok(())
+}
+
+fn create_allowing_cbc() -> Application {
+    configure_with(&[("SAML2_ACME_ALLOW_CBC_ENCRYPTION", "true")]).create()
+}
+
+#[laravel::test(app = create_allowing_cbc)]
+async fn cbc_needs_a_signed_response(app: Application) -> laravel::Result<()> {
+    // Allowed and inside a signed Response: decrypted.
+    let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
+    let mut response = Response::new(Some(&request_id));
+    response.name_id = "encrypted-cbc".to_owned();
+    response.sign_response = true;
+    response.encrypt = Some(EncryptionAlgorithm::Aes128Cbc);
+    let done = post_response(&app, &session, &response.posted(), None).await;
+    done.assert_redirect_to("/dashboard");
+    done.assert_authenticated();
+
+    // Allowed, but only the assertion inside is signed: refused before decrypting.
+    let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
+    let mut response = Response::new(Some(&request_id));
+    response.encrypt = Some(EncryptionAlgorithm::Aes128Cbc);
+    let refused = post_response(&app, &session, &response.posted(), None).await;
+    assert!(
+        failure_after(&app, &refused)
+            .await
+            .starts_with("acme failed: encryption_algorithm_not_allowed:")
+    );
     Ok(())
 }
 
@@ -701,19 +758,29 @@ async fn a_hand_off_is_used_once(app: Application) -> laravel::Result<()> {
             .await
             .starts_with("acme failed: invalid_binding:")
     );
-    let location = app
-        .post("/saml2/acme/acs")
-        .form([("other", "x")])
-        .await
-        .header("location")
-        .expect("a hand-off")
-        .to_owned();
-    let empty = app.get(&location).with_cookies_from(&session).await;
-    assert!(
-        failure_after(&app, &empty)
-            .await
-            .starts_with("acme failed: invalid_binding:")
-    );
+
+    // Only a form with one SAML message of the allowed size is kept; anything else is
+    // answered 400 at once, and nothing is kept.
+    for form in [
+        vec![("other", "x".to_owned())],
+        vec![("SAMLResponse", "not base64!".to_owned())],
+        vec![
+            ("SAMLResponse", Response::new(None).posted()),
+            ("SAMLResponse", Response::new(None).posted()),
+        ],
+        vec![
+            ("SAMLResponse", Response::new(None).posted()),
+            ("RelayState", "x".repeat(9 * 1024)),
+        ],
+        vec![(
+            "SAMLResponse",
+            laravel_saml::__private::base64("x".repeat(600 * 1024).as_bytes()),
+        )],
+    ] {
+        let posted = app.post("/saml2/acme/acs").form(form).await;
+        posted.assert_status(400);
+        assert!(posted.header("location").is_none());
+    }
     Ok(())
 }
 
@@ -740,8 +807,12 @@ async fn logging_out_goes_through_the_identity_provider(app: Application) -> lar
     assert!(request.contains(">logs-out</saml:NameID>"), "{request}");
     assert!(request.contains("<samlp:SessionIndex>_session-1</samlp:SessionIndex>"));
     assert!(request.contains("Destination=\"https://idp.test/acme/slo\""));
-    // Nothing happens here until the identity provider answers.
-    assert!(logouts_of("logs-out").is_empty());
+    // The user is out of the application before going to the identity provider.
+    logout.assert_guest();
+    let logouts = logouts_of("logs-out");
+    assert_eq!(logouts.len(), 1);
+    assert_eq!(logouts[0].2, ["_session-1"]);
+    assert_eq!(logouts[0].3, LogoutOrigin::Application);
 
     // The identity provider's answer, signed in the query string.
     let answer = support::logout_response(
@@ -759,10 +830,8 @@ async fn logging_out_goes_through_the_identity_provider(app: Application) -> lar
         .await;
     back.assert_redirect_to("/bye");
     back.assert_guest();
-    let logouts = logouts_of("logs-out");
-    assert_eq!(logouts.len(), 1);
-    assert_eq!(logouts[0].2, ["_session-1"]);
-    assert_eq!(logouts[0].3, LogoutOrigin::Application);
+    // No second event for the answer.
+    assert_eq!(logouts_of("logs-out").len(), 1);
 
     // The same answer again answers nothing.
     let again = app
@@ -800,7 +869,8 @@ async fn a_forged_logout_answer_is_refused(app: Application) -> laravel::Result<
             .await
             .starts_with("acme failed: invalid_signature:")
     );
-    forged.assert_authenticated();
+    // The user was logged out of the application before the identity provider was asked.
+    forged.assert_guest();
     Ok(())
 }
 
@@ -1068,6 +1138,326 @@ async fn the_fake_logs_in_without_an_identity_provider(app: Application) -> lara
     logout.assert_redirect_to("/");
     logout.assert_guest();
     saml.assert_logged_out("acme");
+    Ok(())
+}
+
+// --- From the independent review (finding_* failed before the fixes) -------------------------
+
+#[laravel::test(app = create)]
+async fn finding_unsolicited_login_through_an_unsigned_in_response_to(
+    app: Application,
+) -> laravel::Result<()> {
+    // The attacker holds an identity-provider-initiated response for the victim (assertion
+    // signed, no InResponseTo), which this application refuses as unsolicited by default.
+    let mut victims = Response::new(None);
+    victims.name_id = "victim-0001".to_owned();
+    let refused = app
+        .get(hand_off(&app, "acme", &victims.posted(), None).await)
+        .await;
+    assert!(failure_after(&app, &refused).await.contains("unsolicited"));
+
+    // In their own browser, the attacker starts a login and reads the request ID from the
+    // redirect, then names it in the unsigned Response element.
+    let (login, own_request, _) = start_login(&app, "/saml2/acme/login").await;
+    let mut replayed = victims.clone();
+    replayed.assertion_id = format!("{}-again", victims.assertion_id);
+    let forged = replayed.xml().replacen(
+        "<samlp:Response ",
+        &format!("<samlp:Response InResponseTo=\"{own_request}\" "),
+        1,
+    );
+    let done = app
+        .get(
+            hand_off(
+                &app,
+                "acme",
+                &laravel_saml::__private::base64(forged.as_bytes()),
+                None,
+            )
+            .await,
+        )
+        .with_cookies_from(&login)
+        .await;
+    assert!(
+        done.header("location") == Some("/failure"),
+        "the unsolicited assertion logged the attacker in as victim-0001: {:?}",
+        done.header("location")
+    );
+    assert!(failure_after(&app, &done).await.contains("unsolicited"));
+    Ok(())
+}
+
+/// A Response nobody signed, with `declarations` namespace declarations on the root, a root
+/// signature that is well-formed but made by no one, and `children` empty elements.
+fn canonicalization_bomb(declarations: usize, children: usize, transform: &str) -> String {
+    let declared: String = (0..declarations)
+        .map(|index| format!(" xmlns:n{index}=\"u\""))
+        .collect();
+    format!(
+        concat!(
+            "<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" ",
+            "xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ",
+            "xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"{declared} ID=\"_bomb\" Version=\"2.0\" ",
+            "IssueInstant=\"2026-12-07T10:00:00Z\" Destination=\"http://localhost/saml2/acme/acs\">",
+            "<saml:Issuer>https://idp.test/acme</saml:Issuer>",
+            "<ds:Signature><ds:SignedInfo>",
+            "<ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/>",
+            "<ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/>",
+            "<ds:Reference URI=\"#_bomb\"><ds:Transforms>",
+            "<ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/>",
+            "<ds:Transform Algorithm=\"{transform}\"/></ds:Transforms>",
+            "<ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>",
+            "<ds:DigestValue>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</ds:DigestValue>",
+            "</ds:Reference></ds:SignedInfo><ds:SignatureValue>AAAA</ds:SignatureValue></ds:Signature>",
+            "<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>",
+            "<saml:Assertion/>{children}</samlp:Response>"
+        ),
+        declared = declared,
+        transform = transform,
+        children = "<c/>".repeat(children),
+    )
+}
+
+#[laravel::test(app = create)]
+async fn finding_one_unauthenticated_post_costs_seconds_of_cpu(
+    app: Application,
+) -> laravel::Result<()> {
+    // The review's 300 declarations are refused by the parser's first pass; 50 fit the limits,
+    // and then the signature over SignedInfo fails before the root is canonicalized.
+    for (declarations, children) in [(300, 15_000), (50, 15_000)] {
+        for transform in [
+            "http://www.w3.org/2001/10/xml-exc-c14n#",
+            "http://www.w3.org/TR/2001/REC-xml-c14n-20010315",
+        ] {
+            let bomb = canonicalization_bomb(declarations, children, transform);
+            let location = hand_off(
+                &app,
+                "acme",
+                &laravel_saml::__private::base64(bomb.as_bytes()),
+                None,
+            )
+            .await;
+            let started = Instant::now();
+            let refused = app.get(&location).await; // no cookie, no key, no signature
+            let spent = started.elapsed();
+            let shown = failure_after(&app, &refused).await;
+            eprintln!("{} bytes, {transform}: {spent:?} -> {shown}", bomb.len());
+            assert!(
+                spent.as_millis() < 500,
+                "an unsigned {} byte message took {spent:?} before it was refused ({shown})",
+                bomb.len()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn finding_one_unauthenticated_get_costs_seconds_of_cpu(
+    app: Application,
+) -> laravel::Result<()> {
+    // HTTP-Redirect to the sls route: one GET, 64 KB of query string, 20,000 attributes on
+    // one element.
+    let attributes: String = (0..20_000).map(|index| format!(" a{index}=\"\"")).collect();
+    let bomb = format!(
+        "<samlp:LogoutRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\"{attributes}/>"
+    );
+    let path = support::to_sls(&bomb, false, None, None);
+    eprintln!("query string: {} bytes", path.len());
+    let started = Instant::now();
+    let refused = app.get(&path).await;
+    let spent = started.elapsed();
+    let shown = failure_after(&app, &refused).await;
+    eprintln!("{spent:?} -> {shown}");
+    assert!(
+        spent.as_millis() < 500,
+        "an unsigned GET took {spent:?} before it was refused ({shown})"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn finding_hand_off_keeps_any_unauthenticated_body(app: Application) -> laravel::Result<()> {
+    // 1.9 MB of anything, no SAML field, no cookie.
+    let junk = "x".repeat(1_900_000);
+    let posted = app
+        .post("/saml2/acme/acs")
+        .form([("junk", junk.as_str())])
+        .await;
+    posted.assert_status(400);
+    assert!(
+        posted.header("location").is_none(),
+        "a form without SAML fields was kept under one unauthenticated POST"
+    );
+    Ok(())
+}
+
+fn create_signing_logout_responses() -> Application {
+    configure_with(&[("SAML2_ACME_LOGOUT_RESPONSE_SIGNED", "true")]).create()
+}
+
+#[laravel::test(app = create_signing_logout_responses)]
+async fn finding_unsigned_logout_request_gets_a_signed_answer(
+    app: Application,
+) -> laravel::Result<()> {
+    let forged = support::logout_request("_attacker-chosen-id", "anyone", None);
+    let answer = app
+        .get(support::to_sls(
+            &forged,
+            false,
+            Some("https://evil.example/next"),
+            None,
+        ))
+        .await;
+    let location = answer.header("location").unwrap_or_default().to_owned();
+    let signed_for_attacker = location.starts_with("https://idp.test/acme/slo?SAMLResponse=")
+        && location.contains("&Signature=")
+        && location.contains("RelayState=https%3A%2F%2Fevil.example%2Fnext");
+    assert!(
+        !signed_for_attacker,
+        "an unsigned, forged LogoutRequest got a LogoutResponse signed with the SP key, for the \
+         attacker's ID and RelayState"
+    );
+    assert!(
+        failure_after(&app, &answer)
+            .await
+            .starts_with("acme failed: no_signed_message:")
+    );
+
+    // A signed one gets a signed answer.
+    let request = support::logout_request("_signed-request", "anyone", None);
+    let answer = app
+        .get(support::to_sls(&request, false, None, Some("idp.key")))
+        .await;
+    let location = answer.header("location").unwrap_or_default().to_owned();
+    assert!(
+        location.starts_with("https://idp.test/acme/slo?SAMLResponse=")
+            && location.contains("&Signature="),
+        "{location}"
+    );
+    Ok(())
+}
+
+fn create_taking_unsigned_logout_requests() -> Application {
+    configure_with(&[
+        ("SAML2_ACME_LOGOUT_RESPONSE_SIGNED", "true"),
+        ("SAML2_ACME_WANT_LOGOUT_REQUESTS_SIGNED", "false"),
+    ])
+    .create()
+}
+
+#[laravel::test(app = create_taking_unsigned_logout_requests)]
+async fn an_unsigned_logout_request_gets_an_unsigned_answer(
+    app: Application,
+) -> laravel::Result<()> {
+    let request = support::logout_request("_unsigned-request", "anyone", None);
+    let answer = app.get(support::to_sls(&request, false, None, None)).await;
+    let location = answer.header("location").unwrap_or_default().to_owned();
+    assert!(
+        location.starts_with("https://idp.test/acme/slo?SAMLResponse="),
+        "{location}"
+    );
+    assert!(!location.contains("Signature="), "{location}");
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_logout_request_is_used_once(app: Application) -> laravel::Result<()> {
+    let request = support::logout_request("_used-once", "anyone", None);
+    let path = support::to_sls(&request, false, None, Some("idp.key"));
+    let first = app.get(&path).await;
+    assert!(
+        first
+            .header("location")
+            .unwrap_or_default()
+            .starts_with("https://idp.test/acme/slo?SAMLResponse=")
+    );
+    let again = app.get(&path).await;
+    assert!(
+        failure_after(&app, &again)
+            .await
+            .starts_with("acme failed: replayed:")
+    );
+    Ok(())
+}
+
+/// returnTo values and whether they may be used (APP_URL is http://localhost).
+#[laravel::test(app = create)]
+async fn sound_return_to_edge_cases(app: Application) -> laravel::Result<()> {
+    let cases: &[(&str, bool)] = &[
+        ("/\t/evil.example/", false),
+        ("/\n/evil.example/", false),
+        (" //evil.example/", false),
+        ("\u{3000}//evil.example/", false),
+        ("/%09/evil.example/", true), // a path on this site
+        ("/%2F/evil.example/", true), // a path on this site
+        ("https://localhost/", false),
+        ("HTTP://LOCALHOST/x", true),
+        ("http://localhost#@evil.example", true), // host localhost, fragment @evil.example
+        ("http://localhost%40evil.example/", false),
+        ("http:/evil.example", false),
+        ("http://localhost:80/", false),
+        ("http://localhost./", false),
+        ("data:text/html,x", false),
+    ];
+    let mut wrong = Vec::new();
+    for (return_to, allowed) in cases {
+        let (_, _, relay_state) = start_login(
+            &app,
+            &format!("/saml2/acme/login?returnTo={}", percent_encode(return_to)),
+        )
+        .await;
+        if relay_state.is_some() != *allowed {
+            wrong.push(format!("{return_to:?}: relay state {relay_state:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// A RelayState that isn't ASCII becomes the Location header after the login.
+#[laravel::test(app = create)]
+async fn non_ascii_relay_state_after_login(app: Application) -> laravel::Result<()> {
+    let (session, request_id, _) = start_login(&app, "/saml2/acme/login").await;
+    let done = post_response(
+        &app,
+        &session,
+        &Response::new(Some(&request_id)).posted(),
+        Some("/caf\u{e9}?q=\u{1f600}"),
+    )
+    .await;
+    // Percent-encoded, and the login went through, rather than a 500 after the assertion was
+    // used.
+    done.assert_redirect_to("/caf%C3%A9?q=%F0%9F%98%80");
+    done.assert_authenticated();
+
+    // The same for returnTo.
+    let (_, _, relay_state) = start_login(
+        &app,
+        &format!(
+            "/saml2/acme/login?returnTo={}",
+            percent_encode("/caf\u{e9}")
+        ),
+    )
+    .await;
+    assert_eq!(relay_state.as_deref(), Some("/caf%C3%A9"));
+    Ok(())
+}
+
+fn create_throttled() -> Application {
+    configure_with(&[("SAML2_ROUTES_THROTTLE", "5")]).create()
+}
+
+#[laravel::test(app = create_throttled)]
+async fn the_routes_are_throttled(app: Application) -> laravel::Result<()> {
+    for _ in 0..5 {
+        app.get("/saml2/acme/metadata").await.assert_ok();
+    }
+    app.get("/saml2/acme/metadata").await.assert_status(429);
+    app.post("/saml2/acme/acs")
+        .form([("SAMLResponse", Response::new(None).posted())])
+        .await
+        .assert_status(429);
     Ok(())
 }
 

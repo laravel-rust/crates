@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use roxmltree::{Document, Node};
 
-use crate::error::Invalid;
+use crate::error::{Invalid, quoted};
 use crate::idp::Idp;
 use crate::messages::{NameId, STATUS_SUCCESS, decrypted_name_id, read_status, wrap};
 use crate::xml::{self, NS_DS, NS_SAML, NS_SAMLP, children, dsig, elements, is, only_child};
@@ -36,7 +36,8 @@ pub(crate) struct Attribute {
 /// A response that passed every check.
 #[derive(Debug, Clone)]
 pub(crate) struct Validated {
-    pub(crate) response_id: String,
+    /// The Response's ID, when a verified signature covers the Response.
+    pub(crate) response_id: Option<String>,
     /// The login request it answers, when it answers one.
     pub(crate) in_response_to: Option<String>,
     pub(crate) assertion_id: String,
@@ -61,7 +62,8 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
     let skew = i64::try_from(security.allowed_clock_skew.as_secs()).unwrap_or(i64::MAX);
     let now = expected.now;
 
-    let document = xml::parse(xml)?;
+    let limits = idp.inner().limits;
+    let document = xml::parse_with(xml, limits)?;
     let root = document.root_element();
     if !is(root, NS_SAMLP, "Response") {
         return Err(Invalid::new(
@@ -181,9 +183,18 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
                 "the assertion is encrypted, and there is no SP private key",
             )
         })?;
+        // CBC doesn't detect changes to the ciphertext, and how long a changed one takes to
+        // refuse says something about what it decrypted to. So it is only decrypted when a
+        // verified signature of the whole Response covers it, even when it is allowed.
+        if xml::enc::uses_cbc(assertion) && security.allow_cbc && !response_signed {
+            return Err(Invalid::new(
+                "encryption_algorithm_not_allowed",
+                "the assertion is encrypted with CBC, which is only decrypted from a signed Response",
+            ));
+        }
         let plaintext = xml::enc::decrypt(assertion, key, security.allow_cbc)?;
         decrypted_xml = wrap(assertion, &plaintext);
-        decrypted = xml::parse(&decrypted_xml)
+        decrypted = xml::parse_with(&decrypted_xml, limits)
             .map_err(|_| Invalid::new("decryption_failed", xml::enc::FAILED))?;
         let wrapper = decrypted.root_element();
         xml::only_elements(wrapper).map_err(|_| {
@@ -275,7 +286,10 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
     if issuer != entity_id {
         return Err(Invalid::new(
             "wrong_issuer",
-            format!("the assertion comes from `{issuer}`, not from `{entity_id}`"),
+            format!(
+                "the assertion comes from `{}`, not from `{entity_id}`",
+                quoted(&issuer)
+            ),
         ));
     }
     if let Some(response_issuer) = only_child(root, NS_SAML, "Issuer")? {
@@ -285,7 +299,7 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
                 "wrong_issuer",
                 format!(
                     "the Response comes from `{}`, not from `{entity_id}`",
-                    response_issuer.trim()
+                    quoted(response_issuer.trim())
                 ),
             ));
         }
@@ -297,7 +311,7 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
                 "wrong_destination",
                 format!(
                     "the Response was sent to `{}`, not to `{}`",
-                    destination.trim(),
+                    quoted(destination.trim()),
                     idp.acs_url()
                 ),
             ));
@@ -371,11 +385,15 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
         None => {}
     }
 
-    // A bearer subject confirmation for this application's ACS URL that hasn't expired.
+    // A bearer subject confirmation for this application's ACS URL that hasn't expired. The
+    // Response's InResponseTo must agree with it, but only counts on its own when a verified
+    // signature covers the Response: otherwise anyone could add one.
     let response_in_response_to = root
         .attribute("InResponseTo")
         .filter(|value| !value.is_empty());
     let mut confirmation = None;
+    // The latest time any bearer confirmation could be used, for the replay cache.
+    let mut latest_confirmation = i64::MIN;
     let mut problem = Invalid::new(
         "wrong_subject_confirmation",
         "the assertion has no bearer SubjectConfirmation",
@@ -401,9 +419,17 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
             problem = Invalid::new(
                 "wrong_in_response_to",
                 format!(
-                    "the SubjectConfirmationData answers `{data}`, and the Response answers `{response}`"
+                    "the SubjectConfirmationData answers `{}`, and the Response answers `{}`",
+                    quoted(data),
+                    quoted(response)
                 ),
             );
+            continue;
+        }
+        if let Some(not_on_or_after) = data.attribute("NotOnOrAfter").and_then(crate::time::parse) {
+            latest_confirmation = latest_confirmation.max(not_on_or_after);
+        }
+        if confirmation.is_some() {
             continue;
         }
         match data.attribute("Recipient").map(str::trim) {
@@ -412,7 +438,8 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
                 problem = Invalid::new(
                     "wrong_recipient",
                     format!(
-                        "the assertion is for `{recipient}`, not for `{}`",
+                        "the assertion is for `{}`, not for `{}`",
+                        quoted(recipient),
                         idp.acs_url()
                     ),
                 );
@@ -454,21 +481,22 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
             }
         }
         confirmation = Some((data_in_response_to, not_on_or_after));
-        break;
     }
     let Some((data_in_response_to, confirmation_until)) = confirmation else {
         return Err(problem);
     };
 
-    // The login request it answers: one this browser sent, or none when that is allowed.
-    let in_response_to = data_in_response_to.or(response_in_response_to);
-    let in_response_to = match in_response_to {
+    // The login request it answers: one this browser sent, or none when that is allowed. The
+    // assertion's own InResponseTo counts, and the Response's only when it is signed.
+    let signed_response_in_response_to = response_in_response_to.filter(|_| response_signed);
+    let in_response_to = match data_in_response_to.or(signed_response_in_response_to) {
         Some(id) => {
             if !expected.request_ids.iter().any(|request| request == id) {
                 return Err(Invalid::new(
                     "wrong_in_response_to",
                     format!(
-                        "the Response answers `{id}`, which isn't a login request this browser sent"
+                        "the Response answers `{}`, which isn't a login request this browser sent",
+                        quoted(id)
                     ),
                 ));
             }
@@ -477,7 +505,11 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
         None if security.reject_unsolicited_responses => {
             return Err(Invalid::new(
                 "unsolicited",
-                "the Response answers no login request, and logins that start at the identity provider aren't allowed",
+                if response_in_response_to.is_some() {
+                    "the assertion answers no login request (the InResponseTo of the unsigned Response doesn't count), and logins that start at the identity provider aren't allowed"
+                } else {
+                    "the Response answers no login request, and logins that start at the identity provider aren't allowed"
+                },
             ));
         }
         None => None,
@@ -486,7 +518,7 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
     // Conditions: one, valid now, for this application.
     let conditions = only_child(assertion, NS_SAML, "Conditions")?
         .ok_or_else(|| Invalid::new("missing_conditions", "the assertion has no Conditions"))?;
-    let mut replayable_until = confirmation_until;
+    let mut replayable_until = confirmation_until.max(latest_confirmation);
     if let Some(not_before) = conditions.attribute("NotBefore") {
         let not_before = crate::time::parse(not_before)
             .ok_or_else(|| Invalid::new("invalid_xml", "the Conditions' NotBefore isn't a time"))?;
@@ -630,7 +662,7 @@ pub(crate) fn validate(xml: &str, expected: &Expected<'_>) -> Result<Validated, 
     let assertion_xml = assertion_document.input_text()[assertion.range()].to_owned();
 
     Ok(Validated {
-        response_id,
+        response_id: response_signed.then_some(response_id),
         in_response_to,
         assertion_id,
         replayable_until: replayable_until.saturating_add(skew),

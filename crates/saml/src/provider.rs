@@ -1,6 +1,7 @@
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
+use laravel::http::middleware::Throttle;
 
 use crate::config::SamlConfig;
 use crate::http;
@@ -46,7 +47,11 @@ impl ServiceProvider for SamlServiceProvider {
         }
 
         let prefix = config.routes.normalized_prefix();
-        let middleware = config.routes.middleware.clone();
+        let mut middleware = config.routes.middleware.clone();
+        // Each client's requests to every SAML route together, before anything else runs.
+        if config.routes.throttle > 0 {
+            middleware.prepend(Throttle::per_minute(config.routes.throttle).bucket("saml2"));
+        }
         let web_prefix = prefix.clone();
         let web_middleware = middleware.clone();
         app.routing().web(move |route| {

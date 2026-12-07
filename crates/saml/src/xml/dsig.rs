@@ -261,7 +261,23 @@ pub(crate) fn verify(
         ));
     }
 
-    // The digest of the signed element, without this signature.
+    // The signature over SignedInfo first: it is small, so a message nobody signed is refused
+    // before the signed element, which may be large, is canonicalized.
+    let canonical_info = c14n::canonicalize(signed_info, None, &signed_info_method);
+    if !certificates
+        .iter()
+        .any(|certificate| certificate.verify(algorithm, &canonical_info, &signature_bytes))
+    {
+        return Err(Invalid::new(
+            "invalid_signature",
+            format!(
+                "the signature of <{}> isn't valid for the identity provider's certificate",
+                signed.tag_name().name()
+            ),
+        ));
+    }
+
+    // Then the digest of the signed element, without this signature.
     let target = if uri.is_empty() {
         document.root()
     } else {
@@ -277,20 +293,6 @@ pub(crate) fn verify(
             "invalid_signature",
             format!(
                 "the digest of the signed <{}> doesn't match: it was changed after it was signed",
-                signed.tag_name().name()
-            ),
-        ));
-    }
-
-    let canonical_info = c14n::canonicalize(signed_info, None, &signed_info_method);
-    if !certificates
-        .iter()
-        .any(|certificate| certificate.verify(algorithm, &canonical_info, &signature_bytes))
-    {
-        return Err(Invalid::new(
-            "invalid_signature",
-            format!(
-                "the signature of <{}> isn't valid for the identity provider's certificate",
                 signed.tag_name().name()
             ),
         ));
@@ -370,7 +372,8 @@ pub(crate) fn sign(
 ) -> Result<String, String> {
     const PLACEHOLDER: &str = "laravel-saml-signature-value";
 
-    let document = super::parse(xml).map_err(|invalid| invalid.reason)?;
+    let document =
+        super::parse_with(xml, super::Limits::LOCAL).map_err(|invalid| invalid.reason)?;
     let element = document
         .descendants()
         .find(|node| node.is_element() && node.attribute("ID") == Some(id))
@@ -430,7 +433,8 @@ pub(crate) fn sign(
 
     // Sign the canonical SignedInfo as it sits in the document.
     let value = {
-        let document = super::parse(&signed).map_err(|invalid| invalid.reason)?;
+        let document =
+            super::parse_with(&signed, super::Limits::LOCAL).map_err(|invalid| invalid.reason)?;
         let signed_info = document
             .descendants()
             .find(|node| {

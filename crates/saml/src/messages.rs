@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::binding::Received;
 use crate::config::{NAMEID_ENCRYPTED, NAMEID_ENTITY, RequestedAuthnContext};
 use crate::crypto::{hex, random_bytes};
-use crate::error::{Error, Invalid};
+use crate::error::{Error, Invalid, quoted};
 use crate::idp::{Idp, name_id_format};
 use crate::xml::{
     self, NS_DS, NS_SAML, NS_SAMLP, children, dsig, elements, escape_attribute, escape_text, is,
@@ -326,7 +326,12 @@ fn check_message<'a, 'input>(
             None => false,
         }
     };
-    if security.want_messages_signed && !signed {
+    let required = if name == "LogoutRequest" {
+        security.want_logout_requests_signed
+    } else {
+        security.want_messages_signed
+    };
+    if required && !signed {
         return Err(Invalid::new(
             "no_signed_message",
             format!("the {name} isn't signed, and the application requires it"),
@@ -341,7 +346,7 @@ fn check_message<'a, 'input>(
             "wrong_issuer",
             format!(
                 "the {name} comes from `{}`, not from `{}`",
-                issuer.trim(),
+                quoted(issuer.trim()),
                 idp.config().idp.entity_id
             ),
         ));
@@ -353,7 +358,7 @@ fn check_message<'a, 'input>(
                 "wrong_destination",
                 format!(
                     "the {name} was sent to `{}`, not to `{}`",
-                    destination.trim(),
+                    quoted(destination.trim()),
                     idp.sls_url()
                 ),
             ));
@@ -370,12 +375,19 @@ fn check_message<'a, 'input>(
     Ok(Checked { root, id, signed })
 }
 
+/// How long after it was issued a logout request is accepted, before the clock skew.
+pub(crate) const LOGOUT_REQUEST_LIFETIME: i64 = 300;
+
 /// A logout request from the identity provider, checked.
 #[derive(Debug, Clone)]
 pub(crate) struct IncomingLogoutRequest {
     pub(crate) id: String,
     pub(crate) name_id: NameId,
     pub(crate) session_indexes: Vec<String>,
+    /// Whether a verified signature covers it.
+    pub(crate) signed: bool,
+    /// Until when it could be used again, for the replay cache.
+    pub(crate) valid_until: i64,
 }
 
 /// Check a `LogoutRequest`.
@@ -384,11 +396,25 @@ pub(crate) fn read_logout_request(
     idp: &Idp,
     now: i64,
 ) -> Result<IncomingLogoutRequest, Invalid> {
-    let document = xml::parse(&received.xml)?;
+    let document = xml::parse_with(&received.xml, idp.inner().limits)?;
     let Checked { root, id, signed } = check_message(&document, received, idp, "LogoutRequest")?;
     let skew =
         i64::try_from(idp.config().security.allowed_clock_skew.as_secs()).unwrap_or(i64::MAX);
 
+    // Fresh: issued in the last few minutes, and not past its NotOnOrAfter.
+    let issued = root
+        .attribute("IssueInstant")
+        .and_then(crate::time::parse)
+        .ok_or_else(|| {
+            Invalid::new("invalid_xml", "the LogoutRequest has no valid IssueInstant")
+        })?;
+    if issued.saturating_sub(skew) > now {
+        return Err(Invalid::new(
+            "not_yet_valid",
+            "the LogoutRequest was issued in the future; check the clocks",
+        ));
+    }
+    let mut valid_until = issued.saturating_add(LOGOUT_REQUEST_LIFETIME);
     if let Some(not_on_or_after) = root.attribute("NotOnOrAfter") {
         let limit = crate::time::parse(not_on_or_after).ok_or_else(|| {
             Invalid::new(
@@ -396,9 +422,14 @@ pub(crate) fn read_logout_request(
                 "the LogoutRequest's NotOnOrAfter isn't a time",
             )
         })?;
-        if now >= limit.saturating_add(skew) {
-            return Err(Invalid::new("expired", "the LogoutRequest has expired"));
-        }
+        valid_until = valid_until.min(limit);
+    }
+    let valid_until = valid_until.saturating_add(skew);
+    if now >= valid_until {
+        return Err(Invalid::new(
+            "expired",
+            "the LogoutRequest has expired; check the clocks",
+        ));
     }
 
     let name_id = match (
@@ -440,6 +471,8 @@ pub(crate) fn read_logout_request(
         id,
         name_id,
         session_indexes,
+        signed,
+        valid_until,
     })
 }
 
@@ -455,7 +488,7 @@ pub(crate) fn read_logout_response(
     idp: &Idp,
     expected: Option<&str>,
 ) -> Result<IncomingLogoutResponse, Invalid> {
-    let document = xml::parse(&received.xml)?;
+    let document = xml::parse_with(&received.xml, idp.inner().limits)?;
     let Checked { root, .. } = check_message(&document, received, idp, "LogoutResponse")?;
 
     let in_response_to = root.attribute("InResponseTo");
@@ -490,20 +523,22 @@ pub(crate) fn read_status(root: Node<'_, '_>) -> Result<(String, String), Invali
         .ok_or_else(|| Invalid::new("invalid_xml", "the message's Status has no StatusCode"))?;
     let value = code.attribute("Value").unwrap_or_default().to_owned();
 
-    let mut reason = value.rsplit(':').next().unwrap_or_default().to_owned();
+    // Everything here comes from a message that may not be signed: quoted, so it stays short
+    // and on one line.
+    let mut reason = quoted(value.rsplit(':').next().unwrap_or_default());
     if let Some(second) = elements(code).find(|node| is(*node, NS_SAMLP, "StatusCode")) {
         reason.push('/');
-        reason.push_str(
+        reason.push_str(&quoted(
             second
                 .attribute("Value")
                 .unwrap_or_default()
                 .rsplit(':')
                 .next()
                 .unwrap_or_default(),
-        );
+        ));
     }
     if let Some(message) = only_child(status, NS_SAMLP, "StatusMessage")? {
-        let message: String = xml::string_value(message).chars().take(200).collect();
+        let message = quoted(&xml::string_value(message));
         reason.push_str(": ");
         reason.push_str(message.trim());
     }
@@ -532,14 +567,31 @@ pub(crate) fn wrap(context: Node<'_, '_>, plaintext: &str) -> String {
         Some(rest) => rest.split_once("?>").map_or(plaintext, |(_, after)| after),
         None => plaintext,
     };
+    // The prefixes the plaintext uses: in names, and in values such as `xsi:type="xs:string"`.
+    // Only those are declared, so the message around the encrypted element can't make the
+    // decrypted one larger.
+    let mut used = std::collections::HashSet::new();
+    let mut name_start = 0;
+    for (index, byte) in plaintext.bytes().enumerate() {
+        if byte == b':' {
+            used.insert(&plaintext[name_start..index]);
+            name_start = index + 1;
+        } else if !(byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.')
+            || byte >= 0x80)
+        {
+            name_start = index + 1;
+        }
+    }
     let mut wrapper = String::from("<laravel-saml-decrypted");
     for namespace in context.namespaces() {
         match namespace.name() {
             Some("xml") => {}
-            Some(prefix) => wrapper.push_str(&format!(
+            Some(prefix) if used.contains(prefix) => wrapper.push_str(&format!(
                 " xmlns:{prefix}=\"{}\"",
                 escape_attribute(namespace.uri())
             )),
+            Some(_) => {}
             None => wrapper.push_str(&format!(" xmlns=\"{}\"", escape_attribute(namespace.uri()))),
         }
     }
