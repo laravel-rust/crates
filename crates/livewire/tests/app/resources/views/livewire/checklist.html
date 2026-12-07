@@ -1,0 +1,7 @@
+<div>
+    <ul>
+        {% for item in items %}
+            <li wire:key="item-{{ item.id }}">{{ livewire("checklist-item", key=item.id, item_id=item.id, label=item.label) }}</li>
+        {% endfor %}
+    </ul>
+</div>

@@ -1,0 +1,279 @@
+//! What Livewire keeps while it handles a request (the scope) and while it runs one component
+//! (the frame). Both live in task-locals, so a component's methods reach them through `self`
+//! without taking them as arguments.
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use laravel::http::Request;
+use laravel::session::Session;
+use serde_json::{Map, Value};
+
+use crate::errors::ErrorBag;
+
+tokio::task_local! {
+    static SCOPE: Arc<Scope>;
+    static FRAME: Arc<Frame>;
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A request's Livewire state: the components rendered and the children waiting to be mounted.
+pub(crate) struct Scope {
+    request: OnceLock<Arc<Request>>,
+    session: OnceLock<Option<Session>>,
+    pub(crate) update: bool,
+    state: Mutex<ScopeState>,
+}
+
+impl std::fmt::Debug for Scope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scope")
+            .field("update", &self.update)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A child component that a template asked for, waiting to be mounted where its marker is.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingChild {
+    pub marker: String,
+    pub name: String,
+    pub key: Option<String>,
+    pub props: Map<String, Value>,
+}
+
+#[derive(Debug, Default)]
+struct ScopeState {
+    nonce: String,
+    markers: usize,
+    collectors: Vec<Vec<PendingChild>>,
+    loose: Vec<PendingChild>,
+    rendered_component: bool,
+    rendered_scripts: bool,
+    rendered_styles: bool,
+    redirected: bool,
+    stubbed: HashMap<String, (String, String)>,
+}
+
+impl Scope {
+    pub(crate) fn new(update: bool) -> Arc<Self> {
+        Arc::new(Self {
+            request: OnceLock::new(),
+            session: OnceLock::new(),
+            update,
+            state: Mutex::new(ScopeState {
+                nonce: laravel::str::random(16),
+                ..ScopeState::default()
+            }),
+        })
+    }
+
+    /// The scope of the current task, if Livewire set one up.
+    pub(crate) fn current() -> Option<Arc<Self>> {
+        SCOPE.try_with(Arc::clone).ok()
+    }
+
+    /// Runs `future` with this scope as the current one.
+    pub(crate) async fn run<F: Future>(self: Arc<Self>, future: F) -> F::Output {
+        SCOPE.scope(self, future).await
+    }
+
+    pub(crate) fn set_request(&self, request: Arc<Request>) {
+        let session = request.session().ok().cloned();
+        let _ = self.session.set(session);
+        let _ = self.request.set(request);
+    }
+
+    pub(crate) fn set_session(&self, session: Option<Session>) {
+        let _ = self.session.set(session);
+    }
+
+    pub(crate) fn request(&self) -> Option<Arc<Request>> {
+        self.request.get().cloned()
+    }
+
+    pub(crate) fn session(&self) -> Option<Session> {
+        self.session.get().cloned().flatten()
+    }
+
+    /// Starts collecting the children that templates ask for.
+    pub(crate) fn collect(&self) {
+        lock(&self.state).collectors.push(Vec::new());
+    }
+
+    /// Stops collecting, and returns the children collected since the matching [`collect`].
+    pub(crate) fn collected(&self) -> Vec<PendingChild> {
+        lock(&self.state).collectors.pop().unwrap_or_default()
+    }
+
+    /// Records a child that a template asked for, and returns the marker that holds its place.
+    pub(crate) fn add_child(
+        &self,
+        name: String,
+        key: Option<String>,
+        props: Map<String, Value>,
+    ) -> String {
+        let mut state = lock(&self.state);
+        state.markers += 1;
+        let marker = crate::html::marker(&state.nonce, state.markers);
+        let child = PendingChild {
+            marker: marker.clone(),
+            name,
+            key,
+            props,
+        };
+        match state.collectors.last_mut() {
+            Some(collector) => collector.push(child),
+            None => state.loose.push(child),
+        }
+        marker
+    }
+
+    /// The children that templates outside a component asked for, such as a page's view.
+    pub(crate) fn take_loose(&self) -> Vec<PendingChild> {
+        std::mem::take(&mut lock(&self.state).loose)
+    }
+
+    pub(crate) fn has_loose(&self) -> bool {
+        !lock(&self.state).loose.is_empty()
+    }
+
+    pub(crate) fn mark_rendered(&self) {
+        lock(&self.state).rendered_component = true;
+    }
+
+    pub(crate) fn rendered_component(&self) -> bool {
+        lock(&self.state).rendered_component
+    }
+
+    pub(crate) fn mark_scripts(&self) {
+        lock(&self.state).rendered_scripts = true;
+    }
+
+    pub(crate) fn rendered_scripts(&self) -> bool {
+        lock(&self.state).rendered_scripts
+    }
+
+    pub(crate) fn mark_styles(&self) {
+        lock(&self.state).rendered_styles = true;
+    }
+
+    pub(crate) fn rendered_styles(&self) -> bool {
+        lock(&self.state).rendered_styles
+    }
+
+    pub(crate) fn mark_redirected(&self) {
+        lock(&self.state).redirected = true;
+    }
+
+    pub(crate) fn redirected(&self) -> bool {
+        lock(&self.state).redirected
+    }
+
+    /// Remembers that a parent left its child `id` in place under `key` in this request.
+    pub(crate) fn stub(&self, id: &str, parent: &str, key: &str) {
+        lock(&self.state)
+            .stubbed
+            .insert(id.to_owned(), (parent.to_owned(), key.to_owned()));
+    }
+
+    /// The parent and key a parent left the child `id` in place under, in this request.
+    pub(crate) fn stubbed(&self, id: &str) -> Option<(String, String)> {
+        lock(&self.state).stubbed.get(id).cloned()
+    }
+}
+
+/// A `dispatch` waiting to go to the browser.
+#[derive(Debug, Clone)]
+pub(crate) struct Dispatched {
+    pub name: String,
+    pub params: Value,
+    pub to_self: bool,
+    pub to: Option<String>,
+}
+
+impl Dispatched {
+    pub(crate) fn to_json(&self) -> Value {
+        let mut event = Map::new();
+        event.insert("name".to_owned(), Value::String(self.name.clone()));
+        event.insert("params".to_owned(), self.params.clone());
+        if self.to_self {
+            event.insert("self".to_owned(), Value::Bool(true));
+        }
+        if let Some(to) = &self.to {
+            event.insert("to".to_owned(), Value::String(to.clone()));
+        }
+        Value::Object(event)
+    }
+}
+
+/// What one component did while it ran.
+#[derive(Default)]
+pub(crate) struct FrameState {
+    pub errors: ErrorBag,
+    pub dispatched: Vec<Dispatched>,
+    pub redirect: Option<String>,
+    pub navigate: bool,
+    pub skip_render: bool,
+    pub js: Vec<String>,
+    pub computed: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
+}
+
+/// The component being run.
+pub(crate) struct Frame {
+    pub(crate) id: String,
+    pub(crate) name: &'static str,
+    state: Mutex<FrameState>,
+}
+
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Frame")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Frame {
+    pub(crate) fn new(id: String, name: &'static str, errors: ErrorBag) -> Arc<Self> {
+        Arc::new(Self {
+            id,
+            name,
+            state: Mutex::new(FrameState {
+                errors,
+                ..FrameState::default()
+            }),
+        })
+    }
+
+    /// The frame of the component the current task runs, if any.
+    pub(crate) fn current() -> Option<Arc<Self>> {
+        FRAME.try_with(Arc::clone).ok()
+    }
+
+    /// The frame of the component the current task runs.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a component, naming `what` the caller tried.
+    #[track_caller]
+    pub(crate) fn expect(what: &str) -> Arc<Self> {
+        Self::current().unwrap_or_else(|| {
+            panic!("`{what}` works only while Livewire runs a component, such as in an action or a hook")
+        })
+    }
+
+    /// Runs `future` with this frame as the current one.
+    pub(crate) async fn run<F: Future>(self: &Arc<Self>, future: F) -> F::Output {
+        FRAME.scope(Arc::clone(self), future).await
+    }
+
+    pub(crate) fn state(&self) -> MutexGuard<'_, FrameState> {
+        lock(&self.state)
+    }
+}

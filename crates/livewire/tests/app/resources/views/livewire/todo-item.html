@@ -1,0 +1,6 @@
+<span class="todo" dusk="todo-{{ id }}">
+    <span class="title">{{ title }}</span> <span class="edits">({{ edits }})</span>
+    <button wire:click="rename" dusk="rename-{{ id }}">Rename</button>
+    <button wire:click="remove" dusk="remove-{{ id }}">Remove</button>
+    <button wire:click="$parent.reverse()" dusk="parent-reverse-{{ id }}">Reverse all</button>
+</span>

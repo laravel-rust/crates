@@ -1,0 +1,6 @@
+<div>
+    <textarea id="body" wire:model="body"></textarea>
+    <button wire:click="post">Post</button>
+    <button wire:click="$dispatch('comment-posted', { post_id: 7 })">Pretend</button>
+    <button wire:click="$dispatchTo('comment-counter', 'comment-posted', { post_id: 7 })">Only the counter</button>
+</div>

@@ -1,0 +1,108 @@
+{
+  "requests": [
+    {
+      "responses": [
+        {
+          "data": {
+            "count": 1
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "counter",
+          "calls": [
+            {
+              "path": "",
+              "method": "increment",
+              "params": []
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "count": 2
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "counter",
+          "calls": [
+            {
+              "path": "",
+              "method": "increment",
+              "params": []
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "count": 7
+          },
+          "effects": {
+            "returns": [
+              7
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "counter",
+          "calls": [
+            {
+              "path": "",
+              "method": "add",
+              "params": [
+                5
+              ]
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "count": 40
+          },
+          "effects": {
+            "returns": []
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "counter",
+          "calls": [],
+          "updates": {
+            "count": "40"
+          }
+        }
+      ]
+    }
+  ]
+}

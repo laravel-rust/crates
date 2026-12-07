@@ -1,0 +1,24 @@
+[package]
+name = "laravel-livewire-macros"
+version = "0.1.0"
+description = "Procedural macros of laravel-livewire: #[derive(Component)] and #[component] for Livewire components in Laravel Rust"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "livewire", "macros"]
+categories = ["web-programming", "development-tools::procedural-macro-helpers"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/README.md", "/LICENSE.md"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full", "extra-traits", "visit-mut"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,46 @@
+{
+  "requests": [
+    {
+      "responses": [
+        {
+          "data": {
+            "query": "a"
+          },
+          "effects": {
+            "returns": []
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "search",
+          "calls": [],
+          "updates": {
+            "query": "a"
+          }
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "query": "an"
+          },
+          "effects": {
+            "returns": []
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "search",
+          "calls": [],
+          "updates": {
+            "query": "an"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -2352,6 +2352,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-livewire"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "hmac",
+ "indexmap",
+ "inventory",
+ "laravel-dusk",
+ "laravel-livewire-macros",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "laravel-livewire-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "laravel-microsoft-teams"
 version = "0.1.1"
 dependencies = [

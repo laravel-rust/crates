@@ -1,0 +1,6 @@
+<form wire:submit="publish">
+    <input type="text" id="title" wire:model="form.title">
+    {% if error("form.title") %}<span class="error" wire:key="title-error">{{ error("form.title") }}</span>{% endif %}
+    <textarea id="body" wire:model="form.body"></textarea>
+    <button type="submit">Publish</button>
+</form>

@@ -1,0 +1,136 @@
+{
+  "requests": [
+    {
+      "responses": [
+        {
+          "data": {
+            "sent": 1
+          },
+          "effects": {
+            "returns": [
+              null
+            ],
+            "dispatches": [
+              {
+                "name": "saved",
+                "params": {
+                  "message": "Saved 1"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "notifier",
+          "calls": [
+            {
+              "path": "",
+              "method": "notify",
+              "params": []
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "last": "Saved 1",
+            "pings": 0
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "inbox",
+          "calls": [
+            {
+              "path": "",
+              "method": "__dispatch",
+              "params": [
+                "saved",
+                {
+                  "message": "Saved 1"
+                }
+              ]
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "sent": 1
+          },
+          "effects": {
+            "returns": [
+              null
+            ],
+            "dispatches": [
+              {
+                "name": "ping",
+                "params": {},
+                "self": true
+              }
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "notifier",
+          "calls": [
+            {
+              "path": "",
+              "method": "ping_self",
+              "params": []
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "sent": 101
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "notifier",
+          "calls": [
+            {
+              "path": "",
+              "method": "__dispatch",
+              "params": [
+                "ping",
+                {}
+              ]
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    }
+  ]
+}

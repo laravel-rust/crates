@@ -1,0 +1,10 @@
+<div>
+    <input type="text" id="name" wire:model="name">
+    <input type="number" id="age" wire:model="age">
+    <select id="plan" wire:model.live="plan">
+        <option value="free">Free</option>
+        <option value="pro">Pro</option>
+    </select>
+    <input type="text" id="city" wire:model.blur="address.city">
+    {% if error("age") %}<span class="error" wire:key="age-error">{{ error("age") }}</span>{% endif %}
+</div>

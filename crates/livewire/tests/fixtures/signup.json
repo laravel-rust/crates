@@ -1,0 +1,83 @@
+{
+  "requests": [
+    {
+      "responses": [
+        {
+          "data": {
+            "name": "",
+            "email": "",
+            "plan": "",
+            "terms": false,
+            "saved": [
+              [],
+              {
+                "s": "arr"
+              }
+            ]
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "signup",
+          "calls": [
+            {
+              "path": "",
+              "method": "save",
+              "params": []
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "name": "",
+            "email": "",
+            "plan": "pro",
+            "terms": false,
+            "saved": [
+              [
+                "Taylor <taylor@laravel.com> on pro"
+              ],
+              {
+                "s": "arr"
+              }
+            ]
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "signup",
+          "calls": [
+            {
+              "path": "",
+              "method": "save",
+              "params": []
+            }
+          ],
+          "updates": {
+            "name": "Taylor",
+            "email": "taylor@laravel.com",
+            "plan": "pro",
+            "terms": true
+          }
+        }
+      ]
+    }
+  ]
+}

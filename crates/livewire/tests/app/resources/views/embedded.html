@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Embedded</title>{{ livewire_styles() }}</head>
+<body>
+    <h1>An ordinary view</h1>
+    {{ livewire("counter", start=5) }}
+    {{ livewire("counter", {"start": 10}, key="second") }}
+    {{ livewire_scripts() }}
+</body>
+</html>

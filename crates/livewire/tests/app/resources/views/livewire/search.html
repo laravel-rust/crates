@@ -1,0 +1,7 @@
+<div>
+    <input type="text" wire:model.live="query" dusk="query">
+    <ul dusk="results">
+        {% for fruit in results %}<li wire:key="{{ fruit }}">{{ fruit }}</li>{% endfor %}
+    </ul>
+    <p dusk="count">{{ results|length }} results</p>
+</div>

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Events</title></head>
+<body>
+    {{ livewire("notifier") }}
+    {{ livewire("inbox") }}
+    <div x-data="{ got: '' }" @saved.window="got = $event.detail.message">
+        <span x-text="got" dusk="alpine"></span>
+    </div>
+</body>
+</html>

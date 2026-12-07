@@ -1,0 +1,5 @@
+<div>
+    <input type="text" id="username" wire:model.blur="username">
+    {% if error("username") %}<span class="error" wire:key="username-error">{{ error("username") }}</span>{% endif %}
+    <p>Changes: {{ changes }}</p>
+</div>

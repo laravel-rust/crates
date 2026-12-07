@@ -1,0 +1,12 @@
+<form wire:submit="send">
+    <input type="text" id="name" wire:model.blur="name" dusk="name">
+    {% if error("name") %}<span class="error" wire:key="name-error" dusk="name-error">{{ error("name") }}</span>{% endif %}
+    <input type="text" id="email" wire:model.live.debounce.500ms="email" dusk="email">
+    {% if error("email") %}<span class="error" wire:key="email-error" dusk="email-error">{{ error("email") }}</span>{% endif %}
+    <textarea id="message" wire:model="message" dusk="message"></textarea>
+    <button type="submit" dusk="send">Send</button>
+    <span wire:loading wire:target="send">Sending…</span>
+    {% if session("status") %}<p wire:key="status" dusk="status">{{ session("status") }}</p>{% endif %}
+    <p dusk="sent">Sent: {{ sent }}</p>
+    {% if errors %}<p wire:key="summary" dusk="summary">{{ errors|length }} fields need fixing</p>{% endif %}
+</form>

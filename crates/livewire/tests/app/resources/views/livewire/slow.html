@@ -1,0 +1,6 @@
+<div>
+    <button wire:click="work" dusk="work">Work</button>
+    <span wire:loading dusk="loading">Working…</span>
+    <span wire:loading.remove dusk="idle">Idle</span>
+    <span dusk="done">Done: {{ done }}</span>
+</div>

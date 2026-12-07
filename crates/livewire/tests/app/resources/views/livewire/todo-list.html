@@ -1,0 +1,11 @@
+<div>
+    <ul dusk="todos">
+    {% for todo in todos %}
+        <li wire:key="todo-{{ todo.id }}">{{ livewire("todo-item", key=todo.id, id=todo.id, title=todo.title) }}</li>
+    {% endfor %}
+    </ul>
+    <input type="text" wire:model="draft" dusk="draft">
+    <button wire:click="add" dusk="add">Add</button>
+    <button wire:click="reverse" dusk="reverse">Reverse</button>
+    <p dusk="total">{{ todos|length }} todos</p>
+</div>

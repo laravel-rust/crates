@@ -1,0 +1,52 @@
+{
+  "requests": [
+    {
+      "responses": [
+        {
+          "data": {
+            "name": "Ta",
+            "email": "",
+            "message": "",
+            "sent": 0
+          },
+          "effects": {
+            "returns": []
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "contact-form",
+          "calls": [],
+          "updates": {
+            "name": "Ta"
+          }
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "name": "Taylor",
+            "email": "",
+            "message": "",
+            "sent": 0
+          },
+          "effects": {
+            "returns": []
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "contact-form",
+          "calls": [],
+          "updates": {
+            "name": "Taylor"
+          }
+        }
+      ]
+    }
+  ]
+}

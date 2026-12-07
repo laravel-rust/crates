@@ -1,0 +1,7 @@
+<div>
+    <button wire:click="add(42, 1)">Add to cart</button>
+    <button x-on:click="$wire.add(42, 2).then(lines => console.log(lines))">Add two</button>
+    {% for line in lines %}
+        <button wire:click="remove({{ loop.index0 }})" wire:key="line-{{ loop.index0 }}">Remove</button>
+    {% endfor %}
+</div>

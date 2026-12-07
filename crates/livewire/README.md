@@ -1,0 +1,1205 @@
+# Livewire for Laravel Rust
+
+[![Crates.io](https://img.shields.io/crates/v/laravel-livewire.svg)](https://crates.io/crates/laravel-livewire)
+[![Documentation](https://docs.rs/laravel-livewire/badge.svg)](https://docs.rs/laravel-livewire)
+[![CI](https://github.com/laravel-rust/crates/actions/workflows/ci.yml/badge.svg)](https://github.com/laravel-rust/crates/actions/workflows/ci.yml)
+
+Build interactive pages for a [Laravel Rust](https://laravel.com/rust) application without writing JavaScript. A component is a Rust struct whose public fields are its state, a template that shows it, and methods the page may call. In the browser, Livewire's own JavaScript sends clicks and form input to your server, and updates the page with the HTML the component renders in return:
+
+```rust,no_run
+// src/livewire/counter.rs
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct Counter {
+    pub count: i64,
+}
+
+#[component]
+impl Counter {
+    #[action]
+    fn increment(&mut self) {
+        self.count += 1;
+    }
+}
+```
+
+```html
+<!-- resources/views/livewire/counter.html -->
+<div>
+    <h1>{{ count }}</h1>
+    <button wire:click="increment">+</button>
+</div>
+```
+
+`{{ livewire("counter") }}` puts the counter in any view, and every click runs `increment` on the server.
+
+This is a community port of [Livewire](https://livewire.laravel.com) 3, the PHP package. It isn't affiliated with, or endorsed by, Livewire, its authors or Laravel. The browser runs Livewire's `livewire.js`, which this crate ships unchanged under its MIT licence; the crate is the server side of the protocol that script speaks. [Coming from the PHP package](#coming-from-the-php-package) lists what maps to what, and what is different.
+
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+    - [All variables](#all-variables)
+    - [Changing the configuration in code](#changing-the-configuration-in-code)
+- [Usage](#usage)
+    - [Making a component](#making-a-component)
+    - [Rendering a component](#rendering-a-component)
+    - [Full-page components](#full-page-components)
+    - [Livewire's script and styles](#livewires-script-and-styles)
+    - [Properties](#properties)
+    - [Actions](#actions)
+    - [Computed properties](#computed-properties)
+    - [Lifecycle hooks](#lifecycle-hooks)
+    - [Validation](#validation)
+    - [Events](#events)
+    - [Nested components](#nested-components)
+    - [Redirects and flash messages](#redirects-and-flash-messages)
+    - [Navigation](#navigation)
+    - [Models](#models)
+    - [Authorization](#authorization)
+    - [Errors](#errors)
+    - [Keys in templates](#keys-in-templates)
+    - [Security](#security)
+    - [The JavaScript](#the-javascript)
+- [Testing your application](#testing-your-application)
+- [Coming from the PHP package](#coming-from-the-php-package)
+- [Development](#development)
+
+## Requirements
+
+- Laravel Rust 0.2, with its `minijinja` feature, which is on by default
+- Rust 1.99 or later
+- An `APP_KEY`, since components' state is signed with it. `laravel key:generate` makes one
+- For components that hold [models](#models): one of Laravel Rust's database features, `database-postgres`, `database-mysql` or `database-sqlite`, as your application already has if it uses a database
+- Some examples also use `serde`, with its `derive` feature, and `serde_json`. A new Laravel Rust application depends on both
+
+## Installation
+
+Add the crate to your application:
+
+```shell
+cargo add laravel-livewire
+```
+
+Then register the service provider in `src/app.rs`:
+
+```rust,no_run
+use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+use laravel_livewire::LivewireServiceProvider;
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(LivewireServiceProvider::new());
+        })
+}
+```
+
+The provider reads the `LIVEWIRE_*` variables, and then:
+
+- adds `POST /livewire/update` to the `web` route group. livewire.js sends every update there, with the session's CSRF token
+- serves livewire.js at `/vendor/livewire/livewire.min.js`
+- adds the `livewire()`, `livewire_styles()` and `livewire_scripts()` template functions
+- adds a middleware to the `web` group that mounts the components a view names, and adds Livewire's script and styles to pages that show a component
+- adds the `make:livewire` command
+- finds every component of your application by itself, so there is no list to keep. At boot, it fails when two components have the same name
+
+Components live in `src/livewire/`, and their views in `resources/views/livewire/`.
+
+## Configuration
+
+Livewire needs no configuration. These are the variables you are most likely to set in `.env`:
+
+```ini
+LIVEWIRE_LAYOUT=layouts.app
+LIVEWIRE_RELEASE_TOKEN=2026-12-07
+```
+
+`LIVEWIRE_LAYOUT` is the view that [full-page components](#full-page-components) render in. Change `LIVEWIRE_RELEASE_TOKEN` when a deploy changes components in a way that pages already open can't follow, such as a renamed property: the next update from such a page then offers the user a reload instead of failing.
+
+### All variables
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `LIVEWIRE_UPDATE_URI` | `/livewire/update` | The path that livewire.js sends updates to |
+| `LIVEWIRE_VIEW_PREFIX` | `livewire` | Where components' views are: `livewire` makes `posts.create-post` render `livewire.posts.create-post` |
+| `LIVEWIRE_LAYOUT` | `layouts.app` | The view that full-page components render in, unless they name their own |
+| `LIVEWIRE_INJECT_ASSETS` | `true` | Whether pages that show a component get Livewire's styles and script by themselves |
+| `LIVEWIRE_RENDER_ON_REDIRECT` | `false` | Whether a component that redirects still renders |
+| `LIVEWIRE_NAVIGATE_PROGRESS_BAR` | `true` | Whether `wire:navigate` shows a progress bar |
+| `LIVEWIRE_NAVIGATE_PROGRESS_BAR_COLOR` | `#2299dd` | The progress bar's colour |
+| `LIVEWIRE_RELEASE_TOKEN` | `a` | A token every component's state carries. State with another token is refused with a `419` |
+| `LIVEWIRE_MAX_PAYLOAD_KILOBYTES` | `1024` | The largest update request, in kilobytes |
+| `LIVEWIRE_MAX_COMPONENTS` | `50` | The most components one update request may carry |
+| `LIVEWIRE_MAX_UPDATES` | `250` | The most property changes one component may receive in one request |
+| `LIVEWIRE_MAX_CALLS` | `50` | The most actions and events one component may receive in one request |
+
+### Changing the configuration in code
+
+`LivewireConfig` is an ordinary [configuration section](https://laravel.com/rust/docs/configuration), so you can set it in `with_config`. Your application's `with_config` runs after the provider, so what you set there wins over the environment:
+
+```rust,no_run
+use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+use laravel_livewire::{LivewireConfig, LivewireServiceProvider};
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(LivewireServiceProvider::new());
+        })
+        .with_config(|config, _| {
+            let livewire = config.section_mut::<LivewireConfig>();
+
+            livewire.layout = "layouts.dashboard".to_owned();
+            livewire.max_payload_kilobytes = 256;
+        })
+}
+```
+
+The update endpoint has the `web` group's middleware. For an application whose components are all behind a login, the provider can add more:
+
+```rust,no_run
+use laravel::Application;
+use laravel::auth::Authenticate;
+use laravel::foundation::ApplicationBuilder;
+use laravel_livewire::LivewireServiceProvider;
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(LivewireServiceProvider::new().update_middleware(Authenticate));
+        })
+}
+```
+
+## Usage
+
+### Making a component
+
+The `make:livewire` command writes a component and its view:
+
+```shell
+laravel make:livewire posts.create-post
+```
+
+That makes `src/livewire/posts/create_post.rs` and `resources/views/livewire/posts/create-post.html`, and declares the modules, `pub mod livewire;` in `src/lib.rs` included. `--test` also writes a test in `tests/`, and `--force` replaces files that exist. `Posts/CreatePost` names the same component.
+
+A component is a struct that derives `Component` and `Default`, with an `impl` block marked `#[component]`:
+
+```rust,no_run
+// src/livewire/posts/create_post.rs
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct CreatePost {
+    pub title: String,
+    pub content: String,
+}
+
+#[component]
+impl CreatePost {
+    #[action]
+    fn save(&mut self) {
+        // Store the post...
+
+        self.reset(&[]);
+    }
+}
+```
+
+The derive reads the fields, and `#[component]` reads the methods. Every component needs both, even with an empty `impl` block. `Default` is the component's state before it mounts.
+
+A component's name is where it is: `app::livewire::posts::create_post::CreatePost` is `posts.create-post`, the modules after `livewire` and the struct's name in kebab case, with a file named like its struct counted once. So give each component a file of its own, named like its struct, as `make:livewire` does: a `CreatePost` in `src/livewire/posts.rs` would be `posts.create-post` too, but one in `src/livewire/blog.rs` would be `blog.create-post`. A component outside a `livewire` module is the struct's name: `CreatePost` is `create-post`. Choose the name yourself with `#[component(name = "post-editor")]`.
+
+A component renders the view `livewire.<name>`, here `resources/views/livewire/posts/create-post.html`. The view sees the public fields, the [computed properties](#computed-properties) and the [errors](#validation), and has one root element, which Livewire adds its attributes to:
+
+```html
+<form wire:submit="save">
+    <input type="text" id="title" wire:model="title">
+    <textarea id="content" wire:model="content"></textarea>
+    <button type="submit">Save</button>
+</form>
+```
+
+To render another view, or to give the view more data, add a `render` method:
+
+```rust,no_run
+use laravel::view::{View, data, view};
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct InvoiceList {
+    pub year: i32,
+}
+
+#[component]
+impl InvoiceList {
+    fn render(&self) -> View {
+        view("billing.invoices", data! { heading => format!("Invoices of {}", self.year) })
+    }
+}
+```
+
+`render` may also return `Option<View>`, with `None` for the usual view. Like a component's other methods, it may be `async` and return a `laravel::Result`.
+
+### Rendering a component
+
+`livewire()` mounts a component where a view calls it:
+
+```html
+{{ livewire("posts.create-post") }}
+
+{{ livewire("counter", start=5) }}
+
+{{ livewire("counter", {"start": 10}) }}
+```
+
+Parameters, as keyword arguments or as a map, go to the component's `mount` method by name, and set the public fields of the same name. `livewire()` works in the views of routes in the `web` group, where Livewire's middleware runs.
+
+### Full-page components
+
+A component can be a whole page. Route to it with `laravel_livewire::page`:
+
+```rust,no_run
+use laravel::routing::Router;
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ShowOrders {
+    pub status: String,
+}
+
+#[component(title = "Orders")]
+impl ShowOrders {}
+
+pub fn routes(route: &mut Router) {
+    route.get("/orders/{status}", laravel_livewire::page::<ShowOrders>);
+}
+```
+
+Route parameters go to `mount` by name, and set the public fields of the same name, as `{status}` sets `status` here.
+
+The page renders in the layout `layouts.app`, `resources/views/layouts/app.html`, or in the one that `#[component(layout = "layouts.admin")]` names. The layout gets the component's HTML as `slot` and the page's title as `title`:
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>{{ title or app_name }}</title>
+</head>
+<body>
+    {{ slot }}
+</body>
+</html>
+```
+
+The title is the one `#[component(title = "..")]` gives, or what a `title` method returns:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ShowTicket {
+    pub number: u32,
+}
+
+#[component(layout = "layouts.support")]
+impl ShowTicket {
+    fn title(&self) -> String {
+        format!("Ticket #{}", self.number)
+    }
+}
+```
+
+### Livewire's script and styles
+
+A page that shows a component gets Livewire's styles before `</head>` and its script before `</body>`, unless it has them already. To place them yourself, or with `LIVEWIRE_INJECT_ASSETS=false`, call the template functions:
+
+```html
+<head>
+    {{ livewire_styles() }}
+</head>
+<body>
+    ...
+    {{ livewire_scripts() }}
+</body>
+```
+
+The script loads `/vendor/livewire/livewire.min.js`, or the unminified `livewire.js` when `APP_DEBUG` is on, with the page's CSRF token and the update endpoint's path. livewire.js comes with Alpine, so don't load Alpine yourself. When a middleware sets a nonce with `laravel::view::use_csp_nonce`, both tags carry it; Alpine evaluates expressions with `new Function`, so a Content Security Policy must also allow `'unsafe-eval'`. In Rust, `laravel_livewire::scripts()` and `laravel_livewire::styles()` return the same tags.
+
+### Properties
+
+A component's public fields are its properties. They go to the browser with every response and come back with the next request, so their types implement serde's `Serialize` and `Deserialize`: numbers, strings, `bool`, `Option`, `Vec`, maps, your own structs and enums, `serde_json::Value`, `laravel::numeric::Decimal` and the dates of `laravel::time`:
+
+```rust,no_run
+use laravel::numeric::Decimal;
+use laravel::time::civil::Date;
+use laravel_livewire::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Address {
+    pub street: String,
+    pub city: String,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Plan {
+    #[default]
+    Free,
+    Pro,
+}
+
+#[derive(Default, Component)]
+pub struct EditCustomer {
+    pub name: String,
+    pub age: Option<u32>,
+    pub plan: Plan,
+    pub credit: Option<Decimal>,
+    pub renews_on: Option<Date>,
+    pub tags: Vec<String>,
+    pub address: Address,
+}
+
+#[component]
+impl EditCustomer {}
+```
+
+`wire:model` binds a form field to a property, or to a path inside one:
+
+```html
+<input type="text" id="name" wire:model="name">
+<input type="number" id="age" wire:model="age">
+<select id="plan" wire:model.live="plan">
+    <option value="free">Free</option>
+    <option value="pro">Pro</option>
+</select>
+<input type="text" id="city" wire:model.blur="address.city">
+```
+
+`wire:model` sends the value with the next action, `wire:model.live` as you type, and `wire:model.blur` when the field loses focus. Fields send text, which is read the way a form means it: `"42"` fills a number, an empty field is `None` for an `Option`, `"1"`, `"true"` and `"on"` fill a `bool`, and an enum takes the names serde gives its variants. A value that doesn't fit isn't set: the property keeps its value, and the error bag gets a message for the field, such as "The age field must be an integer."
+
+Private fields never leave the server, and the browser can't see or change them. They start from their `Default` on every request, so set them in the [`boot` hook](#lifecycle-hooks) when the component needs them.
+
+The browser can't change a `#[locked]` property. A request that tries gets a `419`, which livewire.js shows as an expired page. Your own code can still change it:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct EditInvoice {
+    #[locked]
+    pub invoice_id: i64,
+    pub note: String,
+}
+
+#[component]
+impl EditInvoice {}
+```
+
+```html
+{{ livewire("edit-invoice", invoice_id=invoice.id) }}
+```
+
+`reset` puts properties back to their defaults, every one of them when you name none, and `reset_except` all but those you name. `fill` sets several at once from a map or a struct:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+use serde_json::json;
+
+#[derive(Default, Component)]
+pub struct NewsletterForm {
+    pub email: String,
+    pub topics: Vec<String>,
+}
+
+#[component]
+impl NewsletterForm {
+    #[action]
+    async fn suggest(&mut self) -> laravel::Result<()> {
+        self.fill(json!({ "topics": ["releases", "security"] })).await
+    }
+
+    #[action]
+    fn clear(&mut self) {
+        self.reset(&["email", "topics"]);
+    }
+}
+```
+
+### Actions
+
+The page may call the methods marked `#[action]`, and no others. An action's parameters are read from what the page sends, with serde, into the types it declares; a value that doesn't fit fails the request with a `400`. A `&Request` parameter, anywhere in the list, gets the request instead. What the action returns goes back to the page:
+
+```rust,no_run
+use laravel::http::Request;
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ShoppingCart {
+    pub lines: Vec<(i64, u32)>,
+    pub language: String,
+}
+
+#[component]
+impl ShoppingCart {
+    #[action]
+    fn add(&mut self, product_id: i64, quantity: u32) -> usize {
+        self.lines.push((product_id, quantity));
+        self.lines.len()
+    }
+
+    #[action]
+    async fn remove(&mut self, index: usize) -> laravel::Result<()> {
+        if index >= self.lines.len() {
+            return Err(laravel::abort(404));
+        }
+        self.lines.remove(index);
+        Ok(())
+    }
+
+    #[action]
+    fn detect_language(&mut self, request: &Request) {
+        self.language = request.header("accept-language").unwrap_or("en").to_owned();
+    }
+}
+```
+
+```html
+<div>
+    <button wire:click="add(42, 1)">Add to cart</button>
+    <button x-on:click="$wire.add(42, 2).then(lines => console.log(lines))">Add two</button>
+    {% for line in lines %}
+        <button wire:click="remove({{ loop.index0 }})" wire:key="line-{{ loop.index0 }}">Remove</button>
+    {% endfor %}
+</div>
+```
+
+livewire.js's own magic actions, such as `$refresh`, `$set('language', 'nl')`, `$toggle(..)` and `$parent.save()`, are sent as ordinary updates and calls, so they need nothing more.
+
+An action that returns an error fails the request, as a route's error does, unless the error is a validation error: then the error bag gets its messages and the component renders. See [Errors](#errors) for handling other errors in the component.
+
+After a `#[renderless]` action, the page keeps the component's HTML as it is. `self.skip_render()` does the same from inside any method:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ArticleReader {
+    pub read_to_end: bool,
+}
+
+#[component]
+impl ArticleReader {
+    #[renderless]
+    #[action]
+    fn mark_read(&mut self) {
+        self.read_to_end = true;
+    }
+}
+```
+
+### Computed properties
+
+A `#[computed]` method's value reaches the template under the method's name, but never the browser:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+const COLOURS: [&str; 5] = ["amber", "blue", "crimson", "green", "indigo"];
+
+#[derive(Default, Component)]
+pub struct ColourPicker {
+    pub search: String,
+}
+
+#[component]
+impl ColourPicker {
+    #[computed]
+    fn matches(&self) -> Vec<&'static str> {
+        COLOURS.into_iter().filter(|colour| colour.contains(self.search.as_str())).collect()
+    }
+
+    #[action]
+    fn pick_first(&mut self) {
+        if let Some(first) = self.matches().first() {
+            self.search = (*first).to_owned();
+            self.forget_computed("matches");
+        }
+    }
+}
+```
+
+```html
+<div>
+    <input type="search" id="search" wire:model.live="search">
+    <ul>
+        {% for colour in matches %}<li wire:key="{{ colour }}">{{ colour }}</li>{% endfor %}
+    </ul>
+</div>
+```
+
+The value is computed at most once per request, however often the template and your methods ask for it. `forget_computed` forgets it, as `pick_first` does after changing what it depends on. A computed method takes `&self` and nothing else but a `&Request`, and its value implements `Serialize` and `Clone`.
+
+### Lifecycle hooks
+
+Methods with these names run at points of a component's life. Each may take fewer parameters, leaving them out from the end, take a `&Request` too, be `async` and return a `laravel::Result`:
+
+| Method | When it runs |
+| --- | --- |
+| `boot(&mut self)` | At the start of every request, before `mount` or `hydrate` |
+| `mount(&mut self, ..)` | Once, when the component first renders, with its parameters by name |
+| `hydrate(&mut self)` | On every later request, once the component's state is back |
+| `booted(&mut self)` | After `mount` or `hydrate` |
+| `updating(&mut self, path: &str, value: &Value)` | Before the page changes a property. `path` may reach inside it, as in `address.city` |
+| `updating_<property>(&mut self, value: &Value, key: Option<&str>)` | Before the page changes that property. `key` is the rest of the path, as in `city` |
+| `updated(&mut self, path: &str, value: &Value)` | After the page changed a property, once every change of the request is in |
+| `updated_<property>(&mut self, value: &Value, key: Option<&str>)` | After the page changed that property |
+| `rendering(&mut self)` | Before the component renders |
+| `render(&self) -> View` | To choose the view, as [above](#making-a-component) |
+| `rendered(&mut self, html: &str)` | After the component rendered |
+| `dehydrate(&mut self)` | At the end of every request, before the state goes to the browser |
+| `authorize(&self, attempt: &Attempt) -> bool` | After `booted`, before the component renders the first time and before the page's changes and calls. See [Authorization](#authorization) |
+| `exception(&mut self, error: &laravel::Error) -> bool` | When an action, a listener, or an `updating` or `updated` hook fails. See [Errors](#errors) |
+| `title(&self) -> String` | For a full-page component's title |
+
+`Value` is `serde_json::Value`. On a request from the page, the order is `boot`, `hydrate`, `booted`, `authorize`, the `updating` and `updated` hooks, the actions, `rendering`, `render`, `rendered` and `dehydrate`. An `updating` hook that returns a validation error leaves that change out:
+
+```rust,no_run
+use laravel::validation::invalid;
+use laravel_livewire::prelude::*;
+use serde_json::Value;
+
+#[derive(Default, Component)]
+pub struct ChooseUsername {
+    pub username: String,
+    pub changes: u32,
+}
+
+#[component]
+impl ChooseUsername {
+    fn mount(&mut self, username: Option<String>) {
+        self.username = username.unwrap_or_default();
+    }
+
+    fn updating_username(&mut self, value: &Value) -> laravel::Result<()> {
+        if value.as_str().is_some_and(|name| name.contains(' ')) {
+            invalid!(username => "A username can't have spaces.");
+        }
+        Ok(())
+    }
+
+    fn updated_username(&mut self) {
+        self.username = self.username.to_lowercase();
+        self.changes += 1;
+    }
+}
+```
+
+### Validation
+
+`#[validate(..)]` puts Laravel Rust's [validation rules](https://laravel.com/rust/docs/validation) on a property, and `validate` checks them:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ContactUs {
+    #[validate(required, min_length(3))]
+    pub name: String,
+    #[validate(required, email)]
+    pub email: String,
+    #[validate(required, max_length(1000))]
+    pub message: String,
+}
+
+#[component]
+impl ContactUs {
+    #[action]
+    async fn send(&mut self) -> laravel::Result<()> {
+        self.validate().await?;
+
+        // Send the message...
+
+        self.flash("status", "Thanks, we'll be in touch.");
+        self.reset(&[]);
+        Ok(())
+    }
+}
+```
+
+When a rule fails, `validate` returns an error, which `?` passes on: the action stops, the error bag gets the messages, and the component renders with them. The request still succeeds. When every rule passes, the error bag is emptied.
+
+Templates show the messages with `error("field")`, the field's first message, and `errors`, every field's messages, as other Laravel Rust views do:
+
+```html
+<form wire:submit="send">
+    <input type="text" id="name" wire:model="name">
+    {% if error("name") %}<span class="error" wire:key="name-error">{{ error("name") }}</span>{% endif %}
+
+    <input type="email" id="email" wire:model.blur="email">
+    {% if error("email") %}<span class="error" wire:key="email-error">{{ error("email") }}</span>{% endif %}
+
+    <textarea id="message" wire:model="message"></textarea>
+    {% if error("message") %}<span class="error" wire:key="message-error">{{ error("message") }}</span>{% endif %}
+
+    <button type="submit">Send</button>
+    <span wire:loading wire:target="send">Sending...</span>
+
+    {% if session("status") %}<p wire:key="status">{{ session("status") }}</p>{% endif %}
+</form>
+```
+
+A property with rules is also checked whenever the page changes it, so with `wire:model.blur` the email's message shows as soon as the field is left. Only that field's messages change then.
+
+The component has more for the error bag:
+
+- `self.validate_only("email").await?` checks one field's rules, and keeps the other fields' messages
+- `self.add_error("email", "That address is taken.")` adds a message
+- `invalid!(email => "That address is taken.")`, from `laravel::validation`, returns a validation error from a method, as `validate` does
+- `self.reset_validation()` empties the bag, and `self.reset_error("email")` forgets one field
+- `self.errors()` is the [`ErrorBag`], for checks of your own
+
+A property can be a struct with rules of its own, a form object. Mark it `#[validate]` without rules, and its fields' messages are named after their path, such as `form.title`:
+
+```rust,no_run
+use laravel::validation::Validate;
+use laravel_livewire::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Default, Serialize, Deserialize, Validate)]
+pub struct ArticleForm {
+    #[validate(required, max_length(120))]
+    pub title: String,
+    #[validate(required)]
+    pub body: String,
+}
+
+#[derive(Default, Component)]
+pub struct WriteArticle {
+    #[validate]
+    pub form: ArticleForm,
+}
+
+#[component]
+impl WriteArticle {
+    #[action]
+    async fn publish(&mut self) -> laravel::Result<()> {
+        self.validate().await?;
+
+        // Store self.form...
+
+        self.reset(&["form"]);
+        Ok(())
+    }
+}
+```
+
+```html
+<form wire:submit="publish">
+    <input type="text" id="title" wire:model="form.title">
+    {% if error("form.title") %}<span class="error" wire:key="title-error">{{ error("form.title") }}</span>{% endif %}
+    <textarea id="body" wire:model="form.body"></textarea>
+    <button type="submit">Publish</button>
+</form>
+```
+
+### Events
+
+`dispatch` sends an event from a component. On the page, every component that listens to it gets it, and so does JavaScript:
+
+```rust,no_run
+// src/livewire/comment_form.rs
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct CommentForm {
+    pub post_id: i64,
+    pub body: String,
+}
+
+#[component]
+impl CommentForm {
+    #[action]
+    fn post(&mut self) {
+        // Store the comment...
+
+        self.dispatch("comment-posted").with("post_id", self.post_id);
+        self.body.clear();
+    }
+}
+```
+
+```rust,no_run
+// src/livewire/comment_counter.rs
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct CommentCounter {
+    pub post_id: i64,
+    pub count: u32,
+}
+
+#[component]
+impl CommentCounter {
+    #[on("comment-posted")]
+    fn count_one(&mut self, post_id: i64) {
+        if post_id == self.post_id {
+            self.count += 1;
+        }
+    }
+}
+```
+
+A listener's parameters are the event's parameters of the same names, read as an action's parameters are. `#[on("a", "b")]` listens to two events, and a listener may also be `#[renderless]`.
+
+`dispatch` returns a [`Dispatch`], which adds parameters and chooses who gets the event:
+
+| Call | What it does |
+| --- | --- |
+| `.with("post_id", 7)` | Adds a parameter |
+| `.params(json!({ "post_id": 7 }))` | Sets every parameter at once |
+| `.to::<CommentCounter>()` | Sends the event only to `CommentCounter` components |
+| `.to_component("comment-counter")` | The same, by the component's name |
+| `.to_self()` | Sends the event only to the component that dispatched it |
+
+The page dispatches events with livewire.js's helpers, and JavaScript and Alpine listen as usual:
+
+```html
+<button wire:click="$dispatch('comment-posted', { post_id: 7 })">Pretend</button>
+<button wire:click="$dispatchTo('comment-counter', 'comment-posted', { post_id: 7 })">Only the counter</button>
+
+<div x-data="{ posted: false }" x-on:comment-posted.window="posted = true">
+    <span x-show="posted">Thanks for your comment.</span>
+</div>
+
+<script>
+    document.addEventListener('livewire:init', () => {
+        Livewire.on('comment-posted', ({ post_id }) => console.log(post_id))
+    })
+</script>
+```
+
+`self.js("..")` runs JavaScript in the page once the request is done, with `$wire` at hand.
+
+### Nested components
+
+A component's view can render other components. In a loop, give each child a `key`, so that it keeps its state when the list changes:
+
+```html
+<!-- resources/views/livewire/checklist.html -->
+<div>
+    <ul>
+        {% for item in items %}
+            <li wire:key="item-{{ item.id }}">{{ livewire("checklist-item", key=item.id, item_id=item.id, label=item.label) }}</li>
+        {% endfor %}
+    </ul>
+</div>
+```
+
+A child mounts once, with the parameters it is given then. When the parent renders again, the children it had keep their state and their HTML, and children with new keys mount. Two children of one parent can't have the same key.
+
+A child talks to its parent with events, or calls its actions with `$parent`:
+
+```rust,no_run
+// src/livewire/checklist.rs
+use laravel_livewire::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ChecklistEntry {
+    pub id: i64,
+    pub label: String,
+}
+
+#[derive(Default, Component)]
+pub struct Checklist {
+    pub items: Vec<ChecklistEntry>,
+}
+
+#[component]
+impl Checklist {
+    #[on("item-done")]
+    fn remove(&mut self, id: i64) {
+        self.items.retain(|item| item.id != id);
+    }
+
+    #[action]
+    fn sort(&mut self) {
+        self.items.sort_by(|a, b| a.label.cmp(&b.label));
+    }
+}
+```
+
+```rust,no_run
+# mod livewire {
+#     pub mod checklist {
+#         use laravel_livewire::prelude::*;
+#         #[derive(Default, Component)] pub struct Checklist {}
+#         #[component] impl Checklist {}
+#     }
+# }
+# fn main() {}
+// src/livewire/checklist_item.rs
+use laravel_livewire::prelude::*;
+
+use crate::livewire::checklist::Checklist;
+
+#[derive(Default, Component)]
+pub struct ChecklistItem {
+    #[locked]
+    pub item_id: i64,
+    pub label: String,
+}
+
+#[component]
+impl ChecklistItem {
+    #[action]
+    fn done(&self) {
+        self.dispatch("item-done").with("id", self.item_id).to::<Checklist>();
+    }
+}
+```
+
+```html
+<!-- resources/views/livewire/checklist-item.html -->
+<span>
+    {{ label }}
+    <button wire:click="done">Done</button>
+    <button wire:click="$parent.sort()">Sort the list</button>
+</span>
+```
+
+### Redirects and flash messages
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct DeleteProject {
+    #[locked]
+    pub project_id: i64,
+}
+
+#[component]
+impl DeleteProject {
+    #[action]
+    fn delete(&mut self) {
+        // Delete the project...
+
+        self.flash("status", "The project was deleted.");
+        self.redirect("/projects");
+    }
+}
+```
+
+`redirect` sends the browser to another page once the request is done, and `redirect_navigate` does it the [`wire:navigate`](#navigation) way, without a full reload. A component that redirects doesn't render again, unless `LIVEWIRE_RENDER_ON_REDIRECT` is `true`. In `mount`, a redirect answers the page's request with the redirect.
+
+`flash` puts a value in the session for the next page when the component redirects. Without a redirect, the value is there for the component's own render, and gone after it. Templates read it with `session("status")`.
+
+### Navigation
+
+Links with `wire:navigate` load the next page in the background and swap it in, without a full reload:
+
+```html
+<nav>
+    <a href="/" wire:navigate>Dashboard</a>
+    <a href="/orders/open" wire:navigate>Orders</a>
+</nav>
+```
+
+livewire.js stays loaded from page to page, and the components of the new page start as they would after a full load. `LIVEWIRE_NAVIGATE_PROGRESS_BAR` and `LIVEWIRE_NAVIGATE_PROGRESS_BAR_COLOR` set the progress bar at the top of the page.
+
+### Models
+
+A property, an action's parameter or a `mount` parameter can be a model. A model travels as its route key: the browser gets the key, never the record's fields, and every request reads the record again from the database. A record that is gone fails the request with a `404`, and the browser can't change a model property:
+
+```rust,no_run
+use laravel::model::model;
+use laravel_livewire::prelude::*;
+
+#[model]
+pub struct Project {
+    pub id: i64,
+    pub name: String,
+    pub budget: i64,
+}
+
+#[derive(Default, Component)]
+pub struct ProjectBudget {
+    pub project: Option<Project>,
+    pub compared: Vec<Project>,
+}
+
+#[component]
+impl ProjectBudget {
+    fn mount(&mut self, project: Project) {
+        self.project = Some(project);
+    }
+
+    #[action]
+    fn compare(&mut self, other: Project) {
+        self.compared.push(other);
+    }
+}
+```
+
+```rust,no_run
+# use laravel_livewire::prelude::*;
+# #[laravel::model::model] pub struct Project { pub id: i64 }
+# #[derive(Default, Component)] pub struct ProjectBudget { pub project: Option<Project> }
+# #[component] impl ProjectBudget {}
+use laravel::routing::Router;
+
+pub fn routes(route: &mut Router) {
+    route.get("/projects/{project}", laravel_livewire::page::<ProjectBudget>);
+}
+```
+
+```html
+<div>
+    <h1>{{ project.name }}: {{ project.budget }}</h1>
+    <button wire:click="compare(3)">Compare with project 3</button>
+    <ul>
+        {% for other in compared %}<li wire:key="compared-{{ other.id }}">{{ other.name }}: {{ other.budget }}</li>{% endfor %}
+    </ul>
+</div>
+```
+
+The route's `{project}` parameter, or `livewire("project-budget", project=project.id)` in a view, gives `mount` the record, and `compare` gets the record whose key the page sends. A model is a type that implements `RouteModel`, `RouteParam` and `Serialize`, as a `#[model]` struct does. Properties can be the model, an `Option` of it or a `Vec` of it; the records of a `Vec` are read one by one, and those that are gone are left out. Templates see the model's fields, which never reach the browser unless the template shows them.
+
+### Authorization
+
+The `authorize` hook runs when a component first renders, after `mount`, and on every request from the page, before its changes and calls. [`Attempt`] says what the request asks: which properties it changes, which actions it calls and which events it sends. Return `false` to refuse the request with a `403`. Here the application's `User` model has a `team_id` and an `admin` field:
+
+```rust,no_run
+# mod models {
+#     use laravel::auth::Authenticatable;
+#     #[derive(Clone)] pub struct User { pub team_id: i64, pub admin: bool }
+#     impl Authenticatable for User {
+#         type Id = u64;
+#         fn auth_id(&self) -> u64 { 1 }
+#         fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+#         fn remember_token(&self) -> Option<&str> { None }
+#     }
+# }
+# fn main() {}
+use laravel::http::Request;
+use laravel_livewire::prelude::*;
+
+use crate::models::User;
+
+#[derive(Default, Component)]
+pub struct TeamSettings {
+    #[locked]
+    pub team_id: i64,
+    pub name: String,
+    pub billing_email: String,
+}
+
+#[component]
+impl TeamSettings {
+    async fn authorize(&self, request: &Request, attempt: &Attempt) -> laravel::Result<bool> {
+        let Some(user) = request.user::<User>().await? else {
+            return Ok(false);
+        };
+        if attempt.updates_property("billing_email") && !user.admin {
+            return Ok(false);
+        }
+        Ok(user.team_id == self.team_id)
+    }
+}
+```
+
+When the component first renders, `attempt.is_mounting()` is `true`, and `mount` has run, so the hook sees what it loaded. Keep `mount` free of side effects that a refused user mustn't cause. A `#[locked]` property, like `team_id` here, is safe to authorize with, since the page can't change it.
+
+### Errors
+
+An action that returns an error fails the request, as a route's error does: Laravel Rust's error handler reports it, and livewire.js shows the response in a dialog, as it does with PHP. The `exception` hook sees the error first, from actions, listeners and the `updating` and `updated` hooks. Returning `true` handles it: the request goes on, and the component renders:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ImportContacts {
+    pub unavailable: bool,
+}
+
+#[component]
+impl ImportContacts {
+    #[action]
+    async fn import(&mut self) -> laravel::Result<()> {
+        Err(laravel::abort_with(503, "The address book is unavailable."))
+    }
+
+    fn exception(&mut self, error: &laravel::Error) -> bool {
+        if error.status() == 503 {
+            self.unavailable = true;
+            return true;
+        }
+        false
+    }
+}
+```
+
+### Keys in templates
+
+livewire.js updates the page by morphing the old HTML into the new, matching elements by `wire:key`, `wire:id` and `id`. Blade marks the start and end of every `@if` and `@foreach` for it; MiniJinja templates have no such marks. So:
+
+- give elements that come and go a `wire:key`, as the error messages above have. Otherwise a message that appears before a field can make the morph replace the field while someone types in it
+- give form fields an `id`
+- give each element of a loop a `wire:key`, and each child component in a loop a `key`
+
+### Security
+
+The page sends a component's state back with every request, and anyone can change what a browser sends. So:
+
+- The state is signed with HMAC-SHA256, with a key derived from `APP_KEY`; keys in `APP_PREVIOUS_KEYS` still verify. State that was changed is refused with a `419`, which livewire.js shows as an expired page. The signature covers the component's name, so state only brings back the component it was made for, and the page can name no other type than a registered component. The state is signed, not encrypted: anyone can read public properties, so keep secrets in private fields.
+- The page can call `#[action]` methods and the `#[on(..)]` listeners, and nothing else: not hooks, `render`, computed properties or other methods.
+- The page can change public properties that aren't `#[locked]` and aren't models, and nothing else.
+- Values and parameters are read with serde into the types you declared.
+- The update endpoint is in the `web` group, so it checks the session's CSRF token. Its body and the number of components, changes and calls in it are limited.
+- State from another site with the same `APP_KEY`, or from another release, is refused.
+- The [`authorize` hook](#authorization) checks a component's own rules on every request.
+
+| Status | When |
+| --- | --- |
+| `400` | The request or a component's state is malformed, or an action's parameter doesn't fit its type |
+| `403` | `authorize` returned `false` |
+| `404` | The page calls something that isn't an action, sends an event the component doesn't listen to, changes a property that doesn't exist, or sends state from another site |
+| `413` | The request is larger than the limits allow |
+| `419` | The state was changed, comes from another release or names no component, the page changes a locked or model property, or the CSRF token is missing |
+
+### The JavaScript
+
+The crate ships livewire.js from Livewire's release [v3.8.13](https://github.com/livewire/livewire/releases/tag/v3.8.13), commit `6071a1132d186800e8d2a1589e938c3278628755`, unchanged, with its licence:
+
+| File | SHA-256 |
+| --- | --- |
+| `dist/livewire.js` | `8e7428e1d0cfcd02924b50a2495cf120a65511ec13d5546aec897968b34b2a39` |
+| `dist/livewire.min.js` | `cfa720182979a66080a5e8b86ffd868346d761b4c7b2a2e7b042bdcedc3104d2` |
+| `dist/LICENSE.md` | `e06b537e2f726f4011b882b3f2169acbd7ba54854edddb132af88f65d0d92e27` |
+
+`laravel_livewire::LIVEWIRE_JS_VERSION` is the release's version. livewire.js is Copyright © Caleb Porzio, under the MIT licence in `dist/LICENSE.md`.
+
+## Testing your application
+
+`Livewire::test` mounts a component in your application, and sends the requests livewire.js would send:
+
+```rust,ignore
+use laravel::testing::prelude::*;
+use laravel_livewire::Livewire;
+
+use app::livewire::counter::Counter;
+
+#[laravel::test]
+async fn the_counter_counts(app: Application) {
+    let mut counter = Livewire::test::<Counter>(&app).await;
+
+    counter.assert_set("count", 0).assert_see("0");
+
+    counter.call("increment", ()).await.assert_set("count", 1).assert_see("1");
+}
+```
+
+The test route that mounts components only exists while `APP_ENV` is `testing`, as it is in tests.
+
+| Method | What it does |
+| --- | --- |
+| `Livewire::test::<C>(&app)` | Mounts `C` once awaited. Before that, `.with("name", value)` passes a parameter, `.acting_as(&user)` logs a user in for every request, and `.with_request(\|request\| ..)` changes every request, such as to add a header |
+| `set("path", value)` | Changes a property, or a path inside one, as `wire:model` does |
+| `toggle("path")` | Flips a `bool`, as `$toggle` does |
+| `call("action", params)` | Calls an action: `()` for no parameters, a value for one, a tuple or a list for more |
+| `dispatch("event", params)` | Sends an event to the component's listeners: a map of parameters by name, or `()` |
+| `refresh()` | Sends a request without changes, as `$refresh` does |
+| `get::<T>("path")` | A property's value |
+| `html()`, `id()`, `errors()`, `effects()`, `response()` | The component's HTML, ID and error bag, and the last response with its effects |
+| `assert_set`, `assert_not_set`, `assert_count` | Check a property, or the length of a list |
+| `assert_see`, `assert_dont_see`, `assert_see_html`, `assert_dont_see_html` | Check the HTML, as text or as markup |
+| `assert_has_errors(&["field"])`, `assert_has_error_message`, `assert_has_no_errors(&[])` | Check the error bag. No fields means any field |
+| `assert_dispatched`, `assert_dispatched_with`, `assert_dispatched_to::<C>`, `assert_not_dispatched` | Check the events of the last request |
+| `assert_redirect`, `assert_redirect_navigate`, `assert_no_redirect` | Check the redirect of the last request |
+| `assert_returned` | Checks what the last action returned |
+| `assert_ok`, `assert_status`, `assert_forbidden`, `assert_not_found` | Check the last response's status |
+
+`set`, `call` and the other requests return the component again, so their assertions follow them. A request that fails doesn't panic: the assertions after it do, with the response's status and the start of its body.
+
+## Coming from the PHP package
+
+| livewire/livewire | laravel-livewire |
+| --- | --- |
+| `class Counter extends Component` | `#[derive(Default, Component)] pub struct Counter` and a `#[component] impl Counter` |
+| `public $count = 0;` | `pub count: i64`, with its value in `Default` or `mount` |
+| `protected` and `private` properties | Private fields |
+| `#[Locked]` | `#[locked]` |
+| `#[Computed]` | `#[computed]` |
+| `public function increment()` | `#[action] fn increment(&mut self)` |
+| `#[Renderless]`, `$this->skipRender()` | `#[renderless]`, `self.skip_render()` |
+| `mount`, `boot`, `booted`, `hydrate`, `dehydrate`, `updating`, `updated`, `rendering`, `rendered`, `exception` | Methods of the same names |
+| `updatingTitle`, `updatedTitle` | `updating_title`, `updated_title` |
+| `render()` returning `view('livewire.counter')` | No `render` method, or one that returns a `View` |
+| `#[Layout('layouts.admin')]`, `#[Title('Orders')]` | `#[component(layout = "layouts.admin", title = "Orders")]`, or a `title` method |
+| `Route::get('/orders', ShowOrders::class)` | `route.get("/orders", laravel_livewire::page::<ShowOrders>)` |
+| `<livewire:counter :start="5" />`, `@livewire('counter', ['start' => 5])` | `{{ livewire("counter", start=5) }}` |
+| `wire:key` and `:key` on a child | `wire:key` on the element, `key=..` in `livewire()` |
+| `@livewireStyles`, `@livewireScripts` | `{{ livewire_styles() }}`, `{{ livewire_scripts() }}` |
+| `#[Validate('required\|min:3')]` | `#[validate(required, min_length(3))]` |
+| `$this->validate()`, `$this->validateOnly('email')` | `self.validate().await?`, `self.validate_only("email").await?` |
+| `$this->addError(..)`, `$this->resetValidation()`, `$this->resetErrorBag('email')` | `self.add_error(..)`, `self.reset_validation()`, `self.reset_error("email")` |
+| `@error('email') {{ $message }} @enderror` | `{% if error("email") %}{{ error("email") }}{% endif %}` |
+| `$this->reset('title')`, `$this->resetExcept(..)`, `$this->fill([..])` | `self.reset(&["title"])`, `self.reset_except(..)`, `self.fill(json!({..})).await?` |
+| `$this->dispatch('saved', id: 1)` | `self.dispatch("saved").with("id", 1)` |
+| `->to(Dashboard::class)`, `->self()` | `.to::<Dashboard>()`, `.to_self()` |
+| `#[On('saved')]` | `#[on("saved")]` |
+| `$this->js('..')` | `self.js("..")` |
+| `$this->redirect('/posts')`, `navigate: true` | `self.redirect("/posts")`, `self.redirect_navigate("/posts")` |
+| `session()->flash('status', '..')` | `self.flash("status", "..")` |
+| Models as properties | The same, by route key |
+| `Livewire::test(Counter::class)` | `Livewire::test::<Counter>(&app).await` |
+| `->set()`, `->call()`, `->assertSet()`, `->assertSee()`, `->assertHasErrors()`, `->assertDispatched()`, `->assertRedirect()` | `.set()`, `.call()`, `.assert_set()`, `.assert_see()`, `.assert_has_errors()`, `.assert_dispatched()`, `.assert_redirect()` |
+| `Livewire::actingAs($user)` | `.acting_as(&user)` before awaiting `Livewire::test` |
+| `php artisan make:livewire` | `laravel make:livewire` |
+| `config/livewire.php` | `LivewireConfig`, from the `LIVEWIRE_*` variables |
+| `Livewire::setUpdateRoute(..)` | `LIVEWIRE_UPDATE_URI`, and `update_middleware` on the provider |
+
+Some things work differently:
+
+- Templates are MiniJinja, not Blade, so components render with `livewire()`, and elements that come and go need [keys](#keys-in-templates).
+- A property with rules is always checked when the page changes it. PHP's `#[Validate(onUpdate: false)]` has no counterpart.
+- Rules are Laravel Rust's: `assert_has_errors` takes field names, without the rule that failed.
+- `mount` gets its parameters by name, and a `&Request`. Services come from `laravel::resolve`, not from `mount`'s parameters.
+- Event names are fixed: `#[On('post-updated.{post.id}')]` and `getListeners()` have no counterpart.
+- The state's signature is not PHP Livewire's, so pages of a PHP application can't talk to a Rust one.
+
+Not carried over yet: file uploads, pagination, `#[Url]`, lazy components, `wire:poll`, streaming, `#[Reactive]` and `#[Modelable]`, `Form` classes beyond structs with rules, and Blade's `@script`, `@assets` and `@persist`.
+
+## Development
+
+The crate lives in the [laravel-rust/crates](https://github.com/laravel-rust/crates) workspace, with its macros in `laravel-livewire-macros`. Its tests run components in a booted Laravel Rust application on SQLite. The integration tests post the requests livewire.js sends, some of them recorded from livewire.js in Chrome, and the browser tests drive the shipped livewire.js in Chrome through [laravel-dusk](https://crates.io/crates/laravel-dusk), so they need Chrome or Chromium:
+
+```shell
+cargo test -p laravel-livewire
+cargo clippy -p laravel-livewire --all-targets -- -D warnings
+```
+
+`LIVEWIRE_CAPTURE_FIXTURES=1 cargo test -p laravel-livewire --test browser` records the requests again, into `tests/fixtures`. `scripts/update-livewire-js.sh v3.X.Y` replaces livewire.js with another Livewire 3 release, and prints the hashes for [the table above](#the-javascript); a test checks that the README names the hash of every shipped file.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+## Security vulnerabilities
+
+Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
+
+## License
+
+MIT. See [LICENSE.md](LICENSE.md). livewire.js, in `dist/`, is Livewire's, under its own MIT licence in `dist/LICENSE.md`.
+
+[`Attempt`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Attempt.html
+[`Dispatch`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Dispatch.html
+[`ErrorBag`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ErrorBag.html

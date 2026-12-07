@@ -1,0 +1,334 @@
+{
+  "requests": [
+    {
+      "responses": [
+        {
+          "data": {
+            "id": 2,
+            "title": "Bravo!",
+            "edits": 1
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "todo-item",
+          "calls": [
+            {
+              "path": "",
+              "method": "rename",
+              "params": []
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "id": 2,
+            "title": "Bravo!",
+            "edits": 1
+          },
+          "effects": {
+            "returns": [
+              null
+            ],
+            "dispatches": [
+              {
+                "name": "todo-removed",
+                "params": {
+                  "id": 2
+                },
+                "to": "todo-list"
+              }
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "todo-item",
+          "calls": [
+            {
+              "path": "",
+              "method": "remove",
+              "params": []
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "todos": [
+              [
+                [
+                  {
+                    "id": 1,
+                    "title": "Alpha"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ],
+                [
+                  {
+                    "id": 3,
+                    "title": "Charlie"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ]
+              ],
+              {
+                "s": "arr"
+              }
+            ],
+            "draft": "",
+            "next_id": 4,
+            "removed": [
+              [
+                2
+              ],
+              {
+                "s": "arr"
+              }
+            ]
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "todo-list",
+          "calls": [
+            {
+              "path": "",
+              "method": "__dispatch",
+              "params": [
+                "todo-removed",
+                {
+                  "id": 2
+                }
+              ]
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "todos": [
+              [
+                [
+                  {
+                    "id": 1,
+                    "title": "Alpha"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ],
+                [
+                  {
+                    "id": 3,
+                    "title": "Charlie"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ],
+                [
+                  {
+                    "id": 4,
+                    "title": "Delta"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ]
+              ],
+              {
+                "s": "arr"
+              }
+            ],
+            "draft": "",
+            "next_id": 5,
+            "removed": [
+              [
+                2
+              ],
+              {
+                "s": "arr"
+              }
+            ]
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "todo-list",
+          "calls": [
+            {
+              "path": "",
+              "method": "add",
+              "params": []
+            }
+          ],
+          "updates": {
+            "draft": "Delta"
+          }
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "todos": [
+              [
+                [
+                  {
+                    "id": 4,
+                    "title": "Delta"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ],
+                [
+                  {
+                    "id": 3,
+                    "title": "Charlie"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ],
+                [
+                  {
+                    "id": 1,
+                    "title": "Alpha"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ]
+              ],
+              {
+                "s": "arr"
+              }
+            ],
+            "draft": "",
+            "next_id": 5,
+            "removed": [
+              [
+                2
+              ],
+              {
+                "s": "arr"
+              }
+            ]
+          },
+          "effects": {
+            "returns": [
+              null
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "todo-list",
+          "calls": [
+            {
+              "path": "",
+              "method": "reverse",
+              "params": []
+            }
+          ],
+          "updates": {}
+        }
+      ]
+    },
+    {
+      "responses": [
+        {
+          "data": {
+            "todos": [
+              [
+                [
+                  {
+                    "id": 4,
+                    "title": "Delta"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ],
+                [
+                  {
+                    "id": 3,
+                    "title": "Charlie"
+                  },
+                  {
+                    "s": "arr"
+                  }
+                ]
+              ],
+              {
+                "s": "arr"
+              }
+            ],
+            "draft": "",
+            "next_id": 5,
+            "removed": [
+              [
+                2
+              ],
+              {
+                "s": "arr"
+              }
+            ]
+          },
+          "effects": {
+            "returns": []
+          }
+        }
+      ],
+      "components": [
+        {
+          "name": "todo-list",
+          "calls": [],
+          "updates": {
+            "todos.2": "__rm__"
+          }
+        }
+      ]
+    }
+  ]
+}

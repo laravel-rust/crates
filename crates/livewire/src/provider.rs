@@ -1,0 +1,106 @@
+//! The service provider.
+
+use std::sync::{Mutex, PoisonError};
+
+use laravel::config::{Config, Env};
+use laravel::container::{Container, Registrar};
+use laravel::foundation::ServiceProvider;
+use laravel::http::middleware::LimitBody;
+use laravel::http::{IntoMiddleware, MiddlewareGroup};
+
+use crate::assets::NAMESPACE;
+use crate::config::LivewireConfig;
+use crate::middleware::HandleComponents;
+use crate::registry::Registry;
+
+/// Registers Livewire with an application: the update endpoint, livewire.js, the template
+/// functions, the middleware that mounts components in views, and the `make:livewire` command.
+///
+/// ```no_run
+/// use laravel::Application;
+/// use laravel::foundation::ApplicationBuilder;
+/// use laravel_livewire::LivewireServiceProvider;
+///
+/// pub fn configure() -> ApplicationBuilder {
+///     Application::configure().with_providers(|providers| {
+///         providers.add(LivewireServiceProvider::new());
+///     })
+/// }
+/// ```
+#[derive(Debug, Default)]
+pub struct LivewireServiceProvider {
+    update_middleware: Mutex<Option<MiddlewareGroup>>,
+}
+
+impl LivewireServiceProvider {
+    /// The provider, with the update endpoint in the `web` group and nothing more.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds middleware to the update endpoint, such as `Authenticate` for an application whose
+    /// components are all behind a login. Call it more than once to add more.
+    #[must_use]
+    pub fn update_middleware(self, middleware: impl IntoMiddleware) -> Self {
+        {
+            let mut group = self
+                .update_middleware
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let current = group.take().unwrap_or_default();
+            *group = Some(current.with(middleware));
+        }
+        self
+    }
+}
+
+impl ServiceProvider for LivewireServiceProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        config.set(LivewireConfig::from_env(env));
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        let config = app
+            .config()
+            .get::<LivewireConfig>()
+            .cloned()
+            .unwrap_or_default();
+        let testing = app.config().app.env.as_str() == "testing";
+        let middleware = self
+            .update_middleware
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let limit = config.max_payload_kilobytes.saturating_mul(1024);
+
+        app.views().minijinja(crate::assets::register);
+        app.routing().assets(NAMESPACE, laravel::embed!("dist"));
+        app.routing().web(move |route| {
+            let update = route.post(&config.update_uri, crate::endpoint::update);
+            update.middleware(LimitBody::bytes(limit));
+            if let Some(middleware) = middleware {
+                update.middleware(middleware);
+            }
+            if testing {
+                route.get(crate::testing::MOUNT_URI, crate::testing::mount);
+            }
+        });
+        app.middleware().web(|web| {
+            web.append(HandleComponents);
+        });
+        app.discover(env!("CARGO_CRATE_NAME"));
+    }
+
+    async fn boot(&self, _app: &Container) -> laravel::Result<()> {
+        let problems = Registry::get().problems();
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(laravel::Error::msg(format!(
+                "Livewire: {}",
+                problems.join("; ")
+            )))
+        }
+    }
+}

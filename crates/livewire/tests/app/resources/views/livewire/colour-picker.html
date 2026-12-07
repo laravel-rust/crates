@@ -1,0 +1,6 @@
+<div>
+    <input type="search" id="search" wire:model.live="search">
+    <ul>
+        {% for colour in matches %}<li wire:key="{{ colour }}">{{ colour }}</li>{% endfor %}
+    </ul>
+</div>
