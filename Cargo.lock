@@ -2188,6 +2188,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-geospatial"
+version = "0.1.0"
+dependencies = [
+ "laravel-geospatial",
+ "laravel-rust",
+ "laravel-rust-database",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "laravel-heroicons"
 version = "0.1.1"
 dependencies = [
