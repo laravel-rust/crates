@@ -1,0 +1,43 @@
+[package]
+name = "laravel-kafka"
+version = "0.1.0"
+description = "Apache Kafka for Laravel Rust: publish messages with a fluent builder, consume them with handlers, middlewares and dead letter queues, and fake both in tests"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "kafka", "messaging", "consumer"]
+categories = ["web-programming", "api-bindings", "asynchronous"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[features]
+default = ["ssl"]
+# TLS (`SSL` and `SASL_SSL`) and SASL SCRAM, with the system's OpenSSL.
+ssl = ["rdkafka/ssl"]
+# TLS and SASL SCRAM with an OpenSSL built from source, for machines without OpenSSL's headers.
+ssl-vendored = ["rdkafka/ssl-vendored"]
+# SASL GSSAPI (Kerberos), with the system's Cyrus SASL.
+gssapi = ["rdkafka/gssapi"]
+# The zstd compression codec.
+zstd = ["rdkafka/zstd"]
+# Link the system's librdkafka instead of building the copy that comes with the crate.
+dynamic-linking = ["rdkafka/dynamic-linking"]
+# Build librdkafka with CMake instead of its configure script.
+cmake-build = ["rdkafka/cmake-build"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+rdkafka = { version = "0.40", features = ["tokio"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time", "macros"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true
