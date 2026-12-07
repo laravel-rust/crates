@@ -1991,6 +1991,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-query-cte"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "laravel-rust-database",
+ "thiserror",
+]
+
+[[package]]
 name = "laravel-rollbar"
 version = "0.1.0"
 dependencies = [

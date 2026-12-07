@@ -1,0 +1,83 @@
+//! The parts of Laravel Rust's query builder that it doesn't document for applications, all in
+//! one place: the connection a query runs on (`Builder::on`), a query on that connection
+//! (`Builder::new`), the connection's driver and a query's filters (`BuilderInternals`, which
+//! the framework exports for its own crates), and a raw query whose SQL this crate writes
+//! (`AnyQuery::__finish_template` and `AnyQuery::Failed`, which `db::query!` uses).
+//!
+//! The query builder has no `with` clause, and nothing comes before its `select`. So this crate
+//! has the builder write each part of a statement for the right database, puts the parts together
+//! itself, and runs the statement as a raw query on the connection the builder would have used.
+
+use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::{AnyQuery, Builder, Condition, Driver, Source, Value};
+use laravel_database::db::BuilderInternals;
+
+/// The table name of the queries this crate only compiles, which never run.
+pub(crate) const PROBE: &str = "laravel_query_cte";
+
+/// A query of `from` on the connection `query` runs on, without any of its clauses.
+pub(crate) fn on_connection_of<M>(query: &Builder<M>, from: impl Into<Source>) -> Builder {
+    Builder::new(query.on.clone(), from.into())
+}
+
+/// A query of `from`, for model `M`, on the connection `query` runs on.
+pub(crate) fn model_query<M, N>(query: &Builder<N>, from: impl Into<Source>) -> Builder<M> {
+    Builder::new(query.on.clone(), from.into())
+}
+
+/// The database of the connection that `query` would run on now.
+pub(crate) fn driver<M>(query: &Builder<M>) -> laravel::Result<Driver> {
+    BuilderInternals::driver(query)
+}
+
+/// The conditions of `query`'s `where` clause.
+pub(crate) fn filters<M>(query: &Builder<M>) -> &[Condition] {
+    BuilderInternals::filters(query)
+}
+
+/// Whether `query` was told to read from the write connection, with `use_write_connection`.
+///
+/// The query builder keeps this to itself, and its `Debug` output ends with it.
+pub(crate) fn uses_write_connection<M>(query: &Builder<M>) -> bool {
+    format!("{query:?}").ends_with("use_write_connection: true }")
+}
+
+/// A raw query of `sql` with `bindings`, on the connection that `query` runs on, reported where
+/// the application called this crate.
+#[track_caller]
+pub(crate) fn statement<M>(
+    query: &Builder<M>,
+    sql: String,
+    bindings: Vec<Value<'static>>,
+) -> AnyQuery<'static> {
+    // `into_query` resolves the connection as the query builder does: a named connection, the
+    // default one, a transaction that is open, or a connection the query was started on.
+    let mut statement = on_connection_of(query, PROBE).into_query();
+    for value in bindings {
+        statement = statement.bind(value);
+    }
+    statement.__finish_template(AssertSqlSafe(sql), false)
+}
+
+/// A raw query that fails with `error` when it runs, as the query builder's `into_query` returns.
+pub(crate) const fn failed(error: laravel::Error) -> AnyQuery<'static> {
+    AnyQuery::Failed(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::db;
+
+    use super::*;
+
+    #[test]
+    fn use_write_connection_is_read_from_the_query() {
+        assert!(uses_write_connection(
+            &db::table("users").use_write_connection()
+        ));
+        assert!(!uses_write_connection(&db::table("users")));
+        assert!(!uses_write_connection(&db::table(
+            "use_write_connection: true }"
+        )));
+    }
+}
