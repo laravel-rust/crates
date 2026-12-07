@@ -1857,6 +1857,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-deep-relations"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "laravel-dynamodb"
 version = "0.1.1"
 dependencies = [

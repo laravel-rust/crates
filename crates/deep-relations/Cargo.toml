@@ -1,0 +1,41 @@
+[package]
+name = "laravel-deep-relations"
+version = "0.1.0"
+description = "Deep relations for Laravel Rust models: has-many-deep and has-one-deep through any number of tables, and belongs-to-through, with eager loading and existence queries"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "orm", "relations", "database"]
+categories = ["database", "web-programming"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true, features = ["database"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+# Builds the crate on its own, for docs.rs. Laravel's database layer needs a driver, and an
+# application picks its own by enabling `database-postgres`, `database-mysql` or
+# `database-sqlite` on `laravel-rust`.
+docsrs = ["laravel-rust/database-sqlite"]
+
+[package.metadata.docs.rs]
+features = ["docsrs"]
+
+[package.metadata.release]
+# Without a database driver the crate can't be compiled alone, which is how `cargo publish`
+# verifies a crate. The release workflow tests the packaged crate instead.
+verify = false
+
+[dev-dependencies]
+# The tests run every relation on SQLite, and on PostgreSQL and MySQL when their URLs are set.
+laravel-rust = { workspace = true, features = ["database-sqlite", "database-postgres", "database-mysql"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
