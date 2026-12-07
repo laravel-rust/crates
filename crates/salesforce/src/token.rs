@@ -285,7 +285,7 @@ mod tests {
         json!({
             "access_token": "00Dx0000000BV7z!test-access-token-not-a-real-one",
             "refresh_token": "test-refresh-token-not-a-real-one",
-            "signature": "CMJ4l+CCaPQiKjoOEwEig9H4wqhpuLSk4J2urAe+fVg=",
+            "signature": "test-signature-not-a-real-one",
             "scope": "id api refresh_token",
             "instance_url": "https://example.my.salesforce.com/",
             "id": "https://login.salesforce.com/id/00Dx0000000BV7z/005x00000012Q9P",
@@ -327,18 +327,18 @@ mod tests {
         let refreshed = token
             .renewed(
                 TokenResponse::read(&json!({
-                    "access_token": "00Dx0000000BV7z!new",
+                    "access_token": "test-access-token-renewed",
                     "instance_url": "https://example.my.salesforce.com",
                     "id": "https://login.salesforce.com/id/00Dx0000000BV7z/005x00000012Q9P",
                     "token_type": "Bearer",
                     "issued_at": "1278448384422",
-                    "signature": "SSSbLO/gBhmmyNUvN18ODBDFYHzakxOMgqYtu+hDPsc="
+                    "signature": "test-signature-renewed"
                 }))
                 .unwrap(),
             )
             .unwrap();
 
-        assert_eq!(refreshed.access_token(), "00Dx0000000BV7z!new");
+        assert_eq!(refreshed.access_token(), "test-access-token-renewed");
         assert_eq!(refreshed.refresh_token(), token.refresh_token());
         assert_eq!(refreshed.api_version(), Some("62.0"));
         assert_eq!(refreshed.login_url(), "https://login.salesforce.com");

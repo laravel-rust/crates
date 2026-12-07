@@ -1,6 +1,6 @@
 [package]
 name = "laravel-salesforce"
-version = "0.1.0"
+version = "0.1.1"
 description = "Salesforce REST API client for Laravel Rust: OAuth sign-in flows, SOQL queries with paging, SOSL search, records, composite and batch requests, with tokens kept in the session or the cache"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "salesforce", "soql", "oauth"]

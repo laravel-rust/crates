@@ -808,7 +808,14 @@ impl Salesforce {
     /// The token with the API version it calls: the configured one, or the newest one the
     /// instance offers, which is then stored with it.
     pub(crate) async fn with_version(&self, mut token: Token) -> Result<Token, Error> {
-        if self.config().version().is_some() || token.version.is_some() {
+        // A version in the configuration is the one calls use, so the token says so too.
+        if let Some(configured) = self.config().version() {
+            if token.api_version() != Some(configured.as_str()) {
+                token.version = Some(ApiVersion::new(&configured));
+            }
+            return Ok(token);
+        }
+        if token.version.is_some() {
             return Ok(token);
         }
 
@@ -1364,6 +1371,25 @@ mod tests {
             403,
             json!([{ "message": "The REST API is not enabled for this Organization.", "errorCode": "API_DISABLED_FOR_ORG" }]).to_string()
         )));
+    }
+
+    #[test]
+    fn a_configured_version_is_the_tokens_without_looking_it_up() {
+        let client = Salesforce::new(SalesforceConfig {
+            api_version: Some("61.0".to_owned()),
+            ..SalesforceConfig::default()
+        });
+
+        // Nothing could answer a request here, so none is sent.
+        let signed_in = block_on(client.with_version(token().unwrap())).unwrap();
+        assert_eq!(signed_in.api_version(), Some("61.0"));
+
+        // A token from before the version was configured says the configured one too.
+        let mut stored = token().unwrap();
+        stored.version = Some(ApiVersion::new("62.0"));
+        let stored = block_on(client.with_version(stored)).unwrap();
+        assert_eq!(stored.api_version(), Some("61.0"));
+        assert_eq!(client.version(&stored), "61.0");
     }
 
     #[test]

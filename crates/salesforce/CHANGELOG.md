@@ -2,6 +2,19 @@
 
 All notable changes to `laravel-salesforce` are documented here.
 
+## 0.1.1
+
+Fixes from installing 0.1.0 in a new application and following its README:
+
+- `Token::api_version()` gives the configured version when `SF_API_VERSION` or `with_config` names one. It gave `None`, so the README's sign-in check printed `API version None`.
+- Installation adds serde and serde_json, which the examples use.
+- A `database` cache store needs one of Laravel Rust's database features and the cache table: the README says so, and where the cache guide shows the migration.
+- The token example no longer says `token()`, `instance_url()` and `base_url()` don't sign in. Only `has_token()` doesn't; the others sign in first when a flow can.
+- The sObject Collections upsert example matches records by an external ID field, `External_Id__c`, rather than `Email`.
+- Testing your application shows the handler its test needs, and says that under the fake an API route needs no `SF_STORAGE=cache`.
+- More than one org keeps the second client in a service, with a type of its own, since the provider binds `Salesforce` already.
+- The tests use plainly fake tokens and signatures.
+
 ## 0.1.0
 
 - `SalesforceServiceProvider`, which reads Forrest's `SF_*` variables (also as `SALESFORCE_*`), binds the `Salesforce` client, and checks the configuration at boot.

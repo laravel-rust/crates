@@ -58,10 +58,12 @@ It is the Laravel Rust counterpart of [omniphx/forrest](https://github.com/omnip
 
 ## Installation
 
-Add the crate to your application:
+Add the crate to your application, with serde and serde_json, which the examples below use:
 
 ```shell
 cargo add laravel-salesforce
+cargo add serde --features derive
+cargo add serde_json
 ```
 
 Then register the service provider in `src/app.rs`:
@@ -159,7 +161,7 @@ The username-password flow sends a password, and an org's OAuth settings can blo
 
 Session storage is the default, as in Forrest. If your application signs in with the username-password, JWT bearer or client credentials flow, as one account for everyone, set `SF_STORAGE=cache`. Then everyone shares one token, and the application signs in once for all of them. With session storage, every new visitor's session signs in again and keeps a token of its own.
 
-The token is encrypted with your application's `APP_KEY` before it is stored. Keys start with `SF_STORAGE_PATH`, `salesforce_` unless you change it. The cache keeps a token for `SF_STORAGE_EXPIRE_IN` seconds, an hour unless you change it, and a flow that signs in by itself signs in again afterwards. Use a `database` or `redis` cache store when a server and queue workers should share one token, since the `memory` store belongs to each process.
+The token is encrypted with your application's `APP_KEY` before it is stored. Keys start with `SF_STORAGE_PATH`, `salesforce_` unless you change it. The cache keeps a token for `SF_STORAGE_EXPIRE_IN` seconds, an hour unless you change it, and a flow that signs in by itself signs in again afterwards. Use a `database` or `redis` cache store when a server and queue workers should share one token, since the `memory` store belongs to each process. A `database` store needs one of Laravel Rust's database features, as in `cargo add laravel-rust --features database-sqlite`, and the cache table, which a migration that holds `laravel::cache::tables!();` creates, as the [cache guide](https://github.com/laravel/rust-framework/blob/0.x/docs/cache.md#the-database-store) shows.
 
 The application calls the newest API version the org offers, which it finds when signing in, unless `SF_API_VERSION` names one, such as `62.0`. It calls the instance Salesforce names when signing in, unless `SF_INSTANCE_URL` names another.
 
@@ -298,7 +300,7 @@ When Salesforce refuses to sign in, as it does for a wrong password, a user who 
 
 Salesforce locks a user out after too many failed logins, so the same credentials aren't tried again for `SF_LOGIN_RETRY_SECONDS`, a minute unless you change it. Meanwhile every call fails at once with the same error, without reaching Salesforce, and the first call after that tries again. Calls that need a token at the same moment wait for one sign-in and share what it got. Each try of a wrong password still counts as a failed login at Salesforce, so fix the settings soon, or raise `SF_LOGIN_RETRY_SECONDS`.
 
-A refusal of the application's own account, the one that `SF_USERNAME` and `SF_PASSWORD`, the JWT bearer key or the client credentials sign in as, is kept in the cache whatever `SF_STORAGE` says, under a fingerprint of those settings. Every session and every process that uses the store sees it, so a busy site tries a wrong password once per cool-down, not once per visitor. The store is `SF_CACHE_STORE`, or your default cache store. The default `memory` store belongs to each process, so use a `database` or `redis` store when servers and queue workers should wait together. Processes don't wait for each other's sign-in, though, so processes that call at the same moment may each try once. If the store isn't defined, keeps nothing, as `discard` does, or fails, the refusal is kept with the token instead, and the log says so once.
+A refusal of the application's own account, the one that `SF_USERNAME` and `SF_PASSWORD`, the JWT bearer key or the client credentials sign in as, is kept in the cache whatever `SF_STORAGE` says, under a fingerprint of those settings. Every session and every process that uses the store sees it, so a busy site tries a wrong password once per cool-down, not once per visitor. The store is `SF_CACHE_STORE`, or your default cache store. The default `memory` store belongs to each process, so use a `database` or `redis` store, set up as [Where tokens are kept](#where-tokens-are-kept) says, when servers and queue workers should wait together. Processes don't wait for each other's sign-in, though, so processes that call at the same moment may each try once. If the store isn't defined, keeps nothing, as `discard` does, or fails, the refusal is kept with the token instead, and the log says so once.
 
 A refusal of a person's own password, from [`authenticate_user`](#signing-in-as-each-person), is kept with their token, in their session.
 
@@ -338,8 +340,10 @@ You can also do each step yourself:
 // Renew the access token now.
 let token = laravel_salesforce::refresh().await?;
 
-// What is stored, without signing in.
+// Whether a token is stored, without signing in.
 let connected = laravel_salesforce::has_token().await?;
+
+// The token and the addresses it calls. A flow that signs in by itself signs in first when none is stored.
 let token = laravel_salesforce::token().await?;
 let instance = laravel_salesforce::instance_url().await?; // https://example.my.salesforce.com
 let base = laravel_salesforce::base_url().await?; // https://example.my.salesforce.com/services/data/v62.0
@@ -509,7 +513,7 @@ let objects = laravel_salesforce::describe_global().await?;
 
 ### Many records at once
 
-sObject Collections create, update, upsert or delete up to 200 records in one request. With `all_or_none`, nothing is saved unless everything is. Each record has a result of its own:
+sObject Collections create, update, upsert or delete up to 200 records in one request. With `all_or_none`, nothing is saved unless everything is. Each record has a result of its own. An upsert matches records by an external ID field, such as `External_Id__c`:
 
 ```rust,no_run
 use serde_json::json;
@@ -523,7 +527,7 @@ let results = contacts
 let ids: Vec<String> = results.iter().filter_map(|result| result.id.clone()).collect();
 
 contacts.update_many([json!({ "Id": ids[0], "Title": "Sales" })], false).await?;
-contacts.upsert_many("Email", [json!({ "Email": "jim@example.com", "LastName": "Halpert" })], false).await?;
+contacts.upsert_many("External_Id__c", [json!({ "External_Id__c": "C-1001", "LastName": "Halpert" })], false).await?;
 contacts.delete_many(&ids, false).await?;
 # Ok(())
 # }
@@ -680,34 +684,65 @@ pub async fn store() -> laravel::Result<Response> {
 
 ### More than one org
 
-The functions of this crate use the application's [`Salesforce`] client, which a handler can also ask for with `Inject<Salesforce>`. To work with another org, make a client of its own. With `TokenStorage::Memory` it keeps its token itself:
+The functions of this crate use the application's [`Salesforce`] client, which a handler can also ask for with `Inject<Salesforce>`. To work with another org, make a client of its own. With `TokenStorage::Memory` it keeps its token itself. Keep it in a [service](https://laravel.com/rust/docs/container), so that the whole application shares it and its token. The provider binds `Salesforce` already, so the second client needs a type of its own:
 
 ```rust,no_run
+use laravel::container::{Inject, singleton};
+use laravel::prelude::*;
 use laravel_salesforce::{AuthMethod, Salesforce, SalesforceConfig, TokenStorage};
+use serde_json::Value;
 
-# async fn example() -> laravel::Result<()> {
-let mut config = SalesforceConfig::default();
-config.auth_method = AuthMethod::UserPassword;
-config.consumer_key = Some("3MVG9...".to_owned());
-config.consumer_secret = Some("...".to_owned());
-config.login_url = "https://test.salesforce.com".to_owned();
-config.username = Some("integration@europe.example.com".to_owned());
-config.password = Some("...".to_owned());
-config.storage = TokenStorage::Memory;
+pub struct Europe(pub Salesforce);
 
-let europe = Salesforce::new(config);
-let accounts: Vec<serde_json::Value> = europe.query("SELECT Id, Name FROM Account").get().await?;
-# Ok(())
-# }
+#[singleton]
+async fn europe() -> laravel::Result<Europe> {
+    let mut config = SalesforceConfig::default();
+    config.auth_method = AuthMethod::UserPassword;
+    config.consumer_key = Some("3MVG9...".to_owned());
+    config.consumer_secret = Some("...".to_owned());
+    config.login_url = "https://test.salesforce.com".to_owned();
+    config.username = Some("integration@europe.example.com".to_owned());
+    config.password = Some("...".to_owned());
+    config.storage = TokenStorage::Memory;
+
+    Ok(Europe(Salesforce::new(config)))
+}
+
+pub async fn european_accounts(europe: Inject<Europe>) -> laravel::Result<Json<Vec<Value>>> {
+    let accounts = europe.0.query("SELECT Id, Name FROM Account").get().await?;
+
+    Ok(Json(accounts))
+}
+# fn main() {}
 ```
-
-Keep such a client in a [service](https://laravel.com/rust/docs/container), so that the whole application shares its token.
 
 ## Testing your application
 
 Your tests shouldn't call Salesforce. `laravel_salesforce::fake()` answers your application's requests from a fake org in memory for as long as you hold it: records are created, read, updated, upserted and deleted, simple queries run against them, and composite, batch and collection requests run their subrequests. The application counts as signed in, so the test needs no credentials.
 
-With a handler that stores a lead from an API route, and `SF_STORAGE=cache` so that API routes can call Salesforce, this test passes:
+Take a handler that stores a lead from an API route, routed with `route.post("/leads", store_lead)` in your application's `api` routes:
+
+```rust,no_run
+use laravel::prelude::*;
+use serde_json::json;
+
+#[laravel::input]
+pub struct NewLead {
+    company: String,
+    name: String,
+}
+
+pub async fn store_lead(request: Request) -> laravel::Result<Response> {
+    let lead: NewLead = request.parse()?;
+    let id = laravel_salesforce::sobject("Lead")
+        .create(json!({ "Company": lead.company, "LastName": lead.name }))
+        .await?;
+
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))).into_response())
+}
+```
+
+In production, an API route needs `SF_STORAGE=cache`, since it has no session. Under the fake it needs nothing, and this test passes:
 
 ```rust,ignore
 use laravel::testing::prelude::*;

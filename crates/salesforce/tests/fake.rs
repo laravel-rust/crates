@@ -3,7 +3,7 @@
 
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::client;
-use laravel::http::{Json, Method, Request, StatusCode};
+use laravel::http::{IntoResponse, Json, Method, Request, Response, StatusCode};
 use laravel::testing::prelude::*;
 use laravel_salesforce::{Error, SalesforceServiceProvider};
 use serde_json::{Value, json};
@@ -51,14 +51,14 @@ pub struct NewLead {
     name: String,
 }
 
-/// `POST /api/leads`: a new lead in Salesforce.
-pub async fn store_lead(request: Request) -> laravel::Result<(StatusCode, Json<Value>)> {
+/// `POST /api/leads`: a new lead in Salesforce, as the README's handler stores it.
+pub async fn store_lead(request: Request) -> laravel::Result<Response> {
     let lead: NewLead = request.parse()?;
     let id = laravel_salesforce::sobject("Lead")
         .create(json!({ "Company": lead.company, "LastName": lead.name }))
         .await?;
 
-    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))).into_response())
 }
 
 #[laravel::test(app = create)]
@@ -396,8 +396,9 @@ mod readme {
     use laravel::testing::prelude::*;
     use serde_json::json;
 
+    /// The default session storage: under the fake, an API route needs nothing more.
     fn create() -> Application {
-        super::cached()
+        super::create()
     }
 
     #[laravel::test(app = create)]

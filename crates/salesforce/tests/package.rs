@@ -24,8 +24,8 @@ const SECRET: &str = "consumer-secret-123";
 const LOGIN: &str = "https://login.salesforce.com";
 const INSTANCE: &str = "https://example.my.salesforce.com";
 const IDENTITY: &str = "https://login.salesforce.com/id/00Dx0000000BV7z/005x00000012Q9P";
-const FIRST: &str = "00Dx0000000BV7z!AQ0AQ.first";
-const SECOND: &str = "00Dx0000000BV7z!AQ0AQ.second";
+const FIRST: &str = "test-access-token-first";
+const SECOND: &str = "test-access-token-second";
 const REFRESH: &str = "test-refresh-token";
 
 // The answers Salesforce gives.
@@ -33,7 +33,7 @@ const REFRESH: &str = "test-refresh-token";
 fn token(access: &str, refresh: Option<&str>) -> FakeResponse {
     let mut token = json!({
         "access_token": access,
-        "signature": "CMJ4l+CCaPQiKjoOEwEig9H4wqhpuLSk4J2urAe+fVg=",
+        "signature": "test-signature-not-a-real-one",
         "scope": "api refresh_token",
         "instance_url": INSTANCE,
         "id": IDENTITY,
@@ -758,7 +758,11 @@ async fn the_jwt_flow_posts_an_assertion_signed_with_the_private_key() {
             "{expires} vs {now}"
         );
 
-        // With a version in the configuration, no version is looked up.
+        // With a version in the configuration, no version is looked up, and the token says the
+        // configured one.
+        http.assert_sent_count(2);
+        let token = laravel_salesforce::token().await.unwrap();
+        assert_eq!(token.api_version(), Some("61.0"));
         http.assert_sent_count(2);
     })
     .await;
