@@ -1,0 +1,49 @@
+[package]
+name = "laravel-dusk"
+version = "0.1.0"
+description = "Browser tests for Laravel Rust: serves your application on a real port, drives Chrome, and gives you Dusk's browser API, pages, components and assertions"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "dusk", "browser-testing", "chrome"]
+categories = ["web-programming", "development-tools::testing"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+base64 = "0.22"
+chromiumoxide = { version = "0.9.1", default-features = false }
+cookie = { version = "0.18", features = ["percent-encode"] }
+futures = "0.3"
+hex = "0.4"
+hmac = "0.13"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha1 = "0.11"
+thiserror = { workspace = true }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tungstenite = "0.28"
+url = "2"
+
+[features]
+# `truncate_database`, for tests that don't refresh the database.
+database = ["laravel-rust/database"]
+
+[dev-dependencies]
+# The tests sign users in, which needs a database for the users table.
+laravel-rust = { workspace = true, features = ["database-sqlite"] }
+
+[[test]]
+name = "truncation"
+path = "tests/truncation.rs"
+required-features = ["database"]
+
+[package.metadata.docs.rs]
+features = ["database", "laravel-rust/database-sqlite"]
+
+[lints]
+workspace = true
