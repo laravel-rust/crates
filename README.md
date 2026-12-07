@@ -24,6 +24,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-onesignal-channel`](crates/onesignal) | OneSignal notification channel: push to users, devices, segments and tags |
 | [`laravel-pail`](crates/pail) | Tail the application's logs in the terminal, live, with filters, whatever channel they are written to |
 | [`laravel-postgresql-enhanced`](crates/postgresql-enhanced) | PostgreSQL in migrations and queries: extensions, views and materialized views, functions, triggers, domains, index options, extra column types, zero-downtime migrations, full-text search and CTEs |
+| [`laravel-query-cte`](crates/query-cte) | Common table expressions (`WITH` and `WITH RECURSIVE`) for the query builder on SQLite, PostgreSQL, MySQL and MariaDB, in selects, inserts, updates and deletes |
 | [`laravel-rollbar`](crates/rollbar) | Rollbar error reporting: errors, panics, failed jobs and logged errors, with the person, the request, telemetry and deploy notifications |
 | [`laravel-salesforce`](crates/salesforce) | Salesforce's REST API: the web server, username-password, JWT bearer and client credentials sign-ins, SOQL and SOSL, records, composite and batch requests, with tokens kept encrypted |
 | [`laravel-scout-algolia`](crates/scout-algolia) | Algolia engine for Laravel Rust's search: models indexed and searched through Algolia, with filters, replicas for ordering, index settings kept in code and secured search keys |
