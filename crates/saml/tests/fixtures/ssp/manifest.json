@@ -1,0 +1,43 @@
+{
+  "ssp-both": {
+    "request_id": "_fixture_ssp_both_1796618267",
+    "issue_instant": "2026-12-07T04:37:47Z",
+    "acs": "http://localhost:8893/saml2/ssp-both/acs"
+  },
+  "ssp-assertion": {
+    "request_id": "_fixture_ssp_assertion_1796618267",
+    "issue_instant": "2026-12-07T04:37:47Z",
+    "acs": "http://localhost:8893/saml2/ssp-assertion/acs"
+  },
+  "ssp-encrypted": {
+    "request_id": "_fixture_ssp_encrypted_1796618267",
+    "issue_instant": "2026-12-07T04:37:47Z",
+    "acs": "http://localhost:8893/saml2/ssp-encrypted/acs"
+  },
+  "ssp-cbc": {
+    "request_id": "_fixture_ssp_cbc_1796618267",
+    "issue_instant": "2026-12-07T04:37:47Z",
+    "acs": "http://localhost:8893/saml2/ssp-cbc/acs"
+  },
+  "ssp-unsigned": {
+    "request_id": "_fixture_ssp_unsigned_1796618267",
+    "issue_instant": "2026-12-07T04:37:47Z",
+    "acs": "http://localhost:8893/saml2/ssp-unsigned/acs"
+  },
+  "ssp-sha1": {
+    "request_id": "_fixture_ssp_sha1_1796618267",
+    "issue_instant": "2026-12-07T04:37:47Z",
+    "acs": "http://localhost:8893/saml2/ssp-sha1/acs"
+  },
+  "ssp-both-unsolicited": {
+    "request_id": null,
+    "issue_instant": "2026-12-07T04:37:47Z"
+  },
+  "ssp-both-logout-request": {
+    "issue_instant": "2026-12-07T04:37:47Z"
+  },
+  "ssp-assertion-logout-response": {
+    "request_id": "_fixture_logout_1796618267",
+    "issue_instant": "2026-12-07T04:37:47Z"
+  }
+}

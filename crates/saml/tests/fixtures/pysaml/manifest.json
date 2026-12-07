@@ -1,0 +1,17 @@
+{
+  "fx-py-both": {
+    "request_id": "_fixture_fx_py_both_1796618642",
+    "issue_instant": "2026-12-07T04:44:02Z"
+  },
+  "fx-py-3des": {
+    "request_id": "_fixture_fx_py_3des_1796618642",
+    "issue_instant": "2026-12-07T04:44:02Z"
+  },
+  "fx-py-gcm": {
+    "request_id": "_fixture_fx_py_gcm_1796618642",
+    "issue_instant": "2026-12-07T04:44:02Z"
+  },
+  "fx-py-both-logout-request": {
+    "issue_instant": "2026-12-07T04:44:02Z"
+  }
+}

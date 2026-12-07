@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" entityID="http://127.0.0.1:8899/simplesaml/idp">
+  <md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol" errorURL="http://127.0.0.1:8899/simplesaml/module.php/core/error/ERRORURL_CODE?ts=ERRORURL_TS&amp;rp=ERRORURL_RP&amp;tid=ERRORURL_TID&amp;ctx=ERRORURL_CTX">
+    <md:KeyDescriptor use="signing">
+      <ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
+        <ds:X509Data>
+          <ds:X509Certificate>MIIDWzCCAkOgAwIBAgIUd/ua0AJmMNj6Nkw35y5Cr7ePvQYwDQYJKoZIhvcNAQELBQAwPTEeMBwGA1UEAwwVbGFyYXZlbC1zYW1sIHRlc3QgaWRwMRswGQYDVQQKDBJsYXJhdmVsLXNhbWwgdGVzdHMwHhcNMjYxMjA3MDQyMTM4WhcNNDYxMjAyMDQyMTM4WjA9MR4wHAYDVQQDDBVsYXJhdmVsLXNhbWwgdGVzdCBpZHAxGzAZBgNVBAoMEmxhcmF2ZWwtc2FtbCB0ZXN0czCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALGoxRHUs7KP91saEZfVBSG25N19IlmCCaiOv9NEai/fccqCFNVjiRutu1tYgxSzLeuia2eqaTTxdeBsA8Pc2IITq5YxPX1sYSksSSkjbgsKi6wSvMLtpx9tog4ByLLIlK+QXZNB0fwa/ngw5ZQtdmDvI2RW0e9HGMXeJJVP+LHcBq8sRhA+5sgK9xrsuKg1H8qaO8yNllwpZ5FSpjHhkG/FMBEtp8NEakIaG+wUkDaSUmVCWgWzgCaoKbkoHxVigDBBXUp2jDwwS7HDyGF1df+1iN0fGYu3y3NhaEEBhLjmiBdYgEK1dom13XtqDrFUeUf7g2mw08mjXWI23y+YzXECAwEAAaNTMFEwHQYDVR0OBBYEFMijGSOEvvaRerfZYm0HBg9D4rgOMB8GA1UdIwQYMBaAFMijGSOEvvaRerfZYm0HBg9D4rgOMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAJbkyW/m/iPvKEcdFDYxI6IbBAOEjFjqcj7BUUqMB5Pdl+XuGPUvQKajr+FhY+gEzmNaIdUq7YGt+On1jKy8byZGqpgixQeCaPvOVo/feC6kpe/Mc6sx0XhDB1ypCVjP4EDC5GxMKCl//DiZuHd7CuX7EsIWZyEBDvbJvufXzWv+Ib4FXiON0YZidmjzVO4umVIPlmuVY9DkiyV69AlwIkuaULjS7rKEZP1y/Wa4/VGnNOFiKMo91PrmUYKFmLEeZLA8GkUQZdJl73/pW1g0AA8NfBHcDf11/8BA0JbiXMjrloxk3kwVFQoYytnybznvEFbUx1DIPzHfVdnubyLoUzM=</ds:X509Certificate>
+        </ds:X509Data>
+      </ds:KeyInfo>
+    </md:KeyDescriptor>
+    <md:KeyDescriptor use="encryption">
+      <ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
+        <ds:X509Data>
+          <ds:X509Certificate>MIIDWzCCAkOgAwIBAgIUd/ua0AJmMNj6Nkw35y5Cr7ePvQYwDQYJKoZIhvcNAQELBQAwPTEeMBwGA1UEAwwVbGFyYXZlbC1zYW1sIHRlc3QgaWRwMRswGQYDVQQKDBJsYXJhdmVsLXNhbWwgdGVzdHMwHhcNMjYxMjA3MDQyMTM4WhcNNDYxMjAyMDQyMTM4WjA9MR4wHAYDVQQDDBVsYXJhdmVsLXNhbWwgdGVzdCBpZHAxGzAZBgNVBAoMEmxhcmF2ZWwtc2FtbCB0ZXN0czCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALGoxRHUs7KP91saEZfVBSG25N19IlmCCaiOv9NEai/fccqCFNVjiRutu1tYgxSzLeuia2eqaTTxdeBsA8Pc2IITq5YxPX1sYSksSSkjbgsKi6wSvMLtpx9tog4ByLLIlK+QXZNB0fwa/ngw5ZQtdmDvI2RW0e9HGMXeJJVP+LHcBq8sRhA+5sgK9xrsuKg1H8qaO8yNllwpZ5FSpjHhkG/FMBEtp8NEakIaG+wUkDaSUmVCWgWzgCaoKbkoHxVigDBBXUp2jDwwS7HDyGF1df+1iN0fGYu3y3NhaEEBhLjmiBdYgEK1dom13XtqDrFUeUf7g2mw08mjXWI23y+YzXECAwEAAaNTMFEwHQYDVR0OBBYEFMijGSOEvvaRerfZYm0HBg9D4rgOMB8GA1UdIwQYMBaAFMijGSOEvvaRerfZYm0HBg9D4rgOMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAJbkyW/m/iPvKEcdFDYxI6IbBAOEjFjqcj7BUUqMB5Pdl+XuGPUvQKajr+FhY+gEzmNaIdUq7YGt+On1jKy8byZGqpgixQeCaPvOVo/feC6kpe/Mc6sx0XhDB1ypCVjP4EDC5GxMKCl//DiZuHd7CuX7EsIWZyEBDvbJvufXzWv+Ib4FXiON0YZidmjzVO4umVIPlmuVY9DkiyV69AlwIkuaULjS7rKEZP1y/Wa4/VGnNOFiKMo91PrmUYKFmLEeZLA8GkUQZdJl73/pW1g0AA8NfBHcDf11/8BA0JbiXMjrloxk3kwVFQoYytnybznvEFbUx1DIPzHfVdnubyLoUzM=</ds:X509Certificate>
+        </ds:X509Data>
+      </ds:KeyInfo>
+    </md:KeyDescriptor>
+    <md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="http://127.0.0.1:8899/simplesaml/module.php/saml/idp/singleLogout"/>
+    <md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="http://127.0.0.1:8899/simplesaml/module.php/saml/idp/singleLogout"/>
+    <md:NameIDFormat>urn:oasis:names:tc:SAML:2.0:nameid-format:transient</md:NameIDFormat>
+    <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="http://127.0.0.1:8899/simplesaml/module.php/saml/idp/singleSignOnService"/>
+    <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="http://127.0.0.1:8899/simplesaml/module.php/saml/idp/singleSignOnService"/>
+  </md:IDPSSODescriptor>
+  <md:ContactPerson contactType="technical">
+    <md:GivenName>Administrator</md:GivenName>
+    <md:EmailAddress>mailto:ops@example.test</md:EmailAddress>
+  </md:ContactPerson>
+</md:EntityDescriptor>

@@ -1,0 +1,12 @@
+<?before the root?>
+<!-- before -->
+<r:root xmlns="urn:default" xmlns:a="urn:a" xmlns:r="urn:r" xmlns:unused="urn:unused" b="2" xml:lang="en" a:y="3" a:z="1">
+  <child attr="  spaced tab newline &#x9;&#xA;&#xD; &lt;>&amp;&quot;'">text &lt;&gt;&amp;"' &#xD; écdata &lt;&amp;&gt;</child>
+  <a:inner xmlns="" xml:space="preserve"><plain></plain><r:again xmlns:r="urn:r2"></r:again></a:inner>
+  <empty></empty>
+  <selfclosed></selfclosed>
+  <deep xmlns:c="urn:c"><c:x attr="u" a:attr="w" c:attr="v"><!-- inner --><?pi inner?></c:x><n:y xmlns:m="urn:m" xmlns:n="urn:n"></n:y></deep>
+  <same><again xmlns="urn:other"><back xmlns="urn:default"></back></again></same>
+</r:root>
+<!-- after -->
+<?after the root?>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?before the root?>
+<!-- before -->
+<r:root xmlns:r="urn:r" xmlns="urn:default" xmlns:unused="urn:unused" xmlns:a="urn:a" a:z="1" b="2" a:y="3" xml:lang="en">
+  <child attr="  spaced	tab
+newline &#9;&#10;&#13; &lt;&gt;&amp;&quot;'" xmlns:a="urn:a">text &lt;&gt;&amp;"' &#13; &#xE9;<![CDATA[cdata <&>]]></child>
+  <a:inner xmlns="" xml:space="preserve"><plain/><r:again xmlns:r="urn:r2"/></a:inner>
+  <empty></empty>
+  <selfclosed />
+  <deep xmlns:c="urn:c"><c:x c:attr="v" a:attr="w" attr="u"><!-- inner --><?pi inner?></c:x><n:y xmlns:n="urn:n" xmlns:m="urn:m"/></deep>
+  <same xmlns="urn:default"><again xmlns="urn:other"><back xmlns="urn:default"/></again></same>
+</r:root>
+<!-- after -->
+<?after the root?>
