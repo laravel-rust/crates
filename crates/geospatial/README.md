@@ -69,6 +69,12 @@ cargo add laravel-geospatial --features database-postgres
 
 The features are `database-postgres`, and `database-mysql` for MySQL and MariaDB, and each enables the same feature on `laravel-rust`. The crate reads a PostgreSQL or MySQL geometry column from the database's own row, which only exists with the database's feature, so without it reading a geometry fails with an error that names the feature to add. SQLite needs no feature.
 
+Some examples below also use `serde`, with its `derive` feature, and `serde_json`. Add them if your application doesn't have them yet:
+
+```shell
+cargo add serde serde_json --features serde/derive
+```
+
 Register the provider in `src/app.rs`:
 
 ```rust,no_run
@@ -168,6 +174,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.polygon("area").srid(Srid::WGS84).nullable();
             table.geometry("anything").nullable();
             table.geography("route").subtype(GeometryType::LineString).nullable();
+            table.double("longitude").nullable();
+            table.double("latitude").nullable();
             table.timestamps();
         })
         .await
@@ -209,6 +217,8 @@ tx.spatial()
     .await?;
 # Ok(()) }
 ```
+
+The database converts the values the column already holds, as far as it can: PostGIS makes a multipolygon of each polygon, while MySQL and MariaDB refuse the change as long as the column holds a polygon.
 
 The framework writes each statement and the crate then puts each column's type where the framework wrote `geometry`. `to_sql()` returns the statements without running them. On SQLite, which has no spatial types, a spatial column is the framework's `geometry` column whatever its subtype and SRID, and a spatial index fails the migration.
 
@@ -496,6 +506,7 @@ use laravel_geospatial::{Point, Srid};
 let here = Point::new(51.5074, -0.1278).with_srid(Srid::WGS84);
 
 let places: Vec<(Place, f64)> = Place::query()
+    .filter(Place::location.is_not_null())
     .order_by_distance_sphere(Place::location, here, "asc")
     .with_distance_sphere(Place::location, here)
     .limit(10)
@@ -509,6 +520,8 @@ let middle: Option<(Place, Point)> = Place::query()
     .await?;
 # Ok(()) }
 ```
+
+A place without a location has no distance, which a pair can't hold, so leave such rows out, as `is_not_null()` does here. Otherwise the query fails with an error that says so. `where_srid` leaves out the places without an area too, since their SRID is NULL.
 
 The pairs come without the relations that `with` loads. Load them on the models afterwards.
 

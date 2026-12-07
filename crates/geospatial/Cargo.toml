@@ -1,6 +1,6 @@
 [package]
 name = "laravel-geospatial"
-version = "0.1.0"
+version = "0.1.1"
 description = "Spatial columns and queries for Laravel Rust models on PostgreSQL with PostGIS, MySQL and MariaDB: geometry types with WKT, WKB and GeoJSON, distance and relation filters, and geometry and geography columns in migrations"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "spatial", "postgis", "geojson"]

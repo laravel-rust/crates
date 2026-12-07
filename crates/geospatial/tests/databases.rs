@@ -73,6 +73,7 @@ on_every_database!(
     filters_and_orders_by_distance,
     relations_filter_rows,
     values_come_with_models_and_rows,
+    pairs_leave_out_rows_without_a_value,
     columns_and_sql_operands,
     geography_columns_take_geometry_functions,
     migrations_write_typed_columns_and_indexes,
@@ -730,6 +731,39 @@ async fn values_come_with_models_and_rows(backend: Backend) -> laravel::Result<(
         .await?
         .expect("a row");
     assert_eq!(zero, 0.0);
+    Ok(())
+}
+
+async fn pairs_leave_out_rows_without_a_value(backend: Backend) -> laravel::Result<()> {
+    if backend == Backend::Sqlite {
+        return Ok(());
+    }
+    Place::create()
+        .name("located")
+        .point(wgs84(1.0, 1.0))
+        .await?;
+    Place::create().name("nowhere").await?;
+    let here = wgs84(0.0, 0.0);
+
+    // A NULL point has no distance, which the error says, instead of a decoding error.
+    let error = Place::query()
+        .order_by(Place::id.asc())
+        .with_distance_sphere(Place::point, here)
+        .get()
+        .await
+        .expect_err("a place without a point has no distance");
+    assert!(
+        error.to_string().contains("its geometry column is NULL"),
+        "{error}"
+    );
+
+    let pairs = Place::query()
+        .filter(Place::point.is_not_null())
+        .with_distance_sphere(Place::point, here)
+        .get()
+        .await?;
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(pairs[0].0.name, "located");
     Ok(())
 }
 

@@ -2,6 +2,15 @@
 
 All notable changes to `laravel-geospatial` are documented here.
 
+## 0.1.1
+
+Fixes from installing 0.1.0 from crates.io into a new application and running every README example on PostgreSQL with PostGIS, MySQL and MariaDB:
+
+- A model query's `with_distance`, `with_distance_sphere` or `with_centroid` on a row whose geometry column is NULL now fails with an error that says so and how to leave such rows out, instead of a decoding error that suggested an `Option` the pairs can't have. The README's example of these pairs leaves out the places without a location, which made it fail before.
+- The README says that some examples use `serde`, with its `derive` feature, and `serde_json`, with the `cargo add` command for them.
+- The README's migration has the `longitude` and `latitude` columns that its SQL example reads.
+- The README says what `.change()` does with the values a column holds: PostGIS makes multipolygons of polygons, while MySQL and MariaDB refuse the change.
+
 ## 0.1.0
 
 First release, the counterpart of [matanyadaev/laravel-eloquent-spatial](https://github.com/MatanYadaev/laravel-eloquent-spatial) 4.8 for PHP:

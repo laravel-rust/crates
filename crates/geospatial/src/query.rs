@@ -768,7 +768,8 @@ fn centroid(column: &Operand, driver: Driver) -> Result<String, Error> {
 /// A model in Laravel Rust has no field for a value it doesn't store, so the query reads the
 /// model's columns and the value, and [`WithValue::get`] returns `(model, value)` pairs.
 /// Call these last, after the conditions and orders. The pairs come without the relations that
-/// `with` would load; load them afterwards with `load`.
+/// `with` would load; load them afterwards with `load`. A row whose geometry column is NULL has
+/// no value, and reading it fails, so leave such rows out.
 ///
 /// ```no_run
 /// # use laravel::model::model;
@@ -781,6 +782,7 @@ fn centroid(column: &Operand, driver: Driver) -> Result<String, Error> {
 /// let here = Point::new(51.5032973, -0.1217424).with_srid(Srid::WGS84);
 ///
 /// let places: Vec<(Place, f64)> = Place::query()
+///     .filter(Place::location.is_not_null())
 ///     .order_by_distance_sphere(Place::location, here, "asc")
 ///     .with_distance_sphere(Place::location, here)
 ///     .get()
@@ -910,9 +912,13 @@ impl<M, V> WithValue<M, V> {
 impl<M: Model, V: Decode + Send + 'static> WithValue<M, V> {
     /// Runs the query and returns every model with its value.
     ///
+    /// A row whose geometry column is NULL has no value, so leave such rows out, such as with
+    /// `.filter(Place::location.is_not_null())`.
+    ///
     /// # Errors
     ///
-    /// Returns an error when the query fails, such as on SQLite, or a row can't be read.
+    /// Returns an error when the query fails, such as on SQLite, a row can't be read, or a row's
+    /// geometry column is NULL.
     #[track_caller]
     pub fn get(&self) -> impl Future<Output = laravel::Result<Vec<(M, V)>>> + Send + use<M, V> {
         let rows = self.query.get::<Pair<M, V>>();
@@ -929,7 +935,8 @@ impl<M: Model, V: Decode + Send + 'static> WithValue<M, V> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the query fails, or the row can't be read.
+    /// Returns an error when the query fails, the row can't be read, or its geometry column is
+    /// NULL.
     #[track_caller]
     pub fn first(
         &self,
@@ -961,7 +968,15 @@ impl<M: Model, V: Decode> FromRow for Pair<M, V> {
         let last = row.len().checked_sub(1).ok_or_else(|| {
             laravel::Error::msg("a model's row with a spatial value has no columns")
         })?;
-        Ok(Self(M::from_row(row)?, row.try_get::<V>(last)?))
+        // A NULL geometry has no distance or centroid, which the pair can't hold.
+        let value = row.try_get::<Option<V>>(last)?.ok_or_else(|| {
+            laravel::Error::msg(
+                "laravel-geospatial: a row has no distance or centroid, because its geometry \
+                 column is NULL: leave such rows out first, such as with \
+                 `.filter(Place::location.is_not_null())`",
+            )
+        })?;
+        Ok(Self(M::from_row(row)?, value))
     }
 
     fn __read_from(&mut self, connection: &Arc<str>) {
