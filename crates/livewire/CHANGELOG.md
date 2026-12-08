@@ -2,7 +2,9 @@
 
 All notable changes to `laravel-livewire` are documented here.
 
-## Unreleased
+## 0.3.0
+
+This release is 0.3.0 rather than 0.2.1 because a few of its fixes change behaviour that an application on 0.2.0 may rely on: `validate` without rules fails, a form struct's rules see the form's own fields, an unsaved model no longer travels in a property, and a view with more than one root element fails in debug mode. `laravel-livewire-macros` is 0.3.0 too, and this crate asks for exactly that version, because the code the macros write calls functions that are new in this release. An application on 0.2.0 keeps the 0.2.0 macros.
 
 Fixed, where PHP Livewire 3.8.13's own unit tests found the crate doing otherwise:
 

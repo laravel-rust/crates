@@ -1,6 +1,6 @@
 [package]
 name = "laravel-livewire"
-version = "0.2.0"
+version = "0.3.0"
 description = "Livewire for Laravel Rust: full-stack components whose state lives on the server, kept in step with the browser by the official livewire.js"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "livewire", "components", "frontend"]
@@ -14,7 +14,7 @@ include = ["/src/", "/dist/", "/resources/", "/tests/", "/README.md", "/LICENSE.
 
 [dependencies]
 laravel-rust = { workspace = true, features = ["minijinja"] }
-laravel-livewire-macros = { path = "../livewire-macros", version = "0.2.0" }
+laravel-livewire-macros = { path = "../livewire-macros", version = "=0.3.0" }
 # For the application's route table, which the framework keeps for its own crates (src/internals.rs).
 laravel_core = { package = "laravel-rust-core", version = "0.2", default-features = false }
 hex = "0.4"

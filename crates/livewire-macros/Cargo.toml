@@ -1,6 +1,6 @@
 [package]
 name = "laravel-livewire-macros"
-version = "0.2.0"
+version = "0.3.0"
 description = "Procedural macros of laravel-livewire: #[derive(Component)], #[component] and #[derive(Wireable)] for Livewire components in Laravel Rust"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "livewire", "macros"]
