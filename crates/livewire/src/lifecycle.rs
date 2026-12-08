@@ -24,14 +24,8 @@ pub(crate) type Children = IndexMap<String, (String, String)>;
 /// signs.
 pub(crate) type Mounts = IndexMap<String, String>;
 
-/// The most children a parent no longer renders whose mount parameters its snapshot still
-/// remembers: those it stopped rendering last, since a snapshot lists its mounts in the order of
-/// the last render, then of leaving it.
-const MAX_CARRIED_MOUNTS: usize = 100;
-
 /// What a parent's last render left: the children the browser still has, which the browser may
-/// change, and the digests of the parameters its children were mounted with, which it can't.
-/// The digests include those of children the parent has stopped rendering.
+/// change, and the digests of the parameters those children were mounted with, which it can't.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Previous {
     pub children: Children,
@@ -401,10 +395,11 @@ fn mount_text(name: &str, props: &Map<String, Value>) -> String {
 /// Puts each child where its marker is: a child the parent's last render left in the browser
 /// stays there as an empty element with its ID, and a new one is mounted.
 ///
-/// A child that the parent mounted before, but that the browser no longer has or that the parent
-/// stopped rendering for a while, mounts again only with the parameters it first had: the
-/// browser may drop a child from the snapshot's `children`, which it doesn't sign, and
-/// parameters can come from state the browser changes.
+/// A child of the parent's last render that the browser no longer has mounts again only with the
+/// parameters it had: the browser may drop a child from the snapshot's `children`, which it
+/// doesn't sign, and parameters can come from state the browser changes. A child that the parent
+/// itself stopped rendering is forgotten, and mounts afresh when the parent renders it again, as
+/// in PHP.
 pub(crate) fn resolve_children<'a>(
     mut html: String,
     pending: Vec<PendingChild>,
@@ -459,7 +454,7 @@ pub(crate) fn resolve_children<'a>(
                         return Err(refused(
                             419,
                             format!(
-                                "the child under the key `{raw}` would mount again with other parameters: a key keeps the parameters it first mounted with, so give the child a key that changes with them"
+                                "the child under the key `{raw}` would mount again with other parameters, though its parent never stopped rendering it"
                             ),
                         ));
                     }
@@ -492,16 +487,6 @@ pub(crate) fn resolve_children<'a>(
             };
             html = html.replacen(&child.marker, &replacement, 1);
         }
-        // A child this render left out keeps the parameters it mounted with, so that showing it
-        // again mounts it with the same ones, whatever the browser changed meanwhile...
-        let carried: Vec<(String, String)> = previous
-            .mounts
-            .iter()
-            .filter(|(key, _)| !mounts.contains_key(*key))
-            .take(MAX_CARRIED_MOUNTS)
-            .map(|(key, digest)| (key.clone(), digest.clone()))
-            .collect();
-        mounts.extend(carried);
         Ok((html, children, mounts))
     })
 }

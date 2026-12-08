@@ -586,24 +586,30 @@ impl Mounter {
     }
 }
 
+// The review's R2-MD. A child that its parent stopped rendering mounts afresh when the parent
+// renders it again, with what the parent's state gives it then, as in PHP: remembering the
+// parameters of hidden children instead broke panels under a fixed key that a parent hides,
+// points at another record and shows again. So `mount` can run with a parameter the browser
+// chose; what stands between it and the child is the child's own `authorize`, which the README
+// says, and which this test holds the crate to.
 #[laravel::test(app = round2_app)]
-async fn r2_a_child_remounts_with_browser_chosen_props_after_a_toggle(app: Application) {
+async fn a_child_shown_again_mounts_afresh_and_its_authorize_still_decides(app: Application) {
     let mut picker = Livewire::test::<Picker>(&app).await;
     picker.assert_ok();
-    // Hide the child: the parent's next snapshot no longer has its digest...
+    // Hide the child, then show it again as it was: it mounts again, and is allowed.
     picker.set("show", false).await.assert_ok();
-    // ...then show it again with another parameter: it mounts fresh with it.
+    picker.set("show", true).await.assert_ok();
+    assert_eq!(*MOUNTED_WITH.lock().unwrap(), [1, 1]);
+
+    // Hide it, point the parent at a note the visitor may not see, and show it: the child's
+    // `mount` runs with it, and its `authorize` refuses the request before anything renders.
+    picker.set("show", false).await.assert_ok();
     let mut updates = serde_json::Map::new();
     updates.insert("selected".to_owned(), json!(777));
     updates.insert("show".to_owned(), json!(true));
     picker.update(updates, Vec::new()).await;
-    let mounted = MOUNTED_WITH.lock().unwrap().clone();
-    assert!(
-        !mounted.contains(&777),
-        "R2-MD: the child's mount ran with note = 777 chosen by the browser (mounts {mounted:?}), \
-         before its authorize answered {}",
-        picker.response().unwrap().status()
-    );
+    assert_eq!(*MOUNTED_WITH.lock().unwrap(), [1, 1, 777]);
+    assert_eq!(picker.response().unwrap().status(), 403);
 }
 
 // ---------------------------------------------------------------------------------------------

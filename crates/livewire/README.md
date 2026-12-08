@@ -861,9 +861,9 @@ A component's view can render other components. In a loop, give each child a `ke
 
 A child mounts once, with the parameters it is given then. When the parent renders again, the children it had keep their state and their HTML, and children with new keys mount. Two children of one parent can't have the same key, and a key is at most 255 bytes. Components nest at most 64 levels deep, and one request mounts at most `LIVEWIRE_MAX_MOUNTS` of them.
 
-A key stands for the parameters its child first mounted with. A child that comes back, because the parent hid it for a while or because the browser lost it, mounts again under its key only with those parameters, and a request that would give it others gets a `419`: the page could otherwise change the parent's state while the child is away, and bring it back with what it likes. So put what changes into the key, as `key=item.id` does above. A panel that edits one of several posts is `livewire("edit-post", key="post-" ~ post_id, post=post_id)`, not a fixed `key="editor"`. A parent remembers the parameters of the last hundred children it stopped rendering.
+A child that the parent stops rendering is gone, and when the parent renders it again it mounts afresh with the parameters it is given then, as in PHP: a panel under a fixed `key="editor"` that the parent hides, points at another post and shows again edits that post. While the parent keeps rendering a child, the child keeps what it mounted with, so a child that should follow the parent's state needs a key that changes with it, as `key=item.id` does above. If the browser claims to have lost such a child, the child mounts again only with the parameters it had, and a request that would give it others gets a `419`.
 
-A child with a new key mounts with whatever the parent's state gives it, and the page can change that state. So a child's `mount` may run with parameters the browser chose, and its `authorize` only runs after it, on what `mount` loaded: keep `mount` free of side effects, and check the parameters in the child's own `authorize`.
+Parameters come from the parent's state, and the page can change that state. So a child's `mount` may run with parameters the browser chose, and its `authorize` only runs after it, on what `mount` loaded: treat `mount`'s parameters as input, keep `mount` free of side effects, and check what it loaded in the child's own `authorize`.
 
 A child talks to its parent with events, or calls its actions with `$parent`:
 
@@ -1268,7 +1268,7 @@ The page sends a component's state back with every request, and anyone can chang
 - Values and parameters are read with serde into the types you declared. Values nest at most 32 levels deep.
 - The update endpoint is in the `web` group, so it checks the session's CSRF token. Its body, the number of components, changes, calls and model keys in it, and the models it reads in all are limited, and each component may come once. Nothing limits how often a browser sends updates: add `Throttle` [to the endpoint](#changing-the-configuration-in-code).
 - A redirect goes to a path or an `http` or `https` URL only. Components nest at most 64 levels deep, and one request mounts at most `LIVEWIRE_MAX_MOUNTS` of them.
-- A child component mounts again under its key only with the parameters it first had. A child with a new key mounts with what the parent's state gives it, before its own `authorize` runs: see [nested components](#nested-components).
+- A child component mounts with what its parent's state gives it, before its own `authorize` runs, and the page can change that state: keep `mount` free of side effects, and see [nested components](#nested-components). A child that its parent still renders can't be made to mount again with other parameters.
 - State from a deployment with another `APP_URL` or `APP_KEY`, such as staging, or from another release, is refused. State that names another host than the request's is refused too, but a client chooses its own `Host` header, so give each deployment its own `APP_URL` or key.
 
 Component state can't keep a single-use rule on its own: the page can send the same state again, in another request, as often as it likes until it expires. A redeemed coupon or a one-time payment needs a record in the database that the action checks and changes in one step.
@@ -1279,7 +1279,7 @@ Component state can't keep a single-use rule on its own: the page can send the s
 | `403` | `authorize` returned `false`, or a persistent middleware refused with it |
 | `404` | The page calls something that isn't an action, sends an event the component doesn't listen to, changes a property that doesn't exist, or sends state that names another host |
 | `413` | The request is larger than the limits allow, or reads more models than `LIVEWIRE_MAX_MODEL_LOOKUPS` |
-| `419` | The state was changed, expired, belongs to another session, release or deployment, names no component, or would mount a child again with other parameters; the page changes a locked property or a model, or makes one; the page's route is gone; or the CSRF token is missing |
+| `419` | The state was changed, expired, belongs to another session, release or deployment, names no component, or would mount a child that its parent still renders again with other parameters; the page changes a locked property or a model, or makes one; the page's route is gone; or the CSRF token is missing |
 | `500` | Components nest more than 64 levels deep, or the request mounts more than `LIVEWIRE_MAX_MOUNTS` of them |
 
 ### The JavaScript
@@ -1388,7 +1388,6 @@ Some things work differently:
 - The state's signature is not PHP Livewire's, so pages of a PHP application can't talk to a Rust one. The state also belongs to its session and expires, which PHP's doesn't.
 - `authorize` runs before `boot` and `hydrate` on a request from the page. Persistent middleware is a type without fields, and runs without the page's route parameters, where PHP runs the route's own middleware with its parameters.
 - A model inside another type needs `ModelKey`, where PHP keeps any model by its key. A type that holds a model as it is doesn't compile.
-- A child that its parent hid for a while mounts again under its key only with the parameters it first had, where PHP mounts it with the new ones: put what changes into the key.
 - Within one request, a model that several properties or arguments name is read once, until a component's own code runs.
 
 Not carried over yet: file uploads, pagination, `#[Url]`, lazy components, `wire:poll`, streaming, `#[Reactive]` and `#[Modelable]`, `Form` classes beyond structs with rules, and Blade's `@script`, `@assets` and `@persist`.

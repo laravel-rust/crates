@@ -15,7 +15,7 @@ All notable changes to `laravel-livewire` are documented here.
 - Nested components that keep their state by key, full-page components with a layout and a title, `wire:navigate`, redirects and flash messages.
 - `livewire()`, `livewire_styles()` and `livewire_scripts()` in templates, and a middleware that mounts components in ordinary views and adds Livewire's script and styles to the pages that need them.
 - The `authorize` hook for each component's own rules, which runs before any other hook on an update and sees the methods that the request's events run, the `exception` hook, and limits on the size and contents of update requests: the body, the components, changes, calls and model keys in it, the models it reads in all, each component once, values at most 32 levels deep, components nested at most 64 levels deep, and at most `LIVEWIRE_MAX_MOUNTS` components mounted by one request.
-- Redirects only to paths and http(s) URLs, child keys kept in an alphabet that livewire.js can't misread, and a child that the browser dropped or the parent hid mounting again only with the parameters it first had.
+- Redirects only to paths and http(s) URLs, child keys kept in an alphabet that livewire.js can't misread, and a child that the browser dropped while its parent still renders it mounting again only with the parameters it had.
 - `Livewire::test` for testing components the way livewire.js uses them, with assertions for state, HTML, errors, events, redirects and statuses.
 - The `make:livewire` command.
 - `LivewireServiceProvider` and `LivewireConfig`, from the `LIVEWIRE_*` variables.
