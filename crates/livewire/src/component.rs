@@ -1003,10 +1003,16 @@ pub trait Component: Properties {
 
     /// Checks every `#[validate(..)]` rule. When one fails, the error bag holds the messages and
     /// the error stops the action, with `?`, without failing the request.
+    ///
+    /// # Errors
+    ///
+    /// Fails with a validation error when a rule fails, and with an error of its own, which
+    /// fails the request, when no property has `#[validate]`: there is nothing to check.
     #[track_caller]
     fn validate(&self) -> BoxFuture<'_, laravel::Result<()>> {
         let frame = Frame::expect("validate()");
         Box::pin(async move {
+            no_rules::<Self>()?;
             match self.validate_properties().await {
                 Ok(()) => {
                     frame.state().errors = ErrorBag::new();
@@ -1021,11 +1027,17 @@ pub trait Component: Properties {
     /// Checks the rules of one field, such as `form.email`, keeping the other fields' errors.
     /// Only the rules of the field's property run, and they see every property's value. A `*`
     /// stands for any one segment, so `items.*.name` checks the name of every item.
+    ///
+    /// # Errors
+    ///
+    /// Fails with a validation error when a rule fails, and with an error of its own, which
+    /// fails the request, when no property of the component has `#[validate]`.
     #[track_caller]
     fn validate_only<'a>(&'a self, field: &'a str) -> BoxFuture<'a, laravel::Result<()>> {
         let frame = Frame::expect("validate_only()");
         let field = wire_path(Self::__fields(), field);
         Box::pin(async move {
+            no_rules::<Self>()?;
             let field: &str = &field;
             let property = field.split('.').next().unwrap_or(field);
             crate::lifecycle::only_matching(&frame, field, self.validate_property(property).await)
@@ -1097,6 +1109,18 @@ pub trait Component: Properties {
             .computed
             .remove(name);
     }
+}
+
+/// Refuses to validate a component that has no rules at all, as Livewire's
+/// `MissingRulesException` does: a call to `validate` there checks nothing, which is a mistake.
+fn no_rules<C: Component>() -> laravel::Result<()> {
+    if C::properties().iter().any(|property| property.validated) {
+        return Ok(());
+    }
+    Err(laravel::Error::msg(format!(
+        "`{}` has no rules to validate: give the properties to check `#[validate(..)]`",
+        C::name()
+    )))
 }
 
 fn dispatch(frame: Arc<Frame>, event: String) -> Dispatch {

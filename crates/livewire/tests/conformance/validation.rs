@@ -368,7 +368,6 @@ impl WithoutRules {
 
 /// PHP throws `MissingRulesException` when `validate()` finds no rules at all.
 #[laravel::test(app = app)]
-#[ignore = "LW-3: validate() without any rules succeeds"]
 async fn test_validate_without_rules_property_and_no_args_throws_exception(app: Application) {
     let mut component = Livewire::test::<WithoutRules>(&app).await;
     component.call("save", ()).await;

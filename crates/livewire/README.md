@@ -855,7 +855,7 @@ impl ContactUs {
 }
 ```
 
-When a rule fails, `validate` returns an error, which `?` passes on: the action stops, the error bag gets the messages, and the component renders with them. The request still succeeds. When every rule passes, the error bag is emptied.
+When a rule fails, `validate` returns an error, which `?` passes on: the action stops, the error bag gets the messages, and the component renders with them. The request still succeeds. When every rule passes, the error bag is emptied. A component that has no `#[validate]` property has nothing to check, which is a mistake: there `validate` and `validate_only` return an error that fails the request.
 
 Templates show the messages with `error("field")`, the field's first message, and `errors`, every field's messages, as other Laravel Rust views do:
 
