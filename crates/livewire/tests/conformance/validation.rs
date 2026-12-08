@@ -1102,7 +1102,6 @@ impl CustomValidator {
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-2: Testable can't see errors of keys that aren't properties"]
 async fn test_can_assert_validation_errors_on_errors_thrown_from_custom_validator(
     app: Application,
 ) {
@@ -1192,7 +1191,6 @@ impl AddErrorInMount {
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-2: Testable can't see errors of keys that aren't properties"]
 async fn test_adding_validation_error_inside_mount_method(app: Application) {
     let mut component = Livewire::test::<AddErrorInMount>(&app).await;
     component

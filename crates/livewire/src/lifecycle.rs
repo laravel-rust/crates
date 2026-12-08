@@ -686,6 +686,7 @@ fn snapshot(
         )));
     }
     let mut errors = frame.state().errors.clone();
+    crate::testing::record_errors(&frame.id, &errors);
     errors.retain_fields(|property| registration.property(property).is_some());
 
     let mut memo = Map::new();

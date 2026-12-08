@@ -35,6 +35,32 @@ type Pending = (String, Map<String, Value>);
 /// Components waiting to be mounted for a test, by one-time token.
 static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Mutex::default);
 
+/// The errors each component had when its state was last sent, by component ID, while the
+/// application runs with `APP_ENV=testing`. The snapshot keeps only the errors of properties, as
+/// PHP's does, but a test asks about every error the component had, as PHP's `assertHasErrors`
+/// does: one from `add_error("bob", ..)` or from `invalid!` with a field of its own too.
+static DEHYDRATED_ERRORS: LazyLock<Mutex<HashMap<String, ErrorBag>>> =
+    LazyLock::new(Mutex::default);
+
+/// The most components whose errors are kept at a time, so that an application that runs with
+/// `APP_ENV=testing` for long doesn't grow without end.
+const MAX_RECORDED: usize = 4096;
+
+/// Keeps the errors that the component `id` had when its state was sent, for [`Testable::errors`],
+/// while the application runs with `APP_ENV=testing`.
+pub(crate) fn record_errors(id: &str, errors: &ErrorBag) {
+    if laravel::config().app.env.as_str() != "testing" {
+        return;
+    }
+    let mut recorded = DEHYDRATED_ERRORS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if recorded.len() >= MAX_RECORDED && !recorded.contains_key(id) {
+        recorded.clear();
+    }
+    recorded.insert(id.to_owned(), errors.clone());
+}
+
 /// `GET /_livewire/test/{token}`: mounts the component a test asked for, and answers with its
 /// HTML, snapshot and effects as JSON.
 ///
@@ -449,9 +475,20 @@ impl<C: Component> Testable<C> {
         self.response.as_ref()
     }
 
-    /// The validation errors the component holds.
+    /// The validation errors the component had when it last rendered, also those of fields that
+    /// aren't properties, such as `add_error("bob", ..)` adds. Those don't travel to the next
+    /// request: the state that the browser sends back keeps the errors of properties only.
     #[must_use]
     pub fn errors(&self) -> ErrorBag {
+        let recorded = DEHYDRATED_ERRORS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&self.id)
+            .cloned();
+        // Only while the last response succeeded: a failed one sent no state...
+        if let Some(errors) = recorded.filter(|_| self.failure.is_none()) {
+            return errors;
+        }
         self.snapshot
             .as_deref()
             .and_then(|snapshot| Snapshot::parse(snapshot).ok())

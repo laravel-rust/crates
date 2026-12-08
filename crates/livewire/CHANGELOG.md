@@ -6,6 +6,7 @@ All notable changes to `laravel-livewire` are documented here.
 
 Fixed, where PHP Livewire 3.8.13's own unit tests found the crate doing otherwise:
 
+- `Livewire::test`'s `errors()`, `assert_has_errors` and `assert_has_no_errors` see every error the component had when it last rendered, as Livewire's `assertHasErrors` does, also one whose field isn't a property, such as `add_error("bob", ..)` or `invalid!(plop => ..)` adds. Before, they saw only the errors of properties, which the state that goes back to the browser keeps.
 - `validate_only` with a `*` in the field, as in `validate_only("items.*.name")`, checks the field of every item, reports their messages and clears the old ones of the items that pass, as Livewire's `validateOnly` does. Before, it reported nothing and kept the old messages.
 
 ## 0.2.0
