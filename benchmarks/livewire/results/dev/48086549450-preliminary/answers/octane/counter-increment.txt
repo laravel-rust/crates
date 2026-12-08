@@ -1,0 +1,13 @@
+POST /livewire/update -> 200
+Cache-Control: max-age=0, must-revalidate, no-cache, no-store, private
+Content-Type: application/json
+Date: Tue, 08 Dec 2026 14:58:10 GMT
+Expires: Fri, 01 Jan 1990 00:00:00 GMT
+Pragma: no-cache
+Server: FrankenPHP Caddy
+Set-Cookie: XSRF-TOKEN=eyJpdiI6ImUxZnlOcGpSd2ExZ3hTSWhHOXpQK3c9PSIsInZhbHVlIjoieVQwT1dYVEVHUDhvayswV2VGQTlqeUk0ZmZxTC9nVnlyK0JIYjhCdkFpc1Y0ZHRyL25wU2xyNno3bWN4aVp2eDNGRnZkdUE1U0ZFcEh1OXhYVVRCWEpsYWo2aXVlTkhvTXk2RHozcThONjRqVWl1bGZwbG5tQmVoSXBpdm5IaWQiLCJtYWMiOiI2YzFlYzM5NTJlM2JlMzQ1Yzc4OTlkZTI0OTVlM2Q5MDY2ZGQyNzllM2Q3NTJlNDEyZDgxM2FhZjEwMjYzZDRhIiwidGFnIjoiIn0%3D; expires=Tue, 08 Dec 2026 16:58:10 GMT; Max-Age=7200; path=/; samesite=lax
+Vary: Accept-Encoding
+Content-Length: 599
+Connection: close
+
+{"components":[{"snapshot":"{\"data\":{\"count\":1},\"memo\":{\"id\":\"EqdH5T4xOxK0WtGDYurH\",\"name\":\"counter\",\"path\":\"counter\",\"method\":\"GET\",\"origin\":\"http:\\\/\\\/127.0.0.1:8897\",\"route\":{\"uri\":\"counter\",\"domain\":null},\"release\":\"a-a-a\",\"children\":[],\"scripts\":[],\"assets\":[],\"errors\":[],\"locale\":\"en\"},\"checksum\":\"71fd5a781a748fba52952c3cec41bb7e8200a8b190a92b5d3e7c015be203977f\"}","effects":{"returns":[null],"html":"<div wire:id=\"EqdH5T4xOxK0WtGDYurH\">\n    <h1>1<\/h1>\n    <button wire:click=\"increment\">+<\/button>\n<\/div>\n"}}],"assets":[]}
