@@ -148,6 +148,8 @@ pub struct PriceTable {
 impl PriceTable {
     #[action]
     fn apply(&mut self, discount: u32) -> laravel::Result<()> {
+        // The page may send any number: no discount is larger than the price.
+        let discount = discount.min(100);
         self.discount = discount;
         self.effect(
             "totals",
@@ -447,6 +449,15 @@ async fn an_effect_of_ones_own_is_sent_without_a_render(app: Application) {
         json!({ "net": 90, "gross": 110 })
     );
     assert!(prices.effects().get("html").is_none());
+
+    // The page chooses the number: one larger than the price is the whole price, where the
+    // README's subtraction used to overflow and fail the request.
+    prices
+        .call("apply", 200)
+        .await
+        .assert_ok()
+        .assert_set("discount", 100);
+    assert_eq!(prices.effects()["totals"], json!({ "net": 0, "gross": 20 }));
 }
 
 #[laravel::test(app = create)]

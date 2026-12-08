@@ -1061,6 +1061,8 @@ pub struct PriceTable {
 impl PriceTable {
     #[action]
     fn apply(&mut self, discount: u32) -> laravel::Result<()> {
+        // The page may send any number: no discount is larger than the price.
+        let discount = discount.min(100);
         self.discount = discount;
         self.effect("totals", json!({ "net": 100 - discount, "gross": 120 - discount }))?;
         self.skip_render();
