@@ -602,7 +602,8 @@ impl Run {
     /// `Page.navigate` goes to Chrome over a connection of Dusk's own, and Dusk follows the
     /// navigation from the page's events: chromiumoxide answers only once it has seen the page's
     /// `load`, and when it misses that, only when the request times out (see
-    /// [`crate::devtools`]).
+    /// [`crate::devtools`]). A visit of a part of the same page waits until the page has moved
+    /// there; one of an empty `204` answer or of a file to save goes on at once.
     pub(crate) async fn navigate(&self, url: &str) -> Result<()> {
         self.ensure_no_dialog()?;
         let before = self.started();
@@ -631,9 +632,14 @@ impl Run {
                 "Chrome couldn't open [{url}]: {error}."
             )));
         }
-        // A link to a part of the same page doesn't load anything.
+        // A visit of a part of the same page loads no new document. Chrome answers it as soon
+        // as it has asked the page to move, before the page has moved and before Chrome's
+        // history has the new address, so wait until the page reports the move. The page
+        // reports it after it has told Chrome, so the steps after the visit see the new address.
         let Some(loader) = returns.loader_id else {
-            return Ok(());
+            return self
+                .until_loaded(before, None, Duration::from_secs(5))
+                .await;
         };
 
         self.until_loaded(before, Some(&loader), LOAD_TIMEOUT).await

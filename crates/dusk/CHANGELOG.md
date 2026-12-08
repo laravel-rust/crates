@@ -5,7 +5,7 @@ All notable changes to `laravel-dusk` are documented here.
 ## 0.1.2
 
 - `visit` no longer waits, now and then, for its request's timeout of at least 30 seconds and fails with "Chrome failed: Request timed out" on a page that changes its own address with `history.replaceState` or `pushState` right after it loaded, such as a Livewire page whose `wire:init` action updates the query string. It sends `Page.navigate` to Chrome over a DevTools connection of its own and follows the navigation from the page's events, as it already did after the command. Before, chromiumoxide held Chrome's answer back until it had seen the page's `load` for itself, and it forgot that `load` when Chrome reported the page as loading again for the change of address. Of 600 visits of pages that change their address at six moments of their loading, with `replaceState` and with `pushState`, 10 hung before this release and none after it, nor any of 1,200 more visits of the kinds that hung most.
-- A visit of a part of the same page, as in `visit("/#pricing")`, of an empty `204` answer, or of a file to save goes on at once and leaves the browser where it was. Before, each one failed after the request's timeout.
+- A visit of a part of the same page, as in `visit("/#pricing")`, goes on once the page has moved there, so the steps after it see the new address. A visit of an empty `204` answer or of a file to save goes on at once and leaves the browser where it was. Before, each one failed after the request's timeout.
 
 ## 0.1.1
 

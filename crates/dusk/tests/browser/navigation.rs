@@ -1,5 +1,7 @@
 //! Addresses, redirects, routes, cookies, scopes, frames and the window.
 
+use std::time::{Duration, Instant};
+
 use laravel::testing::prelude::*;
 use laravel_dusk::prelude::*;
 
@@ -96,6 +98,47 @@ async fn visits_that_load_no_new_page_leave_the_browser_where_it_was(app: Applic
         .visit("/login")
         .assert_see("Sign in")
         .await;
+}
+
+#[laravel::test(app = create)]
+async fn a_visit_of_a_part_of_the_same_page_goes_on_once_the_page_has_moved_there(
+    app: Application,
+) {
+    let browser = app.browser().await;
+
+    // Chrome answers the visit as soon as it has asked the page to move, and a busy page
+    // moves a moment later, as any page may on a loaded machine. The visit waits for the move,
+    // so the steps after it see the new address, and it doesn't wait for a timeout.
+    browser.visit("/busy").await;
+    for fragment in ["items", "more", "more", "top", "items"] {
+        let started = Instant::now();
+        browser
+            .visit(format!("/busy#{fragment}"))
+            .assert_fragment_is(fragment)
+            .assert_script("location.hash", format!("#{fragment}"))
+            .await;
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_secs(3),
+            "The visit of [#{fragment}] took {took:?}."
+        );
+    }
+}
+
+#[laravel::test(app = create)]
+async fn visits_of_an_empty_answer_or_a_file_go_on_at_once(app: Application) {
+    let browser = app.browser().await;
+
+    browser.visit("/").await;
+    for path in ["/no-content", "/download", "/no-content"] {
+        let started = Instant::now();
+        browser.visit(path).assert_path_is("/").await;
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_secs(3),
+            "The visit of [{path}] took {took:?}."
+        );
+    }
 }
 
 #[laravel::test(app = create)]

@@ -431,6 +431,24 @@ pub async fn answer() -> &'static str {
     "answered"
 }
 
+/// A page that keeps itself busy in bursts for ten seconds, as a page on a loaded machine is,
+/// so that it moves a moment after Chrome asks it to, such as to a part of itself.
+pub async fn busy() -> Html {
+    page(
+        "Busy",
+        r#"<h1 id="top">Busy</h1><div style="height: 3000px"></div>
+<p id="items">Items</p><div style="height: 3000px"></div><p id="more">More</p>
+<script>
+const until = performance.now() + 10000;
+const timer = setInterval(() => {
+    const end = performance.now() + 50;
+    while (performance.now() < end) {}
+    if (end > until) clearInterval(timer);
+}, 0);
+</script>"#,
+    )
+}
+
 /// An answer without a page, which leaves the browser where it was.
 pub async fn no_content() -> Response {
     laravel::axum::http::StatusCode::NO_CONTENT.into_response()
@@ -488,6 +506,7 @@ pub fn configure() -> ApplicationBuilder {
                 route.get("/newsletter", crate::readme::newsletter);
                 route.get("/changing-address/{when}/{kind}", changing_address);
                 route.post("/answer", answer);
+                route.get("/busy", busy);
                 route.get("/no-content", no_content);
                 route.get("/download", download);
                 route.post("/newsletter", crate::readme::subscribe);

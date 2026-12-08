@@ -9,7 +9,9 @@
 //! then comes only when the request times out, and every later navigation waits behind it. For
 //! a navigation that loads no new page, of a part of the same page, an empty `204` answer or a
 //! download, it comes only then every time. Through a connection of Dusk's own, Chrome answers
-//! once the navigation has committed or failed, and Dusk follows it from the page's events.
+//! once a navigation to a new document has committed or failed, and one within the same
+//! document as soon as it has asked the page to move, before the page has; Dusk follows both
+//! from the page's events.
 
 use std::net::TcpStream;
 use std::time::Duration;
@@ -102,10 +104,12 @@ impl DevTools {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Navigated {
-    /// The loader of the document that the navigation loads; none when it loads no new one,
-    /// such as for a part of the same page.
+    /// The loader of the document that the navigation loads; none for a navigation within the
+    /// same document, such as to a part of the same page, which Chrome answers before the page
+    /// has moved.
     pub(crate) loader_id: Option<String>,
-    /// Why the navigation didn't happen, such as `net::ERR_ABORTED` for a download.
+    /// Why the navigation didn't happen, such as `net::ERR_ABORTED` for a download or an empty
+    /// `204` answer.
     pub(crate) error_text: Option<String>,
 }
 
