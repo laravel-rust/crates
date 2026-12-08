@@ -23,6 +23,7 @@ mod events;
 mod file_downloads;
 mod morph;
 mod page_components;
+mod pagination;
 mod redirects;
 mod testing;
 mod validation;
@@ -37,6 +38,15 @@ use laravel_livewire::LivewireServiceProvider;
 use serde_json::{Value, json};
 
 laravel::db::migrations!(fn migrations = "tests/app/database/migrations");
+
+/// The test application's `posts` table.
+#[laravel::model::model]
+pub struct Post {
+    pub id: i64,
+    pub title: String,
+    pub body: String,
+    pub secret: String,
+}
 
 /// A database file of its own for each application, so tests don't wait for each other.
 fn database_url() -> String {
