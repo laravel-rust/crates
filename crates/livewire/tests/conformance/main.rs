@@ -37,6 +37,7 @@ mod query_string;
 mod reactive_props;
 mod redirects;
 mod release_tokens;
+mod std_classes;
 mod testing;
 mod validation;
 mod wireables;
