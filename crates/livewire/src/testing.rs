@@ -681,7 +681,8 @@ impl<C: Component> Testable<C> {
     }
 
     /// Asserts that the last request dispatched `event` with these parameters, given as a map or
-    /// a list.
+    /// a list: each one given, by name or by position, has the value given, and the event may
+    /// have others, as Livewire's `assertDispatched` checks.
     #[track_caller]
     pub fn assert_dispatched_with(&self, event: &str, params: impl Serialize) -> &Self {
         let params = serde_json::to_value(params).unwrap_or(Value::Null);
@@ -689,7 +690,8 @@ impl<C: Component> Testable<C> {
         assert!(
             dispatched
                 .iter()
-                .any(|dispatch| dispatch["name"] == event && dispatch["params"] == params),
+                .any(|dispatch| dispatch["name"] == event
+                    && has_params(&dispatch["params"], &params)),
             "expected `{event}` to be dispatched with {params}, but these were: {dispatched:?}{}",
             self.context()
         );
@@ -819,6 +821,21 @@ impl<C: Component> Testable<C> {
     }
 }
 
+/// Whether an event's parameters include `expected`: each parameter of a map by its name, each
+/// of a list by its position, as PHP's `array_intersect_key` compares them.
+fn has_params(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Object(actual), Value::Object(expected)) => expected
+            .iter()
+            .all(|(name, value)| actual.get(name) == Some(value)),
+        (Value::Array(actual), Value::Array(expected)) => expected
+            .iter()
+            .enumerate()
+            .all(|(position, value)| actual.get(position) == Some(value)),
+        _ => actual == expected,
+    }
+}
+
 /// The value at a dotted path.
 fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.')
@@ -881,6 +898,22 @@ mod tests {
             strip_initial_data(html),
             r#"<div wire:id="a">Count: 1</div>"#
         );
+    }
+
+    #[test]
+    fn an_event_has_the_params_it_was_given_among_its_own() {
+        let params = json!({ "name": "bar", "game": "baz" });
+        assert!(has_params(&params, &json!({ "name": "bar" })));
+        assert!(has_params(
+            &params,
+            &json!({ "game": "baz", "name": "bar" })
+        ));
+        assert!(!has_params(&params, &json!({ "name": "baz" })));
+        assert!(!has_params(&params, &json!({ "games": "baz" })));
+        assert!(has_params(&json!(["bar", "baz"]), &json!(["bar"])));
+        assert!(!has_params(&json!(["bar"]), &json!(["bar", "baz"])));
+        assert!(!has_params(&json!(["baz", "bar"]), &json!(["bar"])));
+        assert!(has_params(&json!({}), &json!({})));
     }
 
     #[test]

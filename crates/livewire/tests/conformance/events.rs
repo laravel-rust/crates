@@ -105,7 +105,6 @@ impl DispatchesNamed {
 /// `assertDispatched('foo', name: 'bar')` matches the parameters it names; the others may be
 /// anything. (`assertNotDispatched` with parameters has no counterpart.)
 #[laravel::test(app = create)]
-#[ignore = "LW-6: assert_dispatched_with compares every parameter"]
 async fn test_dispatches_event_with_named_params(app: Application) {
     let mut component = Livewire::test::<DispatchesNamed>(&app).await;
     component

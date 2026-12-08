@@ -6,6 +6,7 @@ All notable changes to `laravel-livewire` are documented here.
 
 Fixed, where PHP Livewire 3.8.13's own unit tests found the crate doing otherwise:
 
+- `assert_dispatched_with` checks the parameters it is given and lets the event have others, as Livewire's `assertDispatched` does: `assert_dispatched_with("saved", json!({ "id": 1 }))` holds for an event with an `id` of 1 and a `title`. Before, every parameter had to be given.
 - `Livewire::test`'s `errors()`, `assert_has_errors` and `assert_has_no_errors` see every error the component had when it last rendered, as Livewire's `assertHasErrors` does, also one whose field isn't a property, such as `add_error("bob", ..)` or `invalid!(plop => ..)` adds. Before, they saw only the errors of properties, which the state that goes back to the browser keeps.
 - A component starts with the messages that the session flashed for the default form, as after a redirect back from a form that failed validation, so its view shows them as the page's other views do, as in Livewire. Before, the component's own empty error bag hid them from its view.
 - `validate` and `validate_only` on a component that has no `#[validate]` property fail the request with an error that names the component, as Livewire's `MissingRulesException` does. Before, they checked nothing and succeeded.
