@@ -1,0 +1,5 @@
+<div>
+    {% for child in children %}
+        {{ livewire("conformance.nesting.child", key=child, name=child) }}
+    {% endfor %}
+</div>
