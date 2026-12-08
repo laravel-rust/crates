@@ -29,6 +29,7 @@ mod morph;
 mod nesting;
 mod page_components;
 mod pagination;
+mod query_string;
 mod redirects;
 mod release_tokens;
 mod testing;
