@@ -259,7 +259,8 @@ fn closing_tag(html: &str, name: &str, pick: Pick) -> Option<usize> {
     }
 }
 
-/// The position right after the first opening tag of `name`, such as `<html lang="en">`.
+/// The position right after the first opening tag of `name`, such as `<html lang="en">`, past
+/// quoted attribute values, which may hold a `>`.
 fn opening_tag_end(html: &str, name: &str) -> Option<usize> {
     html.match_indices('<').find_map(|(start, _)| {
         let rest = skip_whitespace(&html[start + 1..]);
@@ -274,7 +275,8 @@ fn opening_tag_end(html: &str, name: &str) -> Option<usize> {
         if !is_name || !ends_name {
             return None;
         }
-        html[tag..].find('>').map(|end| tag + end + 1)
+        // Past quoted attribute values, which may hold a `>`...
+        tag_end(&html[tag..]).map(|end| tag + end)
     })
 }
 
@@ -605,6 +607,24 @@ mod tests {
             assets("<htmlx><html>hi</ html >"),
             "<htmlx><html><style></style>hi<script></script></ html >"
         );
+    }
+
+    #[test]
+    fn the_html_tag_ends_past_its_quoted_attributes() {
+        let assets = |page: &str| inject(page, "<style></style>", "<script></script>").unwrap();
+        // A page without a `</head>` and a `</body>`: the styles go after the whole `<html ..>`
+        // tag, not inside a `>` that an attribute's value holds.
+        assert_eq!(
+            assets("<html data-x=\"a>b\"><p>hi</p></html>"),
+            "<html data-x=\"a>b\"><style></style><p>hi</p><script></script></html>"
+        );
+        assert_eq!(
+            assets(
+                "<!doctype html>\n<html lang='en' data-cmp='1>0' class=\"x\">\n<p>hi</p>\n</html>"
+            ),
+            "<!doctype html>\n<html lang='en' data-cmp='1>0' class=\"x\"><style></style>\n<p>hi</p>\n<script></script></html>"
+        );
+        assert_eq!(opening_tag_end("<html data-x=\"a>b\">", "html"), Some(19));
     }
 
     #[test]
