@@ -9,7 +9,7 @@ use chromiumoxide::cdp::browser_protocol::input::{
     MouseButton,
 };
 use chromiumoxide::cdp::browser_protocol::page::{
-    GetNavigationHistoryParams, NavigateParams, NavigateToHistoryEntryParams, ReloadParams,
+    GetNavigationHistoryParams, NavigateToHistoryEntryParams, ReloadParams,
 };
 use chromiumoxide::cdp::js_protocol::runtime::{
     EvaluateParams, ExceptionDetails, ExecutionContextId, RemoteObjectId,
@@ -598,12 +598,24 @@ impl Run {
     }
 
     /// Open `url` and wait for it to load, as WebDriver's "navigate to" does.
+    ///
+    /// `Page.navigate` goes to Chrome over a connection of Dusk's own, and Dusk follows the
+    /// navigation from the page's events: chromiumoxide answers only once it has seen the page's
+    /// `load`, and when it misses that, only when the request times out (see
+    /// [`crate::devtools`]).
     pub(crate) async fn navigate(&self, url: &str) -> Result<()> {
         self.ensure_no_dialog()?;
         let before = self.started();
 
+        let page = self.window.page_ws_url();
+        let target = url.to_owned();
+        let command = tokio::task::spawn_blocking(move || {
+            crate::devtools::navigate(&page, &target, LOAD_TIMEOUT)
+        });
         let returns = tokio::select! {
-            response = self.window.page.execute(NavigateParams::new(url)) => response?.result,
+            returns = command => returns
+                .map_err(|error| Error::Chrome(error.to_string()))?
+                .map_err(|error| Error::failed(format!("Chrome couldn't open [{url}]: {error}.")))?,
             () = self.until_dialog() => return Ok(()),
         };
         if let Some(error) = returns
@@ -624,8 +636,7 @@ impl Run {
             return Ok(());
         };
 
-        self.until_loaded(before, Some(loader.as_ref()), LOAD_TIMEOUT)
-            .await
+        self.until_loaded(before, Some(&loader), LOAD_TIMEOUT).await
     }
 
     /// Go `delta` entries back or forward in the history.

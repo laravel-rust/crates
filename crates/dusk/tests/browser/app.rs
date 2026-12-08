@@ -396,13 +396,66 @@ pub fn output(kind: &str) -> String {
     format!("{}/dusk/{kind}", env!("CARGO_TARGET_TMPDIR"))
 }
 
+/// A page that changes its own address with `history.replaceState` or `pushState` while it
+/// loads: when its document's content has loaded, when the page has loaded, right after that,
+/// or when a request that the page sends at the start, or once its content has loaded, is
+/// answered, as Livewire's `wire:init` does.
+pub async fn changing_address(Params((when, kind)): Params<(String, String)>) -> Html {
+    let change =
+        format!("history.{kind}State({{ dusk: 1 }}, '', location.pathname + '?changed=1')");
+    let fetch = format!(
+        "fetch('/answer', {{ method: 'POST' }}).then((response) => response.text()).then(() => {change})"
+    );
+    let script = match when.as_str() {
+        "dom-content-loaded" => {
+            format!("document.addEventListener('DOMContentLoaded', () => {change});")
+        }
+        "load" => format!("window.addEventListener('load', () => {change});"),
+        "after-load" => {
+            format!("window.addEventListener('load', () => setTimeout(() => {change}, 0));")
+        }
+        "fetched-at-start" => format!("{fetch};"),
+        "fetched-after-dom-content-loaded" => {
+            format!("document.addEventListener('DOMContentLoaded', () => {fetch});")
+        }
+        _ => String::new(),
+    };
+    page(
+        "Changing address",
+        &format!("<h1>Address changed {when}</h1><script>{script}</script>"),
+    )
+}
+
+/// What the pages that change their address wait for.
+pub async fn answer() -> &'static str {
+    "answered"
+}
+
+/// An answer without a page, which leaves the browser where it was.
+pub async fn no_content() -> Response {
+    laravel::axum::http::StatusCode::NO_CONTENT.into_response()
+}
+
+/// A file to save, which leaves the browser where it was.
+pub async fn download() -> Response {
+    let mut response = "name,email\n".into_response();
+    response.headers_mut().insert(
+        "content-disposition",
+        laravel::axum::http::HeaderValue::from_static("attachment; filename=\"people.csv\""),
+    );
+    response
+}
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app"))
         .with_migrations(migrations())
         .with_env("DB_CONNECTION", "sqlite")
         .with_env("DATABASE_URL", database_url())
-        .with_env("DUSK_PORT", "8880-8889")
+        .with_env(
+            "DUSK_PORT",
+            std::env::var("DUSK_PORT").unwrap_or_else(|_| "8880-8889".to_owned()),
+        )
         .with_env("DUSK_SCREENSHOTS_PATH", output("screenshots"))
         .with_env("DUSK_CONSOLE_PATH", output("console"))
         .with_env("DUSK_SOURCE_PATH", output("source"))
@@ -433,6 +486,10 @@ pub fn configure() -> ApplicationBuilder {
                 route.post("/notes", add_note);
                 route.get("/users/{user}", user_page);
                 route.get("/newsletter", crate::readme::newsletter);
+                route.get("/changing-address/{when}/{kind}", changing_address);
+                route.post("/answer", answer);
+                route.get("/no-content", no_content);
+                route.get("/download", download);
                 route.post("/newsletter", crate::readme::subscribe);
             });
         })

@@ -12,6 +12,7 @@ mod console;
 mod cookies;
 #[cfg(feature = "database")]
 mod database;
+mod devtools;
 mod error;
 mod js;
 mod keys;

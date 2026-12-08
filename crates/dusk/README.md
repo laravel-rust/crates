@@ -293,7 +293,7 @@ browser
 # }
 ```
 
-`visit` waits until the page has loaded, as WebDriver does. So do the steps that cause a page to load, such as clicking a link or pressing a form's button.
+`visit` waits until the page has loaded, as WebDriver does. So do the steps that cause a page to load, such as clicking a link or pressing a form's button. A visit that loads no new page, such as of a part of the same page, an empty `204` answer or a file to save, leaves the browser where it was and goes on at once.
 
 ### Finding elements
 

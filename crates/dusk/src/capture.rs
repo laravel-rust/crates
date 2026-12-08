@@ -5,15 +5,13 @@
 //! Chrome, so each browser opens a DevTools connection of its own to its page, on a thread of
 //! its own, and takes the screenshot and the source through it.
 
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
-use serde_json::{Value, json};
-use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Message, WebSocket};
+use serde_json::json;
 
+use crate::devtools::DevTools;
 use crate::window::Window;
 
 /// How long Chrome gets to answer each command.
@@ -90,9 +88,7 @@ pub(crate) fn write(path: &Path, contents: &[u8]) -> bool {
 
 /// A screenshot of the page and its source, through a DevTools connection of their own.
 fn snapshot(url: &str, full_page: bool) -> Result<(Vec<u8>, Option<String>), String> {
-    let (socket, _) = tungstenite::connect(url).map_err(|error| error.to_string())?;
-    let mut devtools = DevTools { socket, next: 0 };
-    devtools.timeout(TIMEOUT);
+    let mut devtools = DevTools::connect(url, TIMEOUT)?;
 
     let params = if full_page {
         let metrics = devtools.call("Page.getLayoutMetrics", json!({}))?;
@@ -123,51 +119,7 @@ fn snapshot(url: &str, full_page: bool) -> Result<(Vec<u8>, Option<String>), Str
         .ok()
         .and_then(|result| result["result"]["value"].as_str().map(str::to_owned));
 
-    let _ = devtools.socket.close(None);
+    devtools.close();
 
     Ok((screenshot, source))
-}
-
-/// A plain DevTools connection to a page.
-struct DevTools {
-    socket: WebSocket<MaybeTlsStream<TcpStream>>,
-    next: u64,
-}
-
-impl DevTools {
-    fn timeout(&mut self, timeout: Duration) {
-        if let MaybeTlsStream::Plain(stream) = self.socket.get_mut() {
-            let _ = stream.set_read_timeout(Some(timeout));
-        }
-    }
-
-    /// Send a command and wait for its answer, passing over the events that come first.
-    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        self.next += 1;
-        let id = self.next;
-        let command = json!({ "id": id, "method": method, "params": params });
-        self.socket
-            .send(Message::text(command.to_string()))
-            .map_err(|error| error.to_string())?;
-
-        loop {
-            let message = self.socket.read().map_err(|error| error.to_string())?;
-            let Message::Text(text) = message else {
-                continue;
-            };
-            let Ok(answer) = serde_json::from_str::<Value>(text.as_str()) else {
-                continue;
-            };
-            if answer["id"].as_u64() != Some(id) {
-                continue;
-            }
-            if let Some(error) = answer.get("error") {
-                return Err(error["message"]
-                    .as_str()
-                    .unwrap_or("Chrome refused")
-                    .to_owned());
-            }
-            return Ok(answer["result"].clone());
-        }
-    }
 }

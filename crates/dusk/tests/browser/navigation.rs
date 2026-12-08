@@ -48,6 +48,57 @@ async fn redirects_are_followed_and_the_url_is_checked(app: Application) {
 }
 
 #[laravel::test(app = create)]
+async fn pages_that_change_their_own_address_as_they_load_are_visited(app: Application) {
+    let browser = app.browser().await;
+
+    // Chrome reports a page as loading again when the page changes its own address right after
+    // it loaded, and a visit used to wait for its request's timeout now and then, about one in
+    // ten for some of these. Each of them many times over.
+    for when in [
+        "dom-content-loaded",
+        "load",
+        "after-load",
+        "fetched-at-start",
+        "fetched-after-dom-content-loaded",
+    ] {
+        for kind in ["replace", "push"] {
+            for visit in 0..12 {
+                browser
+                    .visit(format!("/changing-address/{when}/{kind}?visit={visit}"))
+                    .assert_see(format!("Address changed {when}"))
+                    .wait_until("location.search === '?changed=1'")
+                    .assert_path_is(format!("/changing-address/{when}/{kind}"))
+                    .await;
+            }
+        }
+    }
+}
+
+#[laravel::test(app = create)]
+async fn visits_that_load_no_new_page_leave_the_browser_where_it_was(app: Application) {
+    let browser = app.browser().await;
+
+    // A part of the same page, an empty answer and a file used to make a visit wait for its
+    // request's timeout, every time.
+    browser
+        .visit("/")
+        .visit("/#items")
+        .assert_fragment_is("items")
+        .assert_see("Welcome")
+        .visit("/no-content")
+        .assert_path_is("/")
+        .assert_see("Welcome")
+        .visit("/download")
+        .assert_path_is("/")
+        .assert_see("Welcome")
+        .visit("/login")
+        .assert_path_is("/login")
+        .visit("/login")
+        .assert_see("Sign in")
+        .await;
+}
+
+#[laravel::test(app = create)]
 async fn routes_are_visited_by_their_handler(app: Application) {
     let browser = app.browser().await;
 
