@@ -1,0 +1,3 @@
+<div>
+    {% for field, messages in errors|items %}{% for message in messages %}<p wire:key="error-{{ field }}-{{ loop.index0 }}">{{ message }}</p>{% endfor %}{% endfor %}
+</div>

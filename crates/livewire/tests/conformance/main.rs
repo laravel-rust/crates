@@ -22,6 +22,7 @@ mod auto_injected_assets;
 mod computed;
 mod events;
 mod file_downloads;
+mod form_objects;
 mod lifecycle_hooks;
 mod locked_properties;
 mod models;
