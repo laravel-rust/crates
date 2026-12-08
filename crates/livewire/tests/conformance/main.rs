@@ -20,6 +20,7 @@
 
 mod computed;
 mod events;
+mod file_downloads;
 mod morph;
 mod page_components;
 mod redirects;
