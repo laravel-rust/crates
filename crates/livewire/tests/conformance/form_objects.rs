@@ -668,7 +668,6 @@ async fn test_can_use_a_form_object(app: Application) {
 }
 
 #[laravel::test(app = create_app)]
-#[ignore = "LW-10: reset(&[\"form.title\"]) does nothing: reset takes property names, not paths"]
 async fn test_can_reset_form_object_property(app: Application) {
     let mut component = Livewire::test::<UsesAForm>(&app).await;
     component
@@ -685,7 +684,6 @@ async fn test_can_reset_form_object_property(app: Application) {
 }
 
 #[laravel::test(app = create_app)]
-#[ignore = "LW-10: reset(&[\"form.title\"]) does nothing: reset takes property names, not paths"]
 async fn test_can_reset_form_object_property_to_defaults(app: Application) {
     let mut component = Livewire::test::<UsesAFormWithDefaults>(&app).await;
     component
@@ -897,7 +895,6 @@ async fn test_validation_errors_persist_across_validation_errors(app: Applicatio
 }
 
 #[laravel::test(app = create_app)]
-#[ignore = "LW-10: reset(&[\"form.title\"]) does nothing: reset takes property names, not paths"]
 async fn test_can_reset_property(app: Application) {
     let mut component = Livewire::test::<UsesAForm>(&app).await;
     component.set("form.title", "Some title...").await;
@@ -1092,7 +1089,6 @@ async fn test_resetting_validation_errors_resets_form_objects_as_well(app: Appli
 }
 
 #[laravel::test(app = create_app)]
-#[ignore = "LW-10: reset(&[\"form.title\"]) does nothing: reset takes property names, not paths"]
 async fn test_can_pull_some_properties(app: Application) {
     let mut component = Livewire::test::<ResetsAFormExcept>(&app).await;
     component.assert_set("form.foo", "bar");
@@ -1134,7 +1130,6 @@ async fn test_resetting_a_forms_error_bag_only_clears_that_forms_errors(app: App
 }
 
 #[laravel::test(app = create_app)]
-#[ignore = "LW-10: reset(&[\"form.title\"]) does nothing: reset takes property names, not paths"]
 async fn test_can_reset_a_nested_form_property_from_the_component(app: Application) {
     let mut component = Livewire::test::<UsesAFormWithArrayDefaults>(&app).await;
     component

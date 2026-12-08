@@ -529,7 +529,7 @@ impl EditInvoice {
 {{ livewire("edit-invoice", invoice_id=invoice.id) }}
 ```
 
-`reset` puts properties back to their defaults, every one of them when you name none, and `reset_except` all but those you name. `fill` sets several at once from a map or a struct:
+`reset` puts properties back to their defaults, every one of them when you name none, and `reset_except` all but those you name. `reset` also takes a path inside a property, such as `form.title`, and puts back the value a new component has there, as Livewire does; a path with a `*` or inside a model stays as it is. `fill` sets several at once from a map or a struct:
 
 ```rust,no_run
 use laravel_livewire::prelude::*;

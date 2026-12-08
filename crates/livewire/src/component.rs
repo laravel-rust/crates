@@ -1045,7 +1045,10 @@ pub trait Component: Properties {
     }
 
     /// Sets public properties back to their default values, or every one of them when
-    /// `properties` is empty.
+    /// `properties` is empty. A path inside a property, such as `form.title` or
+    /// `form.content.foo`, sets that value back to the one a new component has there, and
+    /// removes it where a new component has none, as Livewire's `reset('form.title')` does. A
+    /// path with a `*`, or inside a model, is left as it is.
     fn reset(&mut self, properties: &[&str]) {
         let all: Vec<&str> = Self::properties()
             .iter()
@@ -1057,7 +1060,10 @@ pub trait Component: Properties {
             properties
         };
         for property in chosen {
-            self.reset_property(wire_name(Self::__fields(), property));
+            let path = wire_path(Self::__fields(), property);
+            if !self.reset_property(&path) {
+                reset_path(self, &path);
+            }
         }
     }
 
@@ -1109,6 +1115,53 @@ pub trait Component: Properties {
             .computed
             .remove(name);
     }
+}
+
+/// Sets the value at a path inside a property, such as `form.title`, back to the one a new
+/// component has there, or removes it where a new component has none. Returns whether it did: a
+/// path with a `*`, a path that leads nowhere, or one inside a property whose value isn't read
+/// at once, as a model's is read from the database, is left as it is.
+fn reset_path<C: Component>(component: &mut C, path: &str) -> bool {
+    use std::task::{Context, Poll, Waker};
+
+    use crate::value::{REMOVAL, compact, position, segments, set_path};
+
+    let Some((root, rest)) = path.split_once('.') else {
+        return false;
+    };
+    let Some(segments) = segments(rest) else {
+        return false;
+    };
+    if segments.contains(&"*") {
+        return false;
+    }
+    let fresh = C::default();
+    let (Some(Ok(mut current)), Some(Ok(fresh))) =
+        (component.get_property(root), fresh.get_property(root))
+    else {
+        return false;
+    };
+    let replacement = segments
+        .iter()
+        .try_fold(&fresh, |value, segment| match value {
+            Value::Object(entries) => entries.get(*segment),
+            Value::Array(items) => position(segment).and_then(|place| items.get(place)),
+            _ => None,
+        })
+        .cloned()
+        .unwrap_or_else(|| Value::String(REMOVAL.to_owned()));
+    let tombstone = Value::String(format!("{REMOVAL}:reset"));
+    if set_path(&mut current, &segments, replacement, &tombstone).is_err() {
+        return false;
+    }
+    let next = compact(&current, &tombstone);
+    let mut setting = component.set_property(root, next);
+    matches!(
+        setting
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Ok(()))
+    )
 }
 
 /// Refuses to validate a component that has no rules at all, as Livewire's
