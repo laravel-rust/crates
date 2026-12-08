@@ -143,6 +143,10 @@ async fn demote(request: Request) -> laravel::Result<&'static str> {
 
 static WIPES: AtomicUsize = AtomicUsize::new(0);
 
+/// Two tests count wipes, and one of them wipes as an admin: they take turns, or the one that
+/// expects none could count the other's.
+static COUNTING_WIPES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// An admin page's component that trusts its route's middleware, as PHP components do.
 #[derive(Debug, Default, Component)]
 pub struct AdminTools {
@@ -160,6 +164,7 @@ impl AdminTools {
 
 #[laravel::test(app = review_app)]
 async fn f1_route_middleware_is_not_reapplied_and_snapshots_outlive_the_session(app: Application) {
+    let _turn = COUNTING_WIPES.lock().await;
     let login = app.get("/review/login").await;
     login.assert_ok();
     let page = app.get("/review/admin").with_cookies_from(&login).await;
@@ -212,6 +217,7 @@ async fn f1_route_middleware_is_not_reapplied_and_snapshots_outlive_the_session(
 
 #[laravel::test(app = review_app)]
 async fn f1_the_page_middleware_runs_again_on_every_update(app: Application) {
+    let _turn = COUNTING_WIPES.lock().await;
     let login = app.get("/review/login").await;
     let page = app.get("/review/admin").with_cookies_from(&login).await;
     page.assert_ok();
