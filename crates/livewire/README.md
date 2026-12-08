@@ -391,7 +391,7 @@ The handler runs once, for the page. Updates from the page go to the component t
 
 ### Livewire's script and styles
 
-A page that shows a component gets Livewire's styles before `</head>` and its script before `</body>`, unless it has them already. To place them yourself, or with `LIVEWIRE_INJECT_ASSETS=false`, call the template functions:
+A page that shows a component gets Livewire's styles before `</head>` and its script before `</body>`, unless it has them already. A page without a head and a body gets them right after its `<html>` tag and before `</html>`, as with PHP's Livewire. To place them yourself, or with `LIVEWIRE_INJECT_ASSETS=false`, call the template functions:
 
 ```html
 <head>

@@ -6,6 +6,7 @@ All notable changes to `laravel-livewire` are documented here.
 
 Fixed, where PHP Livewire 3.8.13's own unit tests found the crate doing otherwise:
 
+- Livewire's styles and script find a page's `</head>` and `</body>` whatever the whitespace inside the tags, as in `</body\n>`, and a page without a head and a body gets the styles right after its `<html>` tag, as Livewire puts them. Before, the script went after a `</body\n>`, and such a page got the styles at its very start, before `<html>` and before a doctype, which puts browsers in quirks mode.
 - `gotoPage` and `setPage` turn a page that isn't a whole number to the whole number before it, as Livewire's `(int)` does: `gotoPage(2.5)` and `gotoPage('2.5')` go to page 2. Before, `2.5` went to page 1 and `'2.5'` was refused with a `400`.
 - `assert_dispatched_with` checks the parameters it is given and lets the event have others, as Livewire's `assertDispatched` does: `assert_dispatched_with("saved", json!({ "id": 1 }))` holds for an event with an `id` of 1 and a `title`. Before, every parameter had to be given.
 - `Livewire::test`'s `errors()`, `assert_has_errors` and `assert_has_no_errors` see every error the component had when it last rendered, as Livewire's `assertHasErrors` does, also one whose field isn't a property, such as `add_error("bob", ..)` or `invalid!(plop => ..)` adds. Before, they saw only the errors of properties, which the state that goes back to the browser keeps.

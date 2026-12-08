@@ -119,32 +119,82 @@ pub(crate) fn marker(nonce: &str, index: usize) -> String {
     format!("<!--livewire:{nonce}:{index}-->")
 }
 
-/// Inserts `head` before `</head>` and `body` before `</body>`, as Livewire's automatic asset
-/// injection does. Returns `None` when the page isn't a whole HTML document.
+/// Inserts `head` and `body` as Livewire's automatic asset injection does. On a page with a
+/// `</head>` and a `</body>`, the styles go right before the first `</head>` and the script right
+/// before the last `</body>`. On a page without both, the styles go right after the `<html ..>`
+/// tag and the script right before `</html>`, so nothing ever comes before a doctype. Tags are
+/// found whatever their case and the whitespace inside them, as in `</body\n  >`. Returns `None`
+/// when the page isn't a whole HTML document.
 pub(crate) fn inject(html: &str, head: &str, body: &str) -> Option<String> {
-    if !contains_ignoring_case(html, "</html>") {
-        return None;
-    }
-    let mut result = html.to_owned();
-    if !head.is_empty() {
-        match find_ignoring_case(&result, "</head>") {
-            Some(position) => result.insert_str(position, head),
-            None => {
-                // No head: the styles go first in the body or document...
-                let position = find_ignoring_case(&result, "<body")
-                    .and_then(|start| result[start..].find('>').map(|end| start + end + 1))
-                    .unwrap_or(0);
-                result.insert_str(position, head);
-            }
-        }
-    }
-    if !body.is_empty() {
-        let position = rfind_ignoring_case(&result, "</body>")
-            .or_else(|| rfind_ignoring_case(&result, "</html>"))
-            .unwrap_or(result.len());
-        result.insert_str(position, body);
-    }
+    let html_end = closing_tag(html, "html", Pick::Last)?;
+    let (head_at, body_at) = match (
+        closing_tag(html, "head", Pick::First),
+        closing_tag(html, "body", Pick::Last),
+    ) {
+        (Some(head_at), Some(body_at)) if head_at <= body_at => (head_at, body_at),
+        _ => (
+            opening_tag_end(html, "html")
+                .filter(|start| *start <= html_end)
+                .unwrap_or(html_end),
+            html_end,
+        ),
+    };
+    let mut result = String::with_capacity(html.len() + head.len() + body.len());
+    result.push_str(&html[..head_at]);
+    result.push_str(head);
+    result.push_str(&html[head_at..body_at]);
+    result.push_str(body);
+    result.push_str(&html[body_at..]);
     Some(result)
+}
+
+/// Which of the matching tags of a page.
+#[derive(Debug, Clone, Copy)]
+enum Pick {
+    First,
+    Last,
+}
+
+fn skip_whitespace(text: &str) -> &str {
+    text.trim_start_matches(|character: char| character.is_ascii_whitespace())
+}
+
+/// Where a closing tag such as `</body>` starts: `<`, `/` and the name in any case, with
+/// whitespace around the `/` and before the `>`, as Livewire's `<\s*\/\s*body\s*>` finds it.
+fn closing_tag(html: &str, name: &str, pick: Pick) -> Option<usize> {
+    let closes = |start: usize| {
+        let Some(rest) = skip_whitespace(&html[start + 1..]).strip_prefix('/') else {
+            return false;
+        };
+        let rest = skip_whitespace(rest);
+        rest.get(..name.len())
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(name))
+            && skip_whitespace(&rest[name.len()..]).starts_with('>')
+    };
+    let mut starts = html.match_indices('<').map(|(start, _)| start);
+    match pick {
+        Pick::First => starts.find(|start| closes(*start)),
+        Pick::Last => starts.rfind(|start| closes(*start)),
+    }
+}
+
+/// The position right after the first opening tag of `name`, such as `<html lang="en">`.
+fn opening_tag_end(html: &str, name: &str) -> Option<usize> {
+    html.match_indices('<').find_map(|(start, _)| {
+        let rest = skip_whitespace(&html[start + 1..]);
+        let tag = html.len() - rest.len();
+        let is_name = rest
+            .get(..name.len())
+            .is_some_and(|text| text.eq_ignore_ascii_case(name));
+        let ends_name = rest[name.len().min(rest.len())..]
+            .chars()
+            .next()
+            .is_some_and(|next| next == '>' || next == '/' || next.is_ascii_whitespace());
+        if !is_name || !ends_name {
+            return None;
+        }
+        html[tag..].find('>').map(|end| tag + end + 1)
+    })
 }
 
 /// The most characters of a download's name.
@@ -263,24 +313,6 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
         }
     }
     encoded
-}
-
-fn contains_ignoring_case(haystack: &str, needle: &str) -> bool {
-    find_ignoring_case(haystack, needle).is_some()
-}
-
-fn find_ignoring_case(haystack: &str, needle: &str) -> Option<usize> {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
-}
-
-fn rfind_ignoring_case(haystack: &str, needle: &str) -> Option<usize> {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .rposition(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 #[cfg(test)]
@@ -435,6 +467,41 @@ mod tests {
                 "<script></script>"
             ),
             None
+        );
+    }
+
+    /// Livewire's own cases (SupportAutoInjectedAssets' unit tests), with a doctype that has to stay
+    /// first.
+    #[test]
+    fn assets_go_where_livewire_puts_them() {
+        let assets = |page: &str| inject(page, "<style></style>", "<script></script>").unwrap();
+        assert_eq!(
+            assets("<!doctype html>\n<html>\n    <yolo />\n</html>"),
+            "<!doctype html>\n<html><style></style>\n    <yolo />\n<script></script></html>"
+        );
+        assert_eq!(
+            assets("<html lang=\"en\"><p>hi</p></html>"),
+            "<html lang=\"en\"><style></style><p>hi</p><script></script></html>"
+        );
+        assert_eq!(
+            assets("<html\n>\n<head\n>\n</head>\n<body>\n</body\n    >\n</html>"),
+            "<html\n>\n<head\n>\n<style></style></head>\n<body>\n<script></script></body\n    >\n</html>"
+        );
+        assert_eq!(
+            assets(
+                "<HTML\n>\n<Head\n></Head>\n<bOdY>\n<header class=\"\"></header>\n</bOdY\n>\n</HTML>"
+            ),
+            "<HTML\n>\n<Head\n><style></style></Head>\n<bOdY>\n<header class=\"\"></header>\n<script></script></bOdY\n>\n</HTML>"
+        );
+        // A head without a closing tag: as Livewire does, after `<html>`.
+        assert_eq!(
+            assets("<html><head><title>x</title><body>hi</body></html>"),
+            "<html><style></style><head><title>x</title><body>hi</body><script></script></html>"
+        );
+        // `</ html >` closes the document too; `<htmlx>` isn't `<html>`.
+        assert_eq!(
+            assets("<htmlx><html>hi</ html >"),
+            "<htmlx><html><style></style>hi<script></script></ html >"
         );
     }
 

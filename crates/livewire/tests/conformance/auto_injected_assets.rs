@@ -93,7 +93,6 @@ async fn test_it_injects_livewire_assets_before_closing_tags(app: Application) {
 /// Without a head and a body, the styles go right after `<html>` and the script right before
 /// `</html>`.
 #[laravel::test(app = app)]
-#[ignore = "LW-8: without a head and a body, the styles go before <html> and a doctype"]
 async fn test_it_injects_livewire_assets_html_only(app: Application) {
     let html = page(&app, "html-only").await;
     assert!(html.starts_with("<html><style"), "{}", excerpt(&html));
@@ -109,7 +108,6 @@ async fn test_it_injects_livewire_assets_html_only(app: Application) {
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-8: </body > with whitespace isn't found"]
 async fn test_it_injects_livewire_assets_weirdly_formatted_html(app: Application) {
     let html = page(&app, "weird").await;
     assert!(styles_before(&html, "</head>"), "{}", excerpt(&html));
@@ -117,7 +115,6 @@ async fn test_it_injects_livewire_assets_weirdly_formatted_html(app: Application
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-8: </body > with whitespace isn't found"]
 async fn test_it_injects_livewire_assets_html_with_header(app: Application) {
     let html = page(&app, "header").await;
     assert!(styles_before(&html, "</Head>"), "{}", excerpt(&html));
