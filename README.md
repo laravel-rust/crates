@@ -48,7 +48,7 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 
 | Packages | Laravel Rust | Rust |
 | --- | --- | --- |
-| 0.1, 0.2 | 0.2 | 1.99 or later |
+| 0.1 to 0.3 | 0.2 | 1.99 or later |
 
 Laravel Rust is in beta, and a new minor version may change its API. Each package says which version it was built and tested against.
 

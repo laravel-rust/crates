@@ -1876,6 +1876,10 @@ Some things work differently:
 
 Not carried over yet: file uploads, lazy components, streaming, `#[Reactive]` and `#[Modelable]`, `Form` classes beyond structs with rules, and Blade's `@script`, `@assets` and `@persist`.
 
+## Performance
+
+In a [benchmark](https://github.com/laravel-rust/crates/blob/main/benchmarks/livewire/README.md) that serves the same four components with the same requests on one 4-vCPU GitHub Actions runner, laravel-livewire 0.2.0 answered 4.4 to 12.3 times as many requests per second as PHP Livewire 3.8.13 on Laravel Octane with FrankenPHP, the faster of the two PHP setups measured, and 7.4 to 13.5 times as many as on nginx with PHP-FPM, at 32 connections. At one connection its median answer took 0.7 to 1.3 ms, against 2.5 to 13.4 ms on Octane, and its server held 102 MB of memory at rest, against 184 MB for FrankenPHP and 142 MB for nginx with PHP-FPM. The components are small and synthetic: a real application spends much of its time in its database and its own code, and will see smaller differences.
+
 ## Development
 
 The crate lives in the [laravel-rust/crates](https://github.com/laravel-rust/crates) workspace, with its macros in `laravel-livewire-macros`. Its tests run components in a booted Laravel Rust application on SQLite. The integration tests post the requests livewire.js sends, some of them recorded from livewire.js in Chrome, and the browser tests drive the shipped livewire.js in Chrome through [laravel-dusk](https://crates.io/crates/laravel-dusk), so they need Chrome or Chromium:

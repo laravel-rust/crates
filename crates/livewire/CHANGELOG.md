@@ -32,6 +32,7 @@ Fixed, where a fresh install from the published README found the crate or the RE
 
 Documented, after the review of this release:
 
+- A Performance section with the results of the [benchmark](https://github.com/laravel-rust/crates/blob/main/benchmarks/livewire/README.md) against PHP Livewire 3.8.13.
 - An action's parameters, and a listener's, are read the way form fields are: `"1"` fills a number, `"on"` a `bool`, and an empty string an `Option`'s `None`. The README said "with serde". This is safe, since the page chooses every parameter either way: check a parameter's value, not how it was spelled.
 - `reset` with a path, like `reset` of a whole property, is the application's own code, so it puts back `#[locked]` values too, as Livewire's does: never reset a path that the page chose.
 
