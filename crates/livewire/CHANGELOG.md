@@ -6,6 +6,7 @@ All notable changes to `laravel-livewire` are documented here.
 
 Fixed, where PHP Livewire 3.8.13's own unit tests found the crate doing otherwise:
 
+- `validate_only` of a field whose list item or key isn't there, such as `validate_only("items.0.name")` with no items, checks the field as missing, as Livewire's `validateOnly` does: a `required` rule fails with its message. Before, the item's rules didn't run and the check passed. The list grows by one empty item at most, and only in what the rules see (LW-4).
 - `reset` takes a path inside a property, as Livewire's `reset('form.title')` does: `reset(&["form.title"])` puts back the title a new component has, and `reset(&["form.content.foo"])` that key alone, or removes it where a new component has none. Before, a path reset nothing, silently. A path with a `*`, or inside a model, is still left as it is (LW-10).
 - Livewire's styles and script find a page's `</head>` and `</body>` whatever the whitespace inside the tags, as in `</body\n>`, and a page without a head and a body gets the styles right after its `<html>` tag, as Livewire puts them. Before, the script went after a `</body\n>`, and such a page got the styles at its very start, before `<html>` and before a doctype, which puts browsers in quirks mode.
 - `gotoPage` and `setPage` turn a page that isn't a whole number to the whole number before it, as Livewire's `(int)` does: `gotoPage(2.5)` and `gotoPage('2.5')` go to page 2. Before, `2.5` went to page 1 and `'2.5'` was refused with a `400`.

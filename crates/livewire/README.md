@@ -883,7 +883,7 @@ A property with rules is also checked whenever the page changes it, so with `wir
 
 The component has more for the error bag:
 
-- `self.validate_only("email").await?` checks one field's rules, which see every property, and keeps the other fields' messages. A `*` stands for any one segment: `validate_only("items.*.name")` checks the name of every item
+- `self.validate_only("email").await?` checks one field's rules, which see every property, and keeps the other fields' messages. A `*` stands for any one segment: `validate_only("items.*.name")` checks the name of every item. A field whose list item or key isn't there, such as `items.0.name` of an empty list, is checked as missing, so a `required` rule fails
 - `self.add_error("email", "That address is taken.")` adds a message
 - `invalid!(email => "That address is taken.")`, from `laravel::validation`, returns a validation error from a method, as `validate` does
 - `self.reset_validation()` empties the bag, and `self.reset_error("email")` forgets one field

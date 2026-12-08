@@ -139,8 +139,58 @@ pub mod __private {
                     input.insert(expected, value);
                 }
             }
+            // `validate_only` of a field whose list item or key isn't there, such as
+            // `items.0.name` of an empty list: an empty item takes its place, so that the
+            // field's rules run, and fail where it is required, as Livewire's `validateOnly`
+            // checks a field that the data doesn't have...
+            if let Some(field) =
+                Frame::current().and_then(|frame| frame.state().validating_only.clone())
+            {
+                make_room(&mut input, &field);
+            }
             rules.validate(&input).await
         })
+    }
+
+    /// Adds the empty objects that `field` passes through where `input` has no list item or key
+    /// for them, and leaves what is there as it is. A path with a `*` adds nothing.
+    fn make_room(input: &mut Map, field: &str) {
+        let Some(segments) = crate::value::segments(field) else {
+            return;
+        };
+        if segments.contains(&"*") {
+            return;
+        }
+        let Some((first, rest)) = segments.split_first() else {
+            return;
+        };
+        let Some(mut current) = input.get_mut(*first) else {
+            return;
+        };
+        // Every segment but the field's own: the field stays missing, for its rules to see...
+        for segment in rest.iter().take(rest.len().saturating_sub(1)) {
+            if current.is_null() {
+                *current = Value::Object(Map::new());
+            }
+            current = match current {
+                Value::Object(entries) => entries
+                    .entry((*segment).to_owned())
+                    .or_insert_with(|| Value::Object(Map::new())),
+                Value::Array(items) => {
+                    let Some(place) = crate::value::position(segment) else {
+                        return;
+                    };
+                    if place == items.len() {
+                        items.push(Value::Object(Map::new()));
+                    }
+                    match items.get_mut(place) {
+                        Some(item) => item,
+                        None => return,
+                    }
+                }
+                _ => return,
+            };
+        }
     }
 
     /// A JSON map, as properties are dehydrated into.

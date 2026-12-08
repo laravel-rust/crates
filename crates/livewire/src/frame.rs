@@ -401,6 +401,10 @@ pub(crate) struct FrameState {
     /// The route parameters a full-page component mounts with, by name, as the route has them:
     /// models among them are found through the route's binding.
     pub route_params: Vec<(String, String)>,
+    /// The field that `validate_only` checks while it runs, such as `items.0.name`: the rules
+    /// see it even where its list item or key isn't in the data, as Livewire's `validateOnly`
+    /// does.
+    pub validating_only: Option<String>,
 }
 
 /// The component being run.

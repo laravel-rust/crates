@@ -747,7 +747,6 @@ async fn test_validate_deeply_nested_component_properties(app: Application) {
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-4: validate_only of a field in a missing list item passes"]
 async fn test_validating_only_a_specific_field_wont_throw_an_error_if_the_array_key_doesnt_exist(
     app: Application,
 ) {

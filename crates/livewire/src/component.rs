@@ -1027,6 +1027,8 @@ pub trait Component: Properties {
     /// Checks the rules of one field, such as `form.email`, keeping the other fields' errors.
     /// Only the rules of the field's property run, and they see every property's value. A `*`
     /// stands for any one segment, so `items.*.name` checks the name of every item.
+    /// A field whose list item or key isn't there, such as `items.0.name` of an empty list, is
+    /// checked as missing, as Livewire's `validateOnly` checks it.
     ///
     /// # Errors
     ///
@@ -1040,7 +1042,10 @@ pub trait Component: Properties {
             no_rules::<Self>()?;
             let field: &str = &field;
             let property = field.split('.').next().unwrap_or(field);
-            crate::lifecycle::only_matching(&frame, field, self.validate_property(property).await)
+            frame.state().validating_only = Some(field.to_owned());
+            let result = self.validate_property(property).await;
+            frame.state().validating_only = None;
+            crate::lifecycle::only_matching(&frame, field, result)
         })
     }
 
