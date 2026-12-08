@@ -232,7 +232,7 @@ The derive reads the fields, and `#[component]` reads the methods. Every compone
 
 A component's name is where it is: `app::livewire::posts::create_post::CreatePost` is `posts.create-post`, the modules after `livewire` and the struct's name in kebab case, with a file named like its struct counted once. So give each component a file of its own, named like its struct, as `make:livewire` does: a `CreatePost` in `src/livewire/posts.rs` would be `posts.create-post` too, but one in `src/livewire/blog.rs` would be `blog.create-post`. A component outside a `livewire` module is the struct's name: `CreatePost` is `create-post`. Choose the name yourself with `#[component(name = "post-editor")]`.
 
-A component renders the view `livewire.<name>`, here `resources/views/livewire/posts/create-post.html`. The view sees the public fields, the [computed properties](#computed-properties) and the [errors](#validation), and has one root element, which Livewire adds its attributes to:
+A component renders the view `livewire.<name>`, here `resources/views/livewire/posts/create-post.html`. The view sees the public fields, the [computed properties](#computed-properties) and the [errors](#validation), and has one root element, which Livewire adds its attributes to. With `APP_DEBUG` on, a view that renders more than one fails the component's first render with an error, as Livewire's does; `<script>` elements may follow the root:
 
 ```html
 <form wire:submit="save">

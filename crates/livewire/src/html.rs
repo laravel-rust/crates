@@ -115,6 +115,87 @@ pub(crate) fn is_safe_redirect(url: &str) -> bool {
     scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
 }
 
+/// Elements that have no closing tag.
+const VOID_ELEMENTS: [&str; 14] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
+/// Elements whose content is text, where a `<` starts no tag.
+const TEXT_ELEMENTS: [&str; 4] = ["script", "style", "textarea", "title"];
+
+/// How many elements stand at the top of `html`, `<script>` elements aside, as Livewire counts
+/// them to warn about a view with more than one root element. Comments, a doctype and text don't
+/// count. A closing tag closes the innermost open element of its name, and one that closes none
+/// is passed over, as browsers do.
+pub(crate) fn root_elements(html: &str) -> usize {
+    let mut open: Vec<String> = Vec::new();
+    let mut count = 0;
+    let mut rest = html;
+    while let Some(start) = rest.find('<') {
+        rest = &rest[start..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
+            continue;
+        }
+        if rest.starts_with("<!") || rest.starts_with("<?") {
+            rest = rest.find('>').map_or("", |end| &rest[end + 1..]);
+            continue;
+        }
+        let closing = rest.starts_with("</");
+        let name: String = rest[if closing { 2 } else { 1 }..]
+            .chars()
+            .take_while(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | ':')
+            })
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if !name.starts_with(|character: char| character.is_ascii_alphabetic()) {
+            rest = &rest[1..];
+            continue;
+        }
+        let Some(end) = tag_end(rest) else {
+            break;
+        };
+        let self_closing = rest[..end - 1].ends_with('/');
+        rest = &rest[end..];
+        if closing {
+            if let Some(index) = open.iter().rposition(|element| *element == name) {
+                open.truncate(index);
+            }
+            continue;
+        }
+        if open.is_empty() && name != "script" {
+            count += 1;
+        }
+        if self_closing || VOID_ELEMENTS.contains(&name.as_str()) {
+            continue;
+        }
+        if TEXT_ELEMENTS.contains(&name.as_str()) {
+            let closing_tag = format!("</{name}");
+            let lowercase = rest.to_ascii_lowercase();
+            rest = lowercase.find(&closing_tag).map_or("", |end| &rest[end..]);
+        }
+        open.push(name);
+    }
+    count
+}
+
+/// The position just after the `>` that ends the tag at the start of `html`, past quoted
+/// attribute values, which may hold a `>`.
+fn tag_end(html: &str) -> Option<usize> {
+    let mut quote = None;
+    for (index, character) in html.char_indices() {
+        match (quote, character) {
+            (None, '"' | '\'') => quote = Some(character),
+            (Some(open), _) if open == character => quote = None,
+            (None, '>') => return Some(index + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub(crate) fn marker(nonce: &str, index: usize) -> String {
     format!("<!--livewire:{nonce}:{index}-->")
 }
@@ -318,6 +399,27 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_elements_are_counted_as_livewire_counts_them() {
+        for (html, count) in [
+            ("<div>One</div>", 1),
+            ("  <!-- a comment -->\n<div>One</div>\n", 1),
+            ("<div>First</div>\n\n<div>Second</div>", 2),
+            ("<div>First</div>\n<script>let a = '<div>';</script>", 1),
+            ("<div><p>a<p>b</div><div></div>", 2),
+            ("<div title=\"a > b\"><br><img src=x></div>", 1),
+            ("<div><svg><path d=\"M0\"/></svg></div>", 1),
+            ("<div></span></div>", 1),
+            ("<div><textarea><div></textarea></div>", 1),
+            ("<div><!--[if BLOCK]><![endif]--></div>", 1),
+            ("<div>a < b, 1 <2</div>", 1),
+            ("text only", 0),
+            ("<input><input>", 2),
+        ] {
+            assert_eq!(root_elements(html), count, "{html}");
+        }
+    }
 
     #[test]
     fn a_file_name_has_no_line_separator_and_names_no_windows_device() {

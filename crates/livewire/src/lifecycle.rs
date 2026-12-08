@@ -12,7 +12,7 @@ use crate::component::{Args, Attempt, Hook, HookOutcome, InputError};
 use crate::config::LivewireConfig;
 use crate::errors::{ErrorBag, refused, within, within_pattern};
 use crate::frame::{Frame, LEVELS_PER_TASK, PendingChild, Scope};
-use crate::html::{root_tag, with_root_attributes};
+use crate::html::{root_elements, root_tag, with_root_attributes};
 use crate::registry::{AnyComponent, Registration, Registry};
 use crate::snapshot::{Keys, MAX_CHILD_KEY_BYTES, Snapshot, SnapshotError, encode_child_key};
 use crate::value::{self, MAX_INPUT_DEPTH, MAX_SNAPSHOT_DEPTH, REMOVAL};
@@ -308,6 +308,17 @@ async fn mount_in_frame(
             return Err(laravel::Error::new(302, Redirecting(url)));
         }
         scope.mark_redirected();
+    }
+
+    // With APP_DEBUG on, a view with more than one root element fails, as Livewire's does: livewire.js
+    // keeps only the first one in step with the component...
+    if laravel::config().app.debug
+        && let Some((html, _, _)) = &rendered
+        && root_elements(html) > 1
+    {
+        return Err(laravel::Error::msg(format!(
+            "Livewire supports one root element per component, and the view of the `{name}` component renders more than one: wrap them in a single element, such as `<div>..</div>`. `<script>` elements may follow it. (Checked while APP_DEBUG is on.)"
+        )));
     }
 
     let (html, children, mounts) = rendered.unwrap_or_else(|| {

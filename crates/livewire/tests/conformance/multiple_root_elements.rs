@@ -1,7 +1,8 @@
 //! `src/Features/SupportMultipleRootElementDetection/UnitTest.php`.
 //!
 //! PHP's `app.debug` is `APP_DEBUG`. PHP throws `MultipleRootElementsDetectedException` from the
-//! mount; the port expects the mount to fail.
+//! mount ("Livewire only supports one HTML element per component. Multiple root elements detected
+//! for component: [..]"); the port expects the mount to fail with an error that says as much.
 
 use laravel::Application;
 use laravel_livewire::Livewire;
@@ -30,13 +31,19 @@ pub struct ARootAndAScript {}
 impl ARootAndAScript {}
 
 #[laravel::test(app = debug)]
-#[ignore = "LW-12: two root elements render without an error when APP_DEBUG is on"]
 async fn test_two_or_more_root_elements_throws_an_error(app: Application) {
     let component = Livewire::test::<TwoRootElements>(&app).await;
+    let response = component.response().unwrap();
     assert!(
-        !component.response().unwrap().status().is_success(),
+        !response.status().is_success(),
         "a view with two root elements should fail its mount when APP_DEBUG is on, it answered {}",
-        component.response().unwrap().status()
+        response.status()
+    );
+    // The error says what PHP's says: one root element per component, and which component.
+    let body = response.text();
+    assert!(
+        body.contains("one root element per component") && body.contains("conformance.roots.two"),
+        "the error should name the rule and the component"
     );
 }
 
