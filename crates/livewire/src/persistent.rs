@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use laravel::auth::{Authenticate, RedirectIfAuthenticated, RequireVerifiedEmail};
 use laravel::axum::Router;
 use laravel::axum::body::Body;
+use laravel::axum::extract::{MatchedPath, OriginalUri};
 use laravel::axum::http::{self, Method, StatusCode, Uri, header};
 use laravel::axum::response::IntoResponse as _;
 use laravel::container::Registrar;
@@ -257,18 +258,27 @@ pub(crate) async fn pass(origin: &Origin, scope: &Arc<Scope>) -> laravel::Result
     ))
 }
 
-/// A copy of the update request, with the page's method and path, and without a body or the
-/// update endpoint's route.
+/// A copy of the update request, with the page's method and path, and without a body.
+///
+/// The framework reads a request's path and URLs from axum's `OriginalUri`, which the update
+/// request has for the update endpoint: the page's path takes its place, so that `path()`,
+/// `url()` and `full_url()` name the page. axum's `MatchedPath` names the update endpoint's
+/// route, and can't be made for the page's, so it goes. The route that `current_route` finds
+/// stays the update endpoint's: the framework reads it from the request's context when the
+/// request has none, and has no way to make the page's.
 fn probe(origin: &Origin, scope: &Scope) -> laravel::Result<http::Request<Body>> {
     let mut parts = scope
         .parts()
         .ok_or_else(|| laravel::Error::msg("the update request's parts weren't kept"))?;
     parts.method = Method::from_bytes(origin.method.as_bytes())
         .map_err(|_| refused(419, "the snapshot names no HTTP method"))?;
-    parts.uri = origin
+    let page = origin
         .path
         .parse::<Uri>()
         .map_err(|_| refused(419, "the snapshot names no path"))?;
+    parts.extensions.insert(OriginalUri(page.clone()));
+    parts.extensions.remove::<MatchedPath>();
+    parts.uri = page;
     parts.extensions.remove::<CurrentRoute>();
     parts.headers.remove(header::CONTENT_LENGTH);
     parts.headers.remove(header::CONTENT_TYPE);

@@ -389,6 +389,9 @@ pub(crate) struct FrameState {
     /// Whether the component is rendering: from its `rendering` hook until its view is done,
     /// which is when its own code may place children.
     pub rendering: bool,
+    /// Whether the component's code may read the page's address: while it mounts, until its
+    /// `authorize` hook runs, which then sees what the code made of it.
+    pub reads_address: bool,
     pub js: Vec<String>,
     /// Effects of the application's own, by name.
     pub effects: indexmap::IndexMap<String, Value>,

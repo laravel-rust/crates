@@ -17,6 +17,8 @@ mod round2;
 mod round3;
 mod round4;
 mod round4_fixes;
+mod round4b;
+mod round4b_fixes;
 
 use laravel::testing::TestResponse;
 use serde_json::{Value, json};

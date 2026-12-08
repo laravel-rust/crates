@@ -986,7 +986,7 @@ impl<'de> MapAccess<'de> for Entries {
         match self.entries.next() {
             Some((key, value)) => {
                 self.value = Some(value);
-                seed.deserialize(Lenient(Value::String(key))).map(Some)
+                seed.deserialize(Key(key)).map(Some)
             }
             None => Ok(None),
         }
@@ -1001,6 +1001,146 @@ impl<'de> MapAccess<'de> for Entries {
 
     fn size_hint(&self) -> Option<usize> {
         Some(self.entries.len())
+    }
+}
+
+/// A map's key, read as [`Lenient`] reads text, except that a number or a boolean is read only
+/// as it is written: `2`, and not `02`, `+2` or ` 2`; `true`, and not `1` or `on`. A key of a map
+/// with numbers for keys then has one spelling, as a place in a list has, so that a check on
+/// `scores.2` hears every change of entry 2. Keys that are text stay as they are.
+struct Key(String);
+
+/// Whether `text` is a whole number as it is written: digits without zeros in front, with a `-`
+/// in front of any number but 0.
+fn written_out(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && ((digits == "0" && digits.len() == text.len()) || !digits.starts_with('0'))
+}
+
+macro_rules! key_integers {
+    ($($method:ident),*) => {
+        $(
+            fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, LenientError> {
+                if !written_out(&self.0) {
+                    return Err(mismatch(
+                        &Value::String(self.0),
+                        Expected::Integer,
+                        "a number as it is written",
+                    ));
+                }
+                Lenient(Value::String(self.0)).$method(visitor)
+            }
+        )*
+    };
+}
+
+macro_rules! key_as_text {
+    ($($method:ident),*) => {
+        $(
+            fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, LenientError> {
+                Lenient(Value::String(self.0)).$method(visitor)
+            }
+        )*
+    };
+}
+
+impl<'de> Deserializer<'de> for Key {
+    type Error = LenientError;
+
+    key_integers!(
+        deserialize_i8,
+        deserialize_i16,
+        deserialize_i32,
+        deserialize_i64,
+        deserialize_i128,
+        deserialize_u8,
+        deserialize_u16,
+        deserialize_u32,
+        deserialize_u64,
+        deserialize_u128
+    );
+
+    key_as_text!(
+        deserialize_any,
+        deserialize_f32,
+        deserialize_f64,
+        deserialize_char,
+        deserialize_str,
+        deserialize_string,
+        deserialize_bytes,
+        deserialize_byte_buf,
+        deserialize_option,
+        deserialize_unit,
+        deserialize_seq,
+        deserialize_map,
+        deserialize_identifier,
+        deserialize_ignored_any
+    );
+
+    fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, LenientError> {
+        match self.0.as_str() {
+            "true" => visitor.visit_bool(true),
+            "false" => visitor.visit_bool(false),
+            _ => Err(mismatch(
+                &Value::String(self.0),
+                Expected::Boolean,
+                "`true` or `false`",
+            )),
+        }
+    }
+
+    fn deserialize_unit_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, LenientError> {
+        Lenient(Value::String(self.0)).deserialize_unit_struct(name, visitor)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, LenientError> {
+        // A key such as `struct ProductId(u32)` is read as what it wraps is, as written...
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_tuple<V: Visitor<'de>>(
+        self,
+        len: usize,
+        visitor: V,
+    ) -> Result<V::Value, LenientError> {
+        Lenient(Value::String(self.0)).deserialize_tuple(len, visitor)
+    }
+
+    fn deserialize_tuple_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        len: usize,
+        visitor: V,
+    ) -> Result<V::Value, LenientError> {
+        Lenient(Value::String(self.0)).deserialize_tuple_struct(name, len, visitor)
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, LenientError> {
+        Lenient(Value::String(self.0)).deserialize_struct(name, fields, visitor)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, LenientError> {
+        Lenient(Value::String(self.0)).deserialize_enum(name, variants, visitor)
     }
 }
 
@@ -1218,26 +1358,81 @@ mod tests {
     }
 
     #[test]
-    fn a_numbered_key_of_a_map_is_spelled_one_way() {
-        // serde_json reads a number that is a map's key as it reads any number, so a path
-        // such as `scores.01` names no entry of a map with numbers for keys: it is refused,
-        // where it could otherwise be another path to `scores.1`.
-        for other in ["01", "+1", " 1", "1 ", "1.0", "1e0", "-0"] {
+    fn a_numbered_key_is_read_as_it_is_written_by_the_crates_reader() {
+        // The crate's own reader, which properties, input and state go through.
+        for other in ["02", "+2", " 2", "2 ", "002", "-0", "2.0", ""] {
             let mut raw = Map::new();
             raw.insert(other.to_owned(), json!("b"));
             let raw = Value::Object(raw);
             assert!(
-                serde_json::from_value::<BTreeMap<u32, String>>(raw.clone()).is_err(),
+                from_value::<BTreeMap<u32, String>>(raw.clone()).is_err(),
                 "{other:?}"
             );
             assert!(
-                serde_json::from_value::<BTreeMap<i64, String>>(raw).is_err(),
+                from_value::<BTreeMap<i64, String>>(raw).is_err(),
                 "{other:?}"
             );
         }
-        assert!(serde_json::from_value::<BTreeMap<bool, u8>>(json!({ "True": 1 })).is_err());
-        let read = serde_json::from_value::<BTreeMap<u32, String>>(json!({ "1": "a" }));
-        assert_eq!(read.unwrap()[&1], "a");
+        for (written, key) in [("0", 0_i64), ("2", 2), ("-3", -3), ("10", 10)] {
+            let read = from_value::<BTreeMap<i64, String>>(json!({ written: "a" })).unwrap();
+            assert_eq!(read.keys().collect::<Vec<_>>(), [&key], "{written:?}");
+        }
+        // A key that is text stays as it came; a boolean is `true` or `false`.
+        let text = from_value::<BTreeMap<String, u8>>(json!({ "02": 1, "+2": 2, " 2": 3 }));
+        assert_eq!(text.unwrap().len(), 3);
+        assert!(from_value::<BTreeMap<bool, u8>>(json!({ "true": 1, "false": 0 })).is_ok());
+        for other in ["1", "on", "TRUE", " true"] {
+            let mut raw = Map::new();
+            raw.insert(other.to_owned(), json!(1));
+            assert!(
+                from_value::<BTreeMap<bool, u8>>(Value::Object(raw)).is_err(),
+                "{other:?}"
+            );
+        }
+        // Values are read as before: `"02"` still fills a number.
+        assert_eq!(from_value::<u32>(json!("02")).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_key_in_another_shape_is_read_as_it_is_written_too() {
+        #[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+        struct ProductId(u32);
+
+        #[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+        #[serde(rename_all = "snake_case")]
+        enum Stage {
+            Draft,
+            Published,
+        }
+
+        // A key that wraps a number is read as the number is.
+        let read = from_value::<BTreeMap<ProductId, String>>(json!({ "7": "a" })).unwrap();
+        assert_eq!(read.keys().collect::<Vec<_>>(), [&ProductId(7)]);
+        for other in ["07", "+7", " 7"] {
+            let mut raw = Map::new();
+            raw.insert(other.to_owned(), json!("a"));
+            let read = from_value::<BTreeMap<ProductId, String>>(Value::Object(raw));
+            assert!(read.is_err(), "{other:?}");
+        }
+        // A key that names a variant names it as serde does, and nothing else does.
+        let read = from_value::<BTreeMap<Stage, u8>>(json!({ "draft": 1, "published": 2 }));
+        assert_eq!(read.unwrap().len(), 2);
+        for other in ["Draft", " draft", "draft ", "DRAFT", "0"] {
+            let mut raw = Map::new();
+            raw.insert(other.to_owned(), json!(1));
+            let read = from_value::<BTreeMap<Stage, u8>>(Value::Object(raw));
+            assert!(read.is_err(), "{other:?}");
+        }
+        // The widest numbers, as the server writes them.
+        let edges = json!({ "-9223372036854775808": 1, "9223372036854775807": 2 });
+        assert_eq!(from_value::<BTreeMap<i64, u8>>(edges).unwrap().len(), 2);
+        let widest = json!({ "18446744073709551615": 1 });
+        assert_eq!(
+            from_value::<BTreeMap<u64, u8>>(widest).unwrap()[&u64::MAX],
+            1
+        );
+        assert!(from_value::<BTreeMap<u8, u8>>(json!({ "256": 1 })).is_err());
+        assert!(from_value::<BTreeMap<u8, u8>>(json!({ "-1": 1 })).is_err());
     }
 
     #[test]

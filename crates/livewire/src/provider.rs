@@ -48,8 +48,11 @@ impl LivewireServiceProvider {
     ///
     /// The update runs the middleware given here, not the route's own copy, so it takes a
     /// middleware type without fields, such as a `#[middleware]` function or a unit struct: its
-    /// copies can't differ. It sees the page's method, path and headers, but not the page's route
-    /// parameters. Check what depends on the route in the component's `authorize` hook.
+    /// copies can't differ. It gets the page's method and path, as `request.method()`,
+    /// `request.path()` and `request.url()` give them, without the page's query string, and the
+    /// update request's headers. The route it reads, with `current_route`, `route` and
+    /// `route_is`, is the update endpoint's, not the page's: check what depends on the page's
+    /// route or its parameters in the component's `authorize` hook.
     ///
     /// # Panics
     ///

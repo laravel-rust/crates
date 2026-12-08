@@ -701,9 +701,9 @@ impl Attempt {
     /// gave a value, each as a path: `filters.status` for `?filters[status]=open`, and
     /// `paginators.page` for `?page=2`. A value that didn't fit its property, or that the
     /// server's own parameter overruled, changed nothing and isn't listed. What the component's
-    /// own code reads from the request, in `mount` or with
-    /// [`Paginators::page`](crate::Paginators::page), isn't listed either: the code that
-    /// reads it checks it.
+    /// own code reads from the request isn't listed either, such as the page that
+    /// [`Paginators::page`](crate::Paginators::page) takes from the address in `mount`: the
+    /// hook sees that in the component's state.
     #[must_use]
     pub fn updates(&self) -> &[String] {
         &self.updates
@@ -1132,6 +1132,17 @@ pub(crate) const BUILT_IN_EFFECTS: &[&str] = &[
 const OBJECT_NAMES: &[&str] = &["__proto__", "constructor", "prototype"];
 
 pub(crate) fn set_download(frame: &Frame, file: Download) -> laravel::Result<()> {
+    // The limit is the request's: one request carries many components, and each may answer
+    // with a file. The request keeps the count, and the task that runs the component has the
+    // request. A task that the component started has not, even with a `Current` that it was
+    // given: a file from there would go uncounted, so it is no file. This comes first, since
+    // a task of tokio's own has no application to read the limit from either...
+    let Some(scope) = Scope::current() else {
+        return Err(laravel::Error::msg(format!(
+            "the download `{}` comes from a task that the component started, which has no request to count the file in: send it from the action itself",
+            file.file_name()
+        )));
+    };
     let limit = crate::config::LivewireConfig::current()
         .max_download_kilobytes
         .saturating_mul(1024);
@@ -1142,12 +1153,9 @@ pub(crate) fn set_download(frame: &Frame, file: Download) -> laravel::Result<()>
             file.len()
         )));
     }
-    // The limit is the request's: one request carries many components, and each may answer
-    // with a file. A second file from one component takes the place of its first...
+    // A second file from one component takes the place of its first...
     let replaced = frame.state().download.as_ref().map_or(0, Download::len);
-    if let Some(scope) = Scope::current()
-        && !scope.admit_download(file.len(), replaced, limit)
-    {
+    if !scope.admit_download(file.len(), replaced, limit) {
         return Err(crate::errors::refused(
             413,
             format!(
@@ -1193,6 +1201,11 @@ fn add_effect(frame: &Frame, name: &str, value: impl Serialize) -> laravel::Resu
 /// The component that the current task is running: what [`current`] returns, for code that
 /// has no `&self` of the component, such as a notification helper that an action calls. It
 /// does what the component's own methods of the same names do.
+///
+/// What it adds goes to the browser with the answer to the request, so use it while the action
+/// or the hook that the request runs is running. A task that the component starts may take it
+/// along, but has no request of its own: a file sent from there is refused, since the request
+/// couldn't count it against its limit.
 ///
 /// ```no_run
 /// # use laravel_livewire::prelude::*;
@@ -1282,7 +1295,8 @@ impl Current {
     ///
     /// # Errors
     ///
-    /// Fails as [`Component::download`] does.
+    /// Fails as [`Component::download`] does, and in a task that the component started, which
+    /// has no request to count the file in: send the file from the action itself.
     pub fn download(&self, file: Download) -> laravel::Result<()> {
         set_download(&self.frame, file)
     }

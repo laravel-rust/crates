@@ -248,9 +248,12 @@ async fn mount_in_frame(
     let from_url = init_from_url(component, registration, &given, scope).await?;
 
     let args = Args::Named(&props);
-    component.hook(Hook::Boot).await?;
-    component.hook(Hook::Mount(&args)).await?;
-    component.hook(Hook::Booted).await?;
+    // Until `authorize` runs, the component's code may read the page's address, as
+    // `Paginators::page` does: the hook then sees what the code made of it. Later, it couldn't...
+    frame.state().reads_address = true;
+    let booted = boot_and_mount(component, &args).await;
+    frame.state().reads_address = false;
+    booted?;
     // What the address set is a change the visitor made, as an update is: `authorize` hears of
     // it, so a rule about who may change a property holds for the first value too...
     let mut attempt = Attempt {
@@ -334,6 +337,14 @@ async fn mount_in_frame(
         snapshot: encoded,
         effects,
     })
+}
+
+/// Runs the hooks of a component that mounts, up to `authorize`: `boot`, `mount` and `booted`.
+async fn boot_and_mount(component: &mut dyn AnyComponent, args: &Args<'_>) -> laravel::Result<()> {
+    component.hook(Hook::Boot).await?;
+    component.hook(Hook::Mount(args)).await?;
+    component.hook(Hook::Booted).await?;
+    Ok(())
 }
 
 /// Gives the `#[url]` properties their first values from the page's query string, read the way

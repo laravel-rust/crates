@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::component::Args;
 use crate::errors::refused;
-use crate::frame::Scope;
+use crate::frame::{Frame, Scope};
 
 /// The name of the paginator a component has when it names none.
 const DEFAULT: &str = "page";
@@ -56,7 +56,8 @@ const MAX_PAGE: u64 = u32::MAX as u64;
 /// ```
 ///
 /// A component starts with one paginator, `page`, on page 1. [`named`](Self::named) starts with
-/// others, and [`page`](Self::page) adds one the first time it is asked for. The browser can turn
+/// others, and [`page`](Self::page) adds one the first time it is asked for: on the page that
+/// the address names for it while the component mounts, and on page 1 after. The browser can turn
 /// the pages of the paginators a component has, and can't add or drop any. Neither can anything
 /// else that sets the property from outside, such as a query string, a parameter or `fill`:
 /// they give pages to the names the component has. That is so for a property that is a
@@ -119,19 +120,25 @@ impl Paginators {
         self.0.get(name).copied().unwrap_or(1)
     }
 
-    /// The page the paginator `name` is on. A paginator the component doesn't have yet is added:
-    /// on the page that the page's query string names for it, as `?comments=3` does, or on
-    /// page 1.
+    /// The page the paginator `name` is on. A paginator the component doesn't have yet is
+    /// added. While the component mounts, in `boot`, `mount` or `booted`, it starts on the page
+    /// that the page's query string names for it, as `?comments=3` does, or on page 1. The
+    /// component's `authorize` hook runs after those, and sees that page with
+    /// [`current`](Self::current). Anywhere else, such as while the component renders, in an
+    /// action or in a later request, the hook has already run, so a new paginator starts on
+    /// page 1 whatever the address says: ask in `mount` for the paginators that a link may name.
     ///
-    /// That page is the visitor's choice, read when your code asks for it: `authorize` isn't
-    /// told of it, as it is told of the pages that `#[url]` takes from the query string for
-    /// the paginators a component has before it mounts. Where not everyone may see every page,
-    /// let `authorize` look at [`current`](Self::current).
+    /// A page that the browser turns, with `gotoPage`, `setPage` or `nextPage`, isn't seen by
+    /// `authorize` either, which runs before the call: a limit on the pages a user may see
+    /// belongs where the query runs.
     pub fn page(&mut self, name: &str) -> u64 {
         if let Some(page) = self.0.get(name) {
             return *page;
         }
-        let asked = Scope::current()
+        // The address, only while `authorize` is still to see what the component made of it...
+        let asked = Frame::current()
+            .filter(|frame| frame.state().reads_address)
+            .and_then(|_| Scope::current())
             .and_then(|scope| scope.query().get(name).and_then(page_number))
             .unwrap_or(1);
         if is_name(name) && self.0.len() < MAX_PAGINATORS {
