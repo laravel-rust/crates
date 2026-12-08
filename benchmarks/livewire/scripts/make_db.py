@@ -63,10 +63,8 @@ def digest(connection):
     return hasher.hexdigest()
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    path = sys.argv[1]
+def build(path):
+    """Writes the database at path, replacing any there, and returns (row count, SHA-256 of the rows)."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     for suffix in ("", "-journal", "-wal", "-shm"):
         if os.path.exists(path + suffix):
@@ -78,8 +76,18 @@ def main():
     connection.commit()
     connection.execute("vacuum")
     count = connection.execute("select count(*) from contacts").fetchone()[0]
-    print(f"{path}: {count} contacts, rows sha256 {digest(connection)}")
+    found = digest(connection)
     connection.close()
+    # Both PHP servers read it, PHP-FPM as this user and FrankenPHP's container as root.
+    os.chmod(path, 0o666)
+    return count, found
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    count, found = build(sys.argv[1])
+    print(f"{sys.argv[1]}: {count} contacts, rows sha256 {found}")
 
 
 if __name__ == "__main__":

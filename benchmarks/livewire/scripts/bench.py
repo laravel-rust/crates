@@ -38,6 +38,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import make_db
 import report
 import scenarios
 
@@ -558,7 +559,23 @@ class Run:
             finally:
                 server.stop()
 
+    def databases(self):
+        """Writes each application's copy of the database with the same script, and records the rows' digest."""
+        digests = {}
+        if "rust" in self.args.servers:
+            path = Path(self.args.rust_app) / "database" / "database.sqlite"
+            digests["rust"] = make_db.build(str(path))
+        if "fpm" in self.args.servers or "octane" in self.args.servers:
+            path = Path(self.args.php_app) / "database" / "bench.sqlite"
+            digests["php"] = make_db.build(str(path))
+        if len({found for found in digests.values()}) != 1:
+            raise RuntimeError(f"the databases differ: {digests}")
+        count, digest = next(iter(digests.values()))
+        self.results["database"] = {"contacts": count, "rows_sha256": digest}
+        log(f"Databases written: {count} contacts, rows sha256 {digest}")
+
     def go(self):
+        self.databases()
         if "rust" in self.args.servers:
             Rust(self.args, self.work).write_env()
         self.preflight()

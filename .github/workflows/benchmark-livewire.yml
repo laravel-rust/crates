@@ -90,10 +90,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: benchmarks/livewire/rust
+          cache-on-failure: true
 
-      - name: Cache oha
+      - name: Restore oha
         id: oha-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.oha
           key: oha-${{ env.OHA_VERSION }}-${{ runner.os }}-rust-${{ env.RUST_TOOLCHAIN }}
@@ -101,6 +102,13 @@ jobs:
       - name: Build oha
         if: steps.oha-cache.outputs.cache-hit != 'true'
         run: cargo install oha --version "$OHA_VERSION" --locked --root ~/.oha
+
+      - name: Save oha
+        if: steps.oha-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.oha
+          key: oha-${{ env.OHA_VERSION }}-${{ runner.os }}-rust-${{ env.RUST_TOOLCHAIN }}
 
       - name: Put oha on the path
         run: |
