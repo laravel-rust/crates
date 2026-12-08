@@ -18,6 +18,7 @@
     clippy::wrong_self_convention
 )]
 
+mod computed;
 mod page_components;
 mod testing;
 mod validation;
