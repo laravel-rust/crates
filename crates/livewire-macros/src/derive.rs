@@ -299,7 +299,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let dehydrate = properties.iter().map(|property| {
         let (name, ident) = (&property.name, property.ident);
         let kind = kind(property.ty);
-        quote!(data.insert(::std::string::String::from(#name), #kind.dehydrate(&self.#ident)?);)
+        quote!(data.insert(::std::string::String::from(#name), #lw::__private::dehydrated(#name, #kind.dehydrate(&self.#ident))?);)
     });
     let template = properties.iter().map(|property| {
         let (name, ident) = (&property.name, property.ident);

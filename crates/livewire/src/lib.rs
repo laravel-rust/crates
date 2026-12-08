@@ -193,6 +193,22 @@ pub mod __private {
         }
     }
 
+    /// A property's value as the snapshot stores it, with the property's name in the error of a
+    /// model that can't go to the browser.
+    ///
+    /// # Errors
+    ///
+    /// Fails as `dehydrated` does, naming `name` where the value is a model that isn't in the
+    /// database.
+    pub fn dehydrated(name: &str, dehydrated: laravel::Result<Value>) -> laravel::Result<Value> {
+        dehydrated.map_err(
+            |error| match error.downcast_ref::<crate::kind::UnsavedModel>() {
+                Some(unsaved) => laravel::Error::msg(unsaved.message(name)),
+                None => error,
+            },
+        )
+    }
+
     /// A JSON map, as properties are dehydrated into.
     pub type Map = serde_json::Map<String, Value>;
 

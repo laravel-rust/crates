@@ -171,6 +171,60 @@ fn key_of(value: Value, name: &str) -> laravel::Result<Value> {
     }
 }
 
+/// A model that isn't in the database, which can't go to the browser: the browser gets a model as
+/// its key, and the next request would look for a record that doesn't exist. The component's
+/// code adds the property's name, where it dehydrates the property.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnsavedModel {
+    /// The model's name in routes, such as `post`.
+    pub(crate) model: &'static str,
+    /// Its place in a list of models, when it is in one.
+    pub(crate) index: Option<usize>,
+}
+
+impl UnsavedModel {
+    /// What to tell the developer, for the property `property`.
+    pub(crate) fn message(&self, property: &str) -> String {
+        let model = self.model;
+        match self.index {
+            None => format!(
+                "the `{property}` property holds a `{model}` model that isn't in the database (its key is empty or zero). Livewire sends a model to the browser as its key, so the next request couldn't find it: make the property an `Option`, which comes back as `None`, or keep the record's fields in a form struct until it is saved"
+            ),
+            Some(index) => format!(
+                "item {index} of the `{property}` property is a `{model}` model that isn't in the database (its key is empty or zero). Livewire sends models to the browser as their keys, so the next request couldn't find it: save it before it goes in the list, or keep its fields in a form struct until it is saved"
+            ),
+        }
+    }
+}
+
+impl std::fmt::Display for UnsavedModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "a `{}` model that isn't in the database can't go to the browser",
+            self.model
+        )
+    }
+}
+
+impl std::error::Error for UnsavedModel {}
+
+/// Whether a model's route key says that it isn't in the database: Laravel Rust models have no
+/// `exists`, so an empty key, or one of zeros, such as `0` or the nil UUID, stands for it.
+fn is_unsaved_key(key: &str) -> bool {
+    key.bytes().all(|byte| byte == b'0' || byte == b'-')
+}
+
+fn unsaved<T: RouteModel>(index: Option<usize>) -> laravel::Error {
+    laravel::Error::new(
+        500,
+        UnsavedModel {
+            model: T::PARAMETER,
+            index,
+        },
+    )
+}
+
 fn snapshot_key(raw: &Value, field: &str) -> Option<Value> {
     value::meta(raw).and_then(|meta| meta.get(field)).cloned()
 }
@@ -324,10 +378,11 @@ impl<T: WireModel> ModelKind<T> for &Kind<T> {
     }
 
     fn dehydrate(&self, value: &T) -> laravel::Result<Value> {
-        Ok(model_tuple::<T>(
-            Some(Value::String(value.to_route_param())),
-            None,
-        ))
+        let key = value.to_route_param();
+        if is_unsaved_key(&key) {
+            return Err(unsaved::<T>(None));
+        }
+        Ok(model_tuple::<T>(Some(Value::String(key)), None))
     }
 
     fn template(&self, value: &T) -> laravel::Result<Value> {
@@ -405,10 +460,15 @@ impl<T: WireModel> OptionalModelKind<Option<T>> for &&Kind<Option<T>> {
     }
 
     fn dehydrate(&self, value: &Option<T>) -> laravel::Result<Value> {
+        // A model that isn't in the database travels without a key, as Livewire's ModelSynth
+        // sends none for a model that doesn't exist, and the next request has `None` there.
+        // (Livewire's has a new, empty model; Laravel Rust models have no `exists` to tell one.)
         Ok(model_tuple::<T>(
             value
                 .as_ref()
-                .map(|model| Value::String(model.to_route_param())),
+                .map(|model| model.to_route_param())
+                .filter(|key| !is_unsaved_key(key))
+                .map(Value::String),
             None,
         ))
     }
@@ -542,10 +602,14 @@ impl<T: WireModel> ModelListKind<Vec<T>> for &&&Kind<Vec<T>> {
     }
 
     fn dehydrate(&self, value: &Vec<T>) -> laravel::Result<Value> {
-        let keys = value
-            .iter()
-            .map(|model| Value::String(model.to_route_param()))
-            .collect();
+        let mut keys = Vec::with_capacity(value.len());
+        for (index, model) in value.iter().enumerate() {
+            let key = model.to_route_param();
+            if is_unsaved_key(&key) {
+                return Err(unsaved::<T>(Some(index)));
+            }
+            keys.push(Value::String(key));
+        }
         Ok(model_tuple::<T>(None, Some(keys)))
     }
 
@@ -799,3 +863,46 @@ pub trait ModelCheckModel {
 }
 
 impl<T: RouteModel> ModelCheckModel for &ModelProbe<T> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_of_nothing_or_zeros_is_a_model_that_isnt_saved() {
+        for key in ["", "0", "00000000-0000-0000-0000-000000000000"] {
+            assert!(is_unsaved_key(key), "{key:?}");
+        }
+        for key in [
+            "1",
+            "10",
+            "01",
+            "abc",
+            "00000000-0000-0000-0000-000000000001",
+        ] {
+            assert!(!is_unsaved_key(key), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn the_message_names_the_property_and_what_to_do() {
+        let single = UnsavedModel {
+            model: "post",
+            index: None,
+        };
+        assert!(
+            single
+                .message("draft")
+                .starts_with("the `draft` property holds a `post` model")
+        );
+        assert!(single.message("draft").contains("an `Option`"));
+        let item = UnsavedModel {
+            model: "post",
+            index: Some(3),
+        };
+        assert!(
+            item.message("posts")
+                .starts_with("item 3 of the `posts` property")
+        );
+    }
+}
