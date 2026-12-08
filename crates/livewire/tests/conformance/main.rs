@@ -30,6 +30,7 @@ mod nesting;
 mod page_components;
 mod pagination;
 mod redirects;
+mod release_tokens;
 mod testing;
 mod validation;
 mod wireables;
@@ -147,4 +148,53 @@ pub fn snapshot_of(response: &TestResponse, index: usize) -> Value {
             .expect("the response has the component's snapshot"),
     )
     .expect("the snapshot is JSON")
+}
+
+/// Signs a snapshot as the server does, for a test that rewrites the memo as a server with
+/// other settings would have written it: HMAC-SHA256 over the canonical JSON of the data and
+/// the memo without its children, with a key derived from `APP_KEY` and `APP_URL`. A copy of
+/// the integration tests' `sign` (tests/integration/hostile.rs).
+pub fn sign(data: &Value, memo: &Value) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+
+    fn canonical(value: &Value) -> String {
+        match value {
+            Value::Object(entries) => {
+                let mut keys: Vec<&String> = entries.keys().collect();
+                keys.sort();
+                let parts: Vec<String> = keys
+                    .into_iter()
+                    .map(|key| {
+                        format!(
+                            "{}:{}",
+                            Value::String(key.clone()),
+                            canonical(&entries[key])
+                        )
+                    })
+                    .collect();
+                format!("{{{}}}", parts.join(","))
+            }
+            Value::Array(items) => format!(
+                "[{}]",
+                items.iter().map(canonical).collect::<Vec<_>>().join(",")
+            ),
+            other => other.to_string(),
+        }
+    }
+
+    let mut memo = memo.clone();
+    memo.as_object_mut().unwrap().remove("children");
+    let text = format!(
+        "{{\"data\":{},\"memo\":{}}}",
+        canonical(data),
+        canonical(&memo)
+    );
+    let app_key = "base64:bGl2ZXdpcmUtdGVzdHMta2V5LWZvci1zbmFwc2hvdHM=";
+    let mut derive = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(app_key.as_bytes()).unwrap();
+    derive.update(b"laravel-livewire snapshot checksum\0");
+    derive.update(b"http://localhost");
+    let key = derive.finalize().into_bytes();
+    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(&key).unwrap();
+    mac.update(text.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
 }
