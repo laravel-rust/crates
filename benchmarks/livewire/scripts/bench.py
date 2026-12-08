@@ -56,6 +56,11 @@ SERVER_ORDER = ["fpm", "octane", "rust"]
 OCTANE_CONTAINER = "livewire-bench-octane"
 OCTANE_MAX_REQUESTS = 1_000_000
 MEMORY_INTERVAL = 0.25
+# The two JIT settings each PHP server is calibrated with: off, as PHP 8.3 ships, and the tracing JIT.
+JIT_SETTINGS = {
+    "off": {"opcache.jit": "disable", "opcache.jit_buffer_size": "0"},
+    "tracing": {"opcache.jit": "tracing", "opcache.jit_buffer_size": "128M"},
+}
 
 LOG = None
 
@@ -151,14 +156,16 @@ class Fpm(Server):
     key = "fpm"
     title = "PHP-FPM + nginx"
 
-    def __init__(self, args, work, children):
+    def __init__(self, args, work, children, jit="off"):
         super().__init__(args, work)
         self.app = Path(args.php_app)
         self.children = children
+        self.jit = jit
         self.fpm = self.nginx = None
 
     def settings(self):
-        return {"pm": "static", "pm.max_children": self.children, "nginx worker_processes": "auto"}
+        return {"pm": "static", "pm.max_children": self.children, "jit": self.jit, **JIT_SETTINGS[self.jit],
+                "nginx worker_processes": "auto"}
 
     def fill(self, template, **values):
         text = (BENCH / "php" / "conf" / template).read_text()
@@ -177,7 +184,8 @@ class Fpm(Server):
             "nginx.conf", RUN=self.run_dir, PORT=self.port, APP=self.app, NGINX=self.args.nginx_conf_dir))
         out = open(self.output_path, "a")
         environment = {**os.environ, "PHP_INI_SCAN_DIR": ":" + str(BENCH / "php" / "conf" / "php.d")}
-        self.fpm = subprocess.Popen([self.args.php_fpm, "-F", "-y", str(self.run_dir / "php-fpm.conf")],
+        jit = [f"-d{key}={value}" for key, value in JIT_SETTINGS[self.jit].items()]
+        self.fpm = subprocess.Popen([self.args.php_fpm, "-F", "-y", str(self.run_dir / "php-fpm.conf"), *jit],
                                     stdout=out, stderr=subprocess.STDOUT, env=environment)
         deadline = time.time() + 30
         while not (self.run_dir / "php-fpm.sock").exists():
@@ -212,22 +220,28 @@ class Octane(Server):
     key = "octane"
     title = "Octane + FrankenPHP"
 
-    def __init__(self, args, work):
+    def __init__(self, args, work, jit="off"):
         super().__init__(args, work)
         self.app = Path(args.php_app)
         self.workers = os.cpu_count()
+        self.jit = jit
         self.running = False
 
     def settings(self):
         return {"workers": self.workers, "max-requests": OCTANE_MAX_REQUESTS, "log-level": "error",
+                "jit": self.jit, **JIT_SETTINGS[self.jit],
                 "container": "docker run --network host --security-opt seccomp=unconfined"}
 
     def start(self):
         clear_directory(self.app / "storage" / "framework" / "sessions")
         subprocess.run(["docker", "rm", "-f", OCTANE_CONTAINER], capture_output=True)
+        # The JIT settings go in last, after the image's zz-bench.ini.
+        jit = self.run_dir / "jit.ini"
+        jit.write_text("".join(f"{key}={value}\n" for key, value in JIT_SETTINGS[self.jit].items()))
         command = [
             "docker", "run", "-d", "--name", OCTANE_CONTAINER, "--network", "host",
             "--security-opt", "seccomp=unconfined", "-v", f"{self.app}:{self.app}", "-w", str(self.app),
+            "-v", f"{jit}:/usr/local/etc/php/conf.d/zzz-jit.ini:ro",
             self.args.frankenphp_image, "php", "artisan", "octane:frankenphp", "--host=127.0.0.1",
             f"--port={self.port}", f"--workers={self.workers}", f"--max-requests={OCTANE_MAX_REQUESTS}",
             "--log-level=error",
@@ -258,7 +272,7 @@ class Octane(Server):
         # The container's first process is Octane's `php artisan octane:frankenphp`, which starts and watches the
         # frankenphp process: FrankenPHP is that one process, the supervisor is reported apart.
         supervisor = int(output(["docker", "inspect", "-f", "{{.State.Pid}}", OCTANE_CONTAINER]))
-        franken = []
+        names, children = {}, {}
         for entry in os.listdir("/proc"):
             if not entry.isdigit():
                 continue
@@ -266,10 +280,15 @@ class Octane(Server):
                 stat = Path(f"/proc/{entry}/stat").read_text()
             except OSError:
                 continue
-            name = stat[stat.find("(") + 1:stat.rfind(")")]
-            parent = int(stat[stat.rfind(")") + 2:].split()[1])
-            if parent == supervisor and name.startswith("frankenphp"):
-                franken.append(int(entry))
+            names[int(entry)] = stat[stat.find("(") + 1:stat.rfind(")")]
+            children.setdefault(int(stat[stat.rfind(")") + 2:].split()[1]), []).append(int(entry))
+        franken, pending = [], list(children.get(supervisor, []))
+        while pending:
+            pid = pending.pop()
+            if names.get(pid, "").startswith("frankenphp"):
+                franken.append(pid)
+            else:
+                pending.extend(children.get(pid, []))
         if len(franken) != 1:
             raise ServerFailed(f"expected one frankenphp process under {supervisor}, found {franken}")
         return {"server": {"trees": franken}, "supervisor": {"only": [supervisor]}}
@@ -408,6 +427,7 @@ class Run:
         self.out = Path(args.out)
         self.work = Path(args.work)
         self.problems = []
+        self.chosen = {}
         self.results = {
             "profile": args.profile,
             "settings": {**self.profile, "concurrency": CONCURRENCY, "tool": "oha",
@@ -419,12 +439,30 @@ class Run:
             "rounds": [],
         }
 
-    def make(self, key, children=None):
+    def make(self, key, children=None, jit=None):
+        """A server with the settings given, or else those the calibration chose, or else the defaults."""
         if key == "fpm":
-            return Fpm(self.args, self.work, children)
+            return Fpm(self.args, self.work, children or self.chosen.get("fpm_children") or os.cpu_count(),
+                       jit or self.chosen.get("fpm_jit", "off"))
         if key == "octane":
-            return Octane(self.args, self.work)
+            return Octane(self.args, self.work, jit or self.chosen.get("octane_jit", "off"))
         return Rust(self.args, self.work)
+
+    def php_settings(self, server):
+        """The settings a PHP server's PHP runs with, as the serving process reports them (/bench-php in
+        php/routes/web.php). Fails when OPcache is off or the JIT isn't as chosen."""
+        if server.key == "rust":
+            return None
+        request = scenarios.Request("bench-php", "GET", "/bench-php",
+                                    {"Accept": "application/json", "User-Agent": scenarios.USER_AGENT})
+        answer = scenarios.send(server.base, request)
+        found = answer.json() if answer.status == 200 else None
+        if not isinstance(found, dict):
+            raise ServerFailed(f"{server.title}: /bench-php answered {answer.status}: {answer.body[:300]!r}")
+        jit_on = bool((found.get("jit") or {}).get("on"))
+        if not found.get("opcache_enabled") or jit_on != (server.jit != "off"):
+            raise ServerFailed(f"{server.title}: PHP doesn't run with the settings chosen ({server.jit}): {found}")
+        return found
 
     def database_of(self, server):
         if server.key == "rust":
@@ -465,41 +503,78 @@ class Run:
             log(f"  !! {self.problems[-1]}")
         return result
 
-    def calibrate(self):
-        cpus = os.cpu_count()
-        candidates = sorted({cpus, 2 * cpus, 4 * cpus, 8 * cpus})
-        seconds = self.profile["calibration"]
-        table = {}
-        log(f"Calibrating PHP-FPM's pm.max_children over {candidates}, {seconds} s per scenario at 32 connections")
-        for children in candidates:
-            server = self.make("fpm", children)
-            try:
-                server.start()
-                requests, bodies = self.prepare(server)
-                self.check_all(server, requests)
-                rates = {}
-                for request in requests:
-                    self.load(server, request, bodies, 32, max(1, seconds // 2))
-                    rates[request.name] = self.load(server, request, bodies, 32, seconds)["rps"]
-                score = math.exp(statistics.mean(math.log(max(rate, 0.001)) for rate in rates.values()))
-                table[children] = {"rps": rates, "geometric_mean_rps": round(score, 1)}
-                log(f"  max_children={children}: geometric mean {score:.1f} rps {rates}")
-            finally:
-                server.stop()
-        chosen = max(table, key=lambda children: table[children]["geometric_mean_rps"])
-        log(f"  chose pm.max_children={chosen}")
-        self.results["calibration"] = {"seconds": seconds, "connections": 32, "candidates": table, "chosen": chosen}
-        return chosen
-
-    def serve_round(self, number, key, children):
-        server = self.make(key, children)
-        self.results["servers"].setdefault(key, {"title": server.title, "port": server.port,
-                                                 "settings": server.settings()})
-        record = {"started": time.time()}
-        sampler = None
-        log(f"Round {number}: {server.title}")
+    def measure_setup(self, server, seconds):
+        """Starts one candidate setup, checks it, and measures every scenario at 32 connections after a warm-up of
+        half as long. Scores it with the geometric mean of the requests per second."""
         try:
             server.start()
+            requests, bodies = self.prepare(server)
+            self.check_all(server, requests)
+            php = self.php_settings(server)
+            rates = {}
+            for request in requests:
+                self.load(server, request, bodies, 32, max(1, seconds // 2))
+                rates[request.name] = self.load(server, request, bodies, 32, seconds)["rps"]
+        finally:
+            server.stop()
+        score = math.exp(statistics.mean(math.log(max(rate, 0.001)) for rate in rates.values()))
+        log(f"  {server.title} {server.settings()}: geometric mean {score:.1f} rps {rates}")
+        return {"settings": server.settings(), "rps": rates, "geometric_mean_rps": round(score, 1), "php": php}
+
+    def compare_jit(self, key, **fixed):
+        """Measures a PHP server with the JIT off and with the tracing JIT, back to back. A setting that fails is
+        left out, with what went wrong, and doesn't fail the run."""
+        table = {}
+        for jit in JIT_SETTINGS:
+            problems = len(self.problems)
+            try:
+                table[jit] = self.measure_setup(self.make(key, jit=jit, **fixed), self.profile["calibration"])
+            except (ServerFailed, scenarios.CheckFailed) as error:
+                table[jit] = {"failed": str(error)}
+            if len(self.problems) > problems:
+                table[jit] = {**table[jit], "failed": "; ".join(self.problems[problems:])}
+                del self.problems[problems:]
+        working = [jit for jit in table if "failed" not in table[jit]]
+        if not working:
+            raise RuntimeError(f"no JIT setting works for {key}: {table}")
+        return table, max(working, key=lambda jit: table[jit]["geometric_mean_rps"])
+
+    def calibrate(self):
+        """Chooses each PHP server's best settings, as measured: PHP-FPM's pm.max_children with the JIT off, then the
+        JIT for PHP-FPM with those children, and the JIT for FrankenPHP."""
+        seconds = self.profile["calibration"]
+        calibration = {"seconds": seconds, "warmup_seconds": max(1, seconds // 2), "connections": 32}
+        self.results["calibration"] = calibration
+        if "fpm" in self.args.servers:
+            if self.args.fpm_children:
+                self.chosen["fpm_children"] = self.args.fpm_children
+            else:
+                cpus = os.cpu_count()
+                candidates = sorted({cpus, 2 * cpus, 4 * cpus, 8 * cpus})
+                log(f"Calibrating PHP-FPM's pm.max_children over {candidates}, JIT off, {seconds} s per scenario")
+                table = {children: self.measure_setup(self.make("fpm", children, "off"), seconds)
+                         for children in candidates}
+                calibration["fpm_children"] = table
+                self.chosen["fpm_children"] = max(table, key=lambda children: table[children]["geometric_mean_rps"])
+            log(f"Calibrating PHP-FPM's JIT with pm.max_children={self.chosen['fpm_children']}")
+            calibration["fpm_jit"], self.chosen["fpm_jit"] = self.compare_jit(
+                "fpm", children=self.chosen["fpm_children"])
+        if "octane" in self.args.servers:
+            log("Calibrating FrankenPHP's JIT")
+            calibration["octane_jit"], self.chosen["octane_jit"] = self.compare_jit("octane")
+        calibration["chosen"] = dict(self.chosen)
+        log(f"Chosen: {self.chosen}")
+
+    def serve_round(self, number, key):
+        server = self.make(key)
+        self.results["servers"].setdefault(key, {"title": server.title, "port": server.port,
+                                                 "settings": server.settings()})
+        record = {"started": time.time(), "settings": server.settings()}
+        sampler = None
+        log(f"Round {number}: {server.title} {server.settings()}")
+        try:
+            server.start()
+            record["php"] = self.php_settings(server)
             requests, bodies = self.prepare(server)
             record["checks"] = self.check_all(server, requests)
             log("  checks passed: " + ", ".join(f"{name} {facts['bytes']} B" for name, facts in record["checks"].items()))
@@ -546,12 +621,14 @@ class Run:
         return record
 
     def preflight(self):
-        """Starts each server once and checks its answers before anything is measured, keeping the answers."""
+        """Starts each server once, with the default settings, and checks its answers before anything is measured,
+        keeping the answers."""
         for key in self.args.servers:
-            server = self.make(key, os.cpu_count())
+            server = self.make(key)
             log(f"Preflight: {server.title}")
             try:
                 server.start()
+                self.php_settings(server)
                 requests, _ = self.prepare(server)
                 facts = self.check_all(server, requests, keep_answers=True)
                 self.results["checks"][key] = facts
@@ -579,17 +656,14 @@ class Run:
         if "rust" in self.args.servers:
             Rust(self.args, self.work).write_env()
         self.preflight()
-        if "fpm" in self.args.servers:
-            children = self.args.fpm_children or self.calibrate()
-        else:
-            children = None
+        self.calibrate()
         for index in range(self.profile["rounds"]):
             order = SERVER_ORDER[index % 3:] + SERVER_ORDER[:index % 3]
             order = [key for key in order if key in self.args.servers]
             round_record = {"round": index + 1, "order": order, "servers": {}}
             self.results["rounds"].append(round_record)
             for key in order:
-                round_record["servers"][key] = self.serve_round(index + 1, key, children)
+                round_record["servers"][key] = self.serve_round(index + 1, key)
         self.results["summary"] = summarize(self.results)
 
 
@@ -642,6 +716,25 @@ def lock_versions(lock_path, names):
         version = re.search(r'^version = "([^"]+)"', block, re.M)
         if name and version and (name.group(1) in names or name.group(1).startswith("laravel-rust")):
             found[name.group(1)] = version.group(1)
+    return found
+
+
+INI_KEYS = [
+    "memory_limit", "max_execution_time", "output_buffering", "zend.assertions", "error_reporting", "display_errors",
+    "log_errors", "realpath_cache_size", "realpath_cache_ttl", "pcre.jit", "date.timezone", "opcache.enable",
+    "opcache.validate_timestamps", "opcache.revalidate_freq", "opcache.jit", "opcache.jit_buffer_size",
+    "opcache.memory_consumption", "opcache.interned_strings_buffer", "opcache.max_accelerated_files",
+    "opcache.save_comments", "opcache.enable_file_override", "opcache.preload", "opcache.huge_code_pages",
+]
+
+
+def ini_settings(info):
+    """The local values of INI_KEYS in the output of php -i."""
+    found = {}
+    for key in INI_KEYS:
+        match = re.search(rf"^{re.escape(key)} => (.*?) => ", info, re.M)
+        if match:
+            found[key] = match.group(1).strip()
     return found
 
 
@@ -699,19 +792,22 @@ def environment(args):
         found["php_fpm"] = first_line(output([args.php_fpm, "-v"]))
         environment_ = {**os.environ, "PHP_INI_SCAN_DIR": ":" + str(BENCH / "php" / "conf" / "php.d")}
         info = subprocess.run([args.php_fpm, "-i"], capture_output=True, text=True, env=environment_).stdout
-        found["php_fpm_opcache"] = {key: value for key, value in re.findall(
-            r"^(opcache\.(?:enable|validate_timestamps|jit|jit_buffer_size|memory_consumption)) => (\S+)", info, re.M)}
+        found["php_fpm_ini"] = ini_settings(info)
         found["nginx"] = output([args.nginx, "-v"], stderr=True)
     if "octane" in args.servers:
         image = args.frankenphp_image
         found["frankenphp"] = first_line(output(["docker", "run", "--rm", image, "frankenphp", "--version"]))
         found["frankenphp_php"] = first_line(output(["docker", "run", "--rm", image, "php", "-v"]))
-        info = output(["docker", "run", "--rm", image, "php", "-i"]) or ""
-        found["frankenphp_opcache"] = {key: value for key, value in re.findall(
-            r"^(opcache\.(?:enable|validate_timestamps|jit|jit_buffer_size|memory_consumption)) => (\S+)", info, re.M)}
-        found["frankenphp_image"] = output(["docker", "image", "inspect", "-f", "{{index .RepoDigests 0}}",
-                                            image]) or image
+        found["frankenphp_ini"] = ini_settings(output(["docker", "run", "--rm", image, "php", "-i"]) or "")
+        base = re.search(r"^FROM\s+(\S+)", (BENCH / "php" / "frankenphp.Dockerfile").read_text(), re.M)
+        found["frankenphp_image"] = base.group(1) if base else image
         found["docker"] = output(["docker", "version", "--format", "{{.Server.Version}}"])
+    if "php_fpm_ini" in found and "frankenphp_ini" in found:
+        found["php_ini_differences"] = {
+            key: [found["php_fpm_ini"].get(key), found["frankenphp_ini"].get(key)]
+            for key in sorted(set(found["php_fpm_ini"]) | set(found["frankenphp_ini"]))
+            if found["php_fpm_ini"].get(key) != found["frankenphp_ini"].get(key)
+        }
     found["oha"] = output([args.oha, "--version"])
     return found
 

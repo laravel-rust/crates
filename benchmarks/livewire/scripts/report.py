@@ -141,6 +141,76 @@ def environment_table(results):
                  numeric=False)
 
 
+JIT_NAMES = {"off": "JIT off", "tracing": "tracing JIT"}
+
+
+def calibration_row(label, found, results):
+    if "failed" in found and "rps" not in found:
+        return [label, "failed: " + found["failed"][:120]] + ["–"] * len(results["scenarios"])
+    return [label, rate(found["geometric_mean_rps"])] + [rate(found["rps"][scenario["key"]])
+                                                          for scenario in results["scenarios"]]
+
+
+def calibration_section(results, calibration):
+    chosen = calibration.get("chosen", {})
+    header = ["Setup", "Geometric mean"] + [scenario["key"] for scenario in results["scenarios"]]
+    parts = [
+        "## Calibration of the PHP servers",
+        "",
+        f"Requests per second at 32 connections, {calibration['seconds']} s per scenario after "
+        f"{calibration.get('warmup_seconds', '?')} s of warm-up. Each PHP server serves the rounds with the setup "
+        "that had the highest geometric mean.",
+        "",
+    ]
+    rows = []
+    for children, found in sorted(calibration.get("fpm_children", {}).items(), key=lambda item: int(item[0])):
+        rows.append(calibration_row(f"1. PHP-FPM, pm.max_children = {children} (JIT off)", found, results))
+    for step, key, title in ((2, "fpm_jit", "PHP-FPM"), (3, "octane_jit", "FrankenPHP")):
+        for jit, found in calibration.get(key, {}).items():
+            rows.append(calibration_row(f"{step}. {title}, {JIT_NAMES.get(jit, jit)}", found, results))
+    parts += [
+        f"First PHP-FPM's pm.max_children, with the JIT off (1); then, with the pm.max_children chosen "
+        f"({chosen.get('fpm_children', '–')}), PHP-FPM with the JIT off and with the tracing JIT, back to back (2); "
+        "then FrankenPHP with the JIT off and with the tracing JIT (3).",
+        "",
+        table(header, rows),
+        "",
+    ]
+    chosen_text = []
+    if "fpm_children" in chosen:
+        chosen_text.append(f"PHP-FPM: pm.max_children = {chosen['fpm_children']}, "
+                           f"{JIT_NAMES.get(chosen.get('fpm_jit'), chosen.get('fpm_jit'))}")
+    if "octane_jit" in chosen:
+        chosen_text.append(f"FrankenPHP: {JIT_NAMES.get(chosen['octane_jit'], chosen['octane_jit'])}")
+    if chosen_text:
+        parts += ["Chosen: " + "; ".join(chosen_text) + ".", ""]
+    return parts
+
+
+PHP_SETTINGS = ["opcache.enable", "opcache.validate_timestamps", "opcache.jit", "opcache.jit_buffer_size",
+                "opcache.memory_consumption", "opcache.interned_strings_buffer", "opcache.max_accelerated_files",
+                "memory_limit", "realpath_cache_size", "zend.assertions", "pcre.jit"]
+
+
+def php_settings_section(results):
+    found = {}
+    for round_ in results.get("rounds", []):
+        for key, record in round_["servers"].items():
+            if record.get("php") and key not in found:
+                found[key] = record["php"]
+    if not found:
+        return []
+    keys = [key for key in ("fpm", "octane") if key in found]
+    rows = [["PHP", *[f"{found[key]['version']} ({found[key]['sapi']}{', ZTS' if found[key].get('zts') else ''})"
+                      for key in keys]],
+            ["OPcache in use", *["yes" if found[key].get("opcache_enabled") else "no" for key in keys]],
+            ["JIT in use", *["yes" if (found[key].get("jit") or {}).get("on") else "no" for key in keys]]]
+    for setting in PHP_SETTINGS:
+        rows.append([setting, *[str(found[key]["ini"].get(setting)) for key in keys]])
+    return ["## PHP settings, as each server reported them while it served the rounds", "",
+            table(["Setting", *[SHORT[key] for key in keys]], rows, numeric=False), ""]
+
+
 def markdown(results):
     settings = results["settings"]
     environment = results.get("environment", {})
@@ -183,19 +253,8 @@ def markdown(results):
         "",
     ]
     if calibration:
-        rows = [[str(children), rate(found["geometric_mean_rps"])] + [rate(found["rps"][scenario["key"]])
-                                                                     for scenario in results["scenarios"]]
-                for children, found in sorted(calibration["candidates"].items(), key=lambda item: int(item[0]))]
-        parts += [
-            "## PHP-FPM calibration",
-            "",
-            f"Requests per second at 32 connections, {calibration['seconds']} s per scenario. pm.max_children = "
-            f"{calibration['chosen']} served the rounds.",
-            "",
-            table(["pm.max_children", "Geometric mean"] + [scenario["key"] for scenario in results["scenarios"]],
-                  rows),
-            "",
-        ]
+        parts += calibration_section(results, calibration)
+    parts += php_settings_section(results)
     if settings["rounds"] > 1:
         parts += ["## Requests per second of each round, 32 connections", "", rounds_table(results, 32), ""]
     parts += ["## Environment", "", environment_table(results), ""]
