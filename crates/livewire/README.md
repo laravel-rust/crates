@@ -1343,11 +1343,15 @@ The value is there before `mount` runs, so `mount` sees it and can overrule it. 
 [`Paginators`] holds the pages that a component's lists are on, and `pagination` lets the page turn them. Here `Post` is a model of the application, with a `title`:
 
 ```rust,no_run
-# use laravel::model::model;
-# #[model] pub struct Post { pub id: i64, pub title: String }
+# mod models {
+#     #[laravel::model::model] pub struct Post { pub id: i64, pub title: String }
+# }
+# fn main() {}
 use laravel::pagination::Paginator;
 use laravel_livewire::Paginators;
 use laravel_livewire::prelude::*;
+
+use crate::models::Post;
 
 #[derive(Default, Component)]
 pub struct ShowPosts {

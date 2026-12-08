@@ -789,3 +789,70 @@ fn the_readme_names_the_shipped_files_and_their_hashes() {
         "dist/livewire.js is Livewire's full build"
     );
 }
+
+/// An example compiles as printed in an application: the lines that rustdoc hides only stand in
+/// for what an application has elsewhere, in modules that the example imports from, such as
+/// `crate::models`, or for an example the README showed before. A type that they declare beside
+/// the example, which the example then uses without an import, would be missing in an application.
+#[test]
+fn the_readme_examples_import_what_they_use() {
+    let readme = include_str!("../../README.md");
+    let mut shown: Vec<String> = Vec::new();
+    let mut lines = readme.lines();
+    while let Some(line) = lines.next() {
+        let Some(info) = line.strip_prefix("```rust") else {
+            continue;
+        };
+        let block: Vec<&str> = lines.by_ref().take_while(|line| *line != "```").collect();
+        let checked = !info.contains("ignore") && !info.contains("compile_fail");
+        let mut depth = 0;
+        for line in &block {
+            let hidden = line
+                .strip_prefix("# ")
+                .or_else(|| (*line == "#").then_some(""));
+            let declared = top_level_items(hidden.unwrap_or(line), &mut depth);
+            match hidden {
+                Some(_) if checked => {
+                    for name in declared {
+                        assert!(
+                            name == "main" || shown.contains(&name),
+                            "a README example uses `{name}`, which only its hidden lines declare: \
+                             declare it in a hidden module and import it, as \
+                             `use crate::models::{name};`\n{}",
+                            block.join("\n")
+                        );
+                    }
+                }
+                Some(_) => {}
+                None => shown.extend(declared),
+            }
+        }
+    }
+
+    /// The types and functions that `code` declares outside any braces, starting `depth` braces
+    /// deep, which it leaves as deep as the line ends.
+    fn top_level_items(code: &str, depth: &mut usize) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut keyword = false;
+        let mut word = String::new();
+        for character in code.chars().chain(std::iter::once(' ')) {
+            if character.is_alphanumeric() || character == '_' {
+                word.push(character);
+                continue;
+            }
+            if !word.is_empty() {
+                if keyword && *depth == 0 {
+                    names.push(std::mem::take(&mut word));
+                }
+                keyword = matches!(word.as_str(), "struct" | "enum" | "fn" | "type" | "trait");
+                word.clear();
+            }
+            match character {
+                '{' => *depth += 1,
+                '}' => *depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        names
+    }
+}

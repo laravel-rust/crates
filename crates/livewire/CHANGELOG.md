@@ -22,6 +22,10 @@ Changed, to check form objects as Livewire does:
 
 - A form object, a struct property marked with a bare `#[validate]`, is checked on its own, with its own rules against its own value, as Livewire checks a form object: its messages call a field by its own name, "The title field is required.", where they said "The form.title field is required.", and `:attribute` is `title`. The messages stay under `form.title`, and `validate`, `validate_only("form")` and `validate_only("form.title")` work as before. Custom rules inside the struct now see the form's fields: `Field::input` is the form's value, no longer every property of the component, so a rule that read another property of the component from inside the form doesn't find it there; `Field::get` read the form's fields already. A list of structs, or an `Option` of one, is still checked as part of the component, and its messages name the path, as Livewire's do (LW-11).
 
+Fixed, where a fresh install from the published README found the crate or the README doing otherwise:
+
+- The README's `ShowPosts` example imports the `Post` it uses, so it compiles as printed in an application, as the other examples do. A test checks that no example uses a type that only its hidden lines declare.
+
 ## 0.2.0
 
 - Names for the browser: `#[livewire(rename_all = "camelCase")]` on a component's struct and `#[component(rename_all = "camelCase")]` on its `impl` spell the properties, actions, listeners' methods, computed properties and events' named parameters as JavaScript written for PHP's Livewire calls them, and `#[livewire(name = "..")]` and `#[action(name = "..")]` name one. Templates, `wire:model`, `$wire`, the error bag and `Livewire::test` use these names, and the names in Rust don't reach a component from the page. In Rust, the methods that take a name take either, `Attempt::updates_property` and `Attempt::calls_action` included, so a name for the browser that is the Rust name of another property, or of another method the browser runs, doesn't compile. `confirmed` finds a `password_confirmation` field that the browser calls `passwordConfirmation`.
