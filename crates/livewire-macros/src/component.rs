@@ -239,6 +239,31 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
         }
     }
     item.items.extend(extra);
+    // `calls_action` takes a method by the browser's name or by its own. A name for the
+    // browser that is another method's own would make it answer for both...
+    for (wire_name, method) in &callables {
+        let rust_name = name_of(&method.sig.ident);
+        if options.pagination.is_some() && PAGINATION.contains(&rust_name.as_str()) {
+            return Err(syn::Error::new_spanned(
+                &method.sig.ident,
+                format!(
+                    "`{rust_name}` is what the browser calls to turn pages, which `pagination` answers: a check in `authorize` couldn't tell that call from this method. Give the method another name"
+                ),
+            ));
+        }
+        if *wire_name != rust_name
+            && callables
+                .iter()
+                .any(|(_, other)| name_of(&other.sig.ident) == *wire_name)
+        {
+            return Err(syn::Error::new_spanned(
+                &method.sig.ident,
+                format!(
+                    "`{wire_name}` is the browser's name of `{rust_name}` and the name of another method that the browser runs: a check in `authorize` couldn't tell the two apart. Give one of them another name"
+                ),
+            ));
+        }
+    }
 
     let hook = |name: &str| {
         hooks
@@ -436,15 +461,17 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
     };
 
     // Names for the browser or the template that aren't the methods' own, each with the
-    // method's: Rust code may ask by either...
+    // method's: Rust code may ask by either. What the browser runs and what templates read are
+    // two lists, so that a name is looked up among its own kind...
     let renamed: Vec<TokenStream> = callables
         .iter()
         .map(|(name, method)| (name, name_of(&method.sig.ident)))
-        .chain(
-            computed
-                .iter()
-                .map(|(name, sig)| (name, name_of(&sig.ident))),
-        )
+        .filter(|(name, method)| *name != method)
+        .map(|(name, method)| quote!((#name, #method)))
+        .collect();
+    let renamed_computed: Vec<TokenStream> = computed
+        .iter()
+        .map(|(name, sig)| (name, name_of(&sig.ident)))
         .filter(|(name, method)| *name != method)
         .map(|(name, method)| quote!((#name, #method)))
         .collect();
@@ -541,6 +568,11 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
                 fn __methods() -> &'static [(&'static str, &'static str)] {
                     const METHODS: &[(&str, &str)] = &[#(#renamed),*];
                     METHODS
+                }
+
+                fn __computed() -> &'static [(&'static str, &'static str)] {
+                    const COMPUTED: &[(&str, &str)] = &[#(#renamed_computed),*];
+                    COMPUTED
                 }
             }
 

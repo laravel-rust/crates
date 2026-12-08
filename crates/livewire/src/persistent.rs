@@ -1,6 +1,7 @@
 //! Persistent middleware: the middleware of a page's route that every update of the page's
 //! components passes again, as Livewire's `addPersistentMiddleware` does in PHP.
 
+use std::any::TypeId;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -25,16 +26,24 @@ use crate::lifecycle::Origin;
 /// which other providers add to while they register, with [`persistent_middleware`].
 #[derive(Clone)]
 pub(crate) struct PersistentMiddleware {
-    entries: Arc<Mutex<Vec<MiddlewareGroup>>>,
+    /// Each middleware with its type, which tells two registrations of one type from two types
+    /// that share a name.
+    entries: Arc<Mutex<Vec<(TypeId, MiddlewareGroup)>>>,
 }
 
 impl Default for PersistentMiddleware {
     fn default() -> Self {
         Self {
             entries: Arc::new(Mutex::new(vec![
-                Authenticate.into_group(),
-                RequireVerifiedEmail.into_group(),
-                RedirectIfAuthenticated.into_group(),
+                (TypeId::of::<Authenticate>(), Authenticate.into_group()),
+                (
+                    TypeId::of::<RequireVerifiedEmail>(),
+                    RequireVerifiedEmail.into_group(),
+                ),
+                (
+                    TypeId::of::<RedirectIfAuthenticated>(),
+                    RedirectIfAuthenticated.into_group(),
+                ),
             ])),
         }
     }
@@ -78,7 +87,7 @@ impl fmt::Debug for PersistentMiddleware {
 ///
 /// Panics when the application has no [`LivewireServiceProvider`](crate::LivewireServiceProvider),
 /// and for a middleware type with fields, as the provider's method does.
-pub fn persistent_middleware(app: &Registrar, middleware: impl IntoMiddleware) {
+pub fn persistent_middleware(app: &Registrar, middleware: impl IntoMiddleware + 'static) {
     let Some(persistent) = app.config().get::<PersistentMiddleware>() else {
         panic!(
             "`laravel_livewire::persistent_middleware` needs `LivewireServiceProvider` among the application's providers"
@@ -94,7 +103,7 @@ impl PersistentMiddleware {
     ///
     /// Panics when the middleware has fields: an update would run the copy given here with its
     /// settings, not the copy on the page's route with its own.
-    pub(crate) fn add<M: IntoMiddleware>(&self, middleware: M) {
+    pub(crate) fn add<M: IntoMiddleware + 'static>(&self, middleware: M) {
         assert!(
             std::mem::size_of::<M>() == 0,
             "`{}` can't be persistent middleware, because it has fields: an update runs the copy \
@@ -105,10 +114,12 @@ impl PersistentMiddleware {
         );
         let group = middleware.into_group();
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        // The same type twice is the same middleware twice...
-        let known = entries.iter().any(|entry| entry.names().eq(group.names()));
-        if !known {
-            entries.push(group);
+        // The same type twice is the same middleware twice. Two types may share a name, as two
+        // closures of one function do, and a route only has the name: both stay, so that both
+        // run where a route has either...
+        let id = TypeId::of::<M>();
+        if !entries.iter().any(|(known, _)| *known == id) {
+            entries.push((id, group));
         }
     }
 
@@ -116,7 +127,9 @@ impl PersistentMiddleware {
         self.entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .iter()
+            .map(|(_, group)| group.clone())
+            .collect()
     }
 
     /// The persistent middleware among `names`, the route's middleware, in the route's order.

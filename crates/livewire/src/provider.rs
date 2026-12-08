@@ -56,7 +56,7 @@ impl LivewireServiceProvider {
     /// Panics for a middleware type with fields, such as `RequireRole("admin")`: the route's
     /// copy could be set up differently from the one given here.
     #[must_use]
-    pub fn persistent_middleware(self, middleware: impl IntoMiddleware) -> Self {
+    pub fn persistent_middleware(self, middleware: impl IntoMiddleware + 'static) -> Self {
         self.persistent.add(middleware);
         self
     }

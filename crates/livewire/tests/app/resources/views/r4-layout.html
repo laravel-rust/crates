@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>{{ title or "r4" }}</title>
+</head>
+<body>
+    {{ slot }}
+    <aside>{{ aside|safe }}</aside>
+    <p>{{ aside }}</p>
+</body>
+</html>

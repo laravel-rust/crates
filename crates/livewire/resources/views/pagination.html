@@ -8,7 +8,7 @@
             {% elif loop.last %}
             <button type="button" rel="next" wire:click="nextPage('{{ page_name }}')" wire:loading.attr="disabled"{% if not link.page %} disabled{% endif %}>Next</button>
             {% elif link.page %}
-            <button type="button" wire:click="gotoPage({{ link.page }}, '{{ page_name }}')" wire:loading.attr="disabled"{% if link.active %} disabled{% endif %}>{{ link.page }}</button>
+            <button type="button" wire:click="gotoPage({{ link.page|int }}, '{{ page_name }}')" wire:loading.attr="disabled"{% if link.active %} disabled{% endif %}>{{ link.page|int }}</button>
             {% else %}
             <span aria-hidden="true">&hellip;</span>
             {% endif %}

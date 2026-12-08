@@ -71,6 +71,8 @@ struct ScopeState {
     mounted: usize,
     /// How many models this request read by their keys, for properties and arguments.
     lookups: usize,
+    /// How many bytes of files this request's components answer with.
+    downloads: usize,
     /// The models Livewire read for properties and arguments, by type and key, since a
     /// component's own code last ran: a `None` is a key that no record has.
     models: HashMap<(TypeId, String), Arc<dyn Any + Send + Sync>>,
@@ -282,6 +284,23 @@ impl Scope {
         let mut state = lock(&self.state);
         state.mounted += 1;
         state.mounted
+    }
+
+    /// Makes room for a file of `added` bytes, which takes the place of one of `replaced` bytes,
+    /// among the files this request answers with, where all of them together then have `limit`
+    /// bytes at most. Returns whether there was room: a file without room isn't counted, so an
+    /// action that goes on after the refusal leaves the other components the room they had.
+    pub(crate) fn admit_download(&self, added: usize, replaced: usize, limit: usize) -> bool {
+        let mut state = lock(&self.state);
+        let together = state
+            .downloads
+            .saturating_sub(replaced)
+            .saturating_add(added);
+        if together > limit {
+            return false;
+        }
+        state.downloads = together;
+        true
     }
 
     /// Counts one more model that this request reads by its key, and returns how many that makes.

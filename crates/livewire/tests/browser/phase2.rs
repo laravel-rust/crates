@@ -481,7 +481,9 @@ impl Default for Catalog {
 #[component(name = "b2.catalog", rename_all = "camelCase")]
 impl Catalog {
     /// What an admin panel does with `?action=edit`: mounts that action once the page is there,
-    /// and forgets it.
+    /// and forgets it. The test asks for it with a click. A page that asks while it loads, with
+    /// `wire:init`, changes its address before the browser has reported the page as loaded,
+    /// and the test's `visit` then sometimes waited for that report until it gave up.
     #[action]
     fn mount_default_actions(&mut self) {
         if let Some(action) = self.default_action.take() {
@@ -544,9 +546,15 @@ async fn a_locked_property_starts_from_the_url_and_only_the_server_changes_it(ap
 
     browser
         .visit("/b2/catalog?action=edit")
-        // The action that the URL named was mounted, once, by `wire:init`...
+        // The property starts with what the URL named...
+        .assert_script("Livewire.first().defaultAction", "edit")
+        .assert_see_in("@mounted", "Mounted:")
+        .assert_dont_see_in("@mounted", "edit")
+        // ...the server mounts that action, once, and forgets it, and the address follows...
+        .click("@mount-default")
         .wait_for_text_in("@mounted", "Mounted: edit")
         .assert_script("Livewire.first().defaultAction", Value::Null)
+        .wait_until("!location.search.includes('action=')")
         // ...the page can't name another afterwards...
         .run_script("Livewire.first().defaultAction = 'delete'; Livewire.first().$commit()")
         .wait_for_dialog()

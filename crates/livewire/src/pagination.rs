@@ -59,7 +59,9 @@ const MAX_PAGE: u64 = u32::MAX as u64;
 /// others, and [`page`](Self::page) adds one the first time it is asked for. The browser can turn
 /// the pages of the paginators a component has, and can't add or drop any. Neither can anything
 /// else that sets the property from outside, such as a query string, a parameter or `fill`:
-/// they give pages to the names the component has.
+/// they give pages to the names the component has. That is so for a property that is a
+/// `Paginators` itself, and `pagination` compiles with no other: inside a `Box` or a struct of
+/// your own, a `Paginators` is data like any other, which the page changes as it likes.
 ///
 /// With `#[url]`, a paginator's name is its name in the query string, so `as` and `except` say
 /// nothing here, and each turn of a page is an entry of the browser's history unless the
@@ -120,6 +122,11 @@ impl Paginators {
     /// The page the paginator `name` is on. A paginator the component doesn't have yet is added:
     /// on the page that the page's query string names for it, as `?comments=3` does, or on
     /// page 1.
+    ///
+    /// That page is the visitor's choice, read when your code asks for it: `authorize` isn't
+    /// told of it, as it is told of the pages that `#[url]` takes from the query string for
+    /// the paginators a component has before it mounts. Where not everyone may see every page,
+    /// let `authorize` look at [`current`](Self::current).
     pub fn page(&mut self, name: &str) -> u64 {
         if let Some(page) = self.0.get(name) {
             return *page;
@@ -206,14 +213,48 @@ impl<'de> Deserialize<'de> for Paginators {
     }
 }
 
+/// What `#[component(pagination)]` turns the pages of: a [`Paginators`] itself, and nothing
+/// that holds one. As a property of its own, the page can change its pages and not its names;
+/// inside a `Box` or another type it is data like any other, which the page changes freely.
+#[diagnostic::on_unimplemented(
+    message = "`#[component(pagination)]` turns the pages of a `Paginators`, and `paginators` is a `{Self}`",
+    label = "the property `paginators` has to be a `Paginators` itself",
+    note = "inside another type, such as a `Box`, the page could add paginators of its own to it"
+)]
+pub trait IsPaginators: sealed::Sealed {
+    /// The paginators.
+    #[doc(hidden)]
+    fn __paginators(&mut self) -> &mut Paginators;
+}
+
+impl IsPaginators for Paginators {
+    fn __paginators(&mut self) -> &mut Paginators {
+        self
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+
+    impl Sealed for super::Paginators {}
+}
+
 /// What `#[component(pagination)]` runs for `gotoPage`, `setPage`, `nextPage`, `previousPage`
 /// and `resetPage`: the browser turns the pages of the paginators the component has.
+///
+/// It takes the property by its own type, so that a reference to a `Box<Paginators>` doesn't
+/// pass for one to the `Paginators` inside.
 ///
 /// # Errors
 ///
 /// Fails with a `404` for a paginator the component doesn't have, and with a `400` for a page
 /// that isn't a number.
-pub fn paginate(paginators: &mut Paginators, method: &str, args: &Args<'_>) -> laravel::Result<()> {
+pub fn paginate<P: IsPaginators>(
+    paginators: &mut P,
+    method: &str,
+    args: &Args<'_>,
+) -> laravel::Result<()> {
+    let paginators = paginators.__paginators();
     let turns_to = matches!(method, "gotoPage" | "setPage");
     let name = match args.get(usize::from(turns_to), "pageName") {
         None | Some(Value::Null) => DEFAULT.to_owned(),
@@ -260,12 +301,13 @@ pub(crate) fn links(paginator: TemplateValue, options: Kwargs) -> Result<Templat
             "a paginator's name is 1 to 64 letters, digits, `_` and `-`",
         ));
     }
-    let paginator = serde_json::to_value(&paginator).map_err(|error| {
+    let mut paginator = serde_json::to_value(&paginator).map_err(|error| {
         Error::new(
             ErrorKind::InvalidOperation,
             format!("`livewire_links()` takes a paginator: {error}"),
         )
     })?;
+    whole_pages(&mut paginator);
     // A paginator that only knows whether another page follows has no numbered links...
     let default_view = if paginator.get("links").is_some() {
         "livewire::pagination"
@@ -279,6 +321,20 @@ pub(crate) fn links(paginator: TemplateValue, options: Kwargs) -> Result<Templat
         .render()
         .map_err(|error| Error::new(ErrorKind::InvalidOperation, error.to_string()))?;
     Ok(TemplateValue::from_safe_string(html.into_string()))
+}
+
+/// Leaves the links of `paginator` no page that isn't a whole number from 1: a view prints a
+/// link's page into `wire:click`, which the browser runs as code. The framework's paginators
+/// have numbers there; whatever else a view is given has none, and its link turns no page.
+fn whole_pages(paginator: &mut Value) {
+    let Some(links) = paginator.get_mut("links").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for link in links {
+        if let Some(page) = link.get_mut("page") {
+            *page = page_number(page).map_or(Value::Null, Value::from);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -340,6 +396,57 @@ mod tests {
         assert_eq!(paginators.names().collect::<Vec<_>>(), ["page"]);
         paginators.set_page("no good", 2);
         assert_eq!(paginators.current("no good"), 1);
+    }
+
+    #[test]
+    fn links_keep_only_whole_page_numbers() {
+        let mut paginator = json!({
+            "last_page": 3,
+            "links": [
+                { "page": null },
+                { "page": 2 },
+                { "page": "3" },
+                { "page": "alert(document.domain)" },
+                { "page": "1); alert('x'); (" },
+                { "page": 2.5 },
+                { "page": -1 },
+                { "page": 0 },
+                { "page": [1] },
+                { "page": { "valueOf": 1 } },
+                { "label": "no page at all" },
+            ],
+        });
+        whole_pages(&mut paginator);
+        let pages: Vec<Value> = paginator["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|link| link.get("page").cloned().unwrap_or(Value::Null))
+            .collect();
+        let none = Value::Null;
+        assert_eq!(
+            pages,
+            [
+                none.clone(),
+                json!(2),
+                json!(3),
+                none.clone(),
+                none.clone(),
+                none.clone(),
+                none.clone(),
+                none.clone(),
+                none.clone(),
+                none.clone(),
+                none
+            ]
+        );
+        // What has no list of links stays as it is.
+        let mut simple = json!({ "next_page_url": "/orders?page=2", "links": "none" });
+        whole_pages(&mut simple);
+        assert_eq!(
+            simple,
+            json!({ "next_page_url": "/orders?page=2", "links": "none" })
+        );
     }
 
     #[test]

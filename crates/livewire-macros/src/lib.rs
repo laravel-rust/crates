@@ -26,7 +26,9 @@ mod wireable;
 ///
 /// `#[url]` keeps a property in the page's query string, with `as = ".."`, `history`, `keep`
 /// and `except = ..`. `#[livewire(rename_all = "camelCase")]` on the struct spells the
-/// properties' names for the browser, and `#[livewire(name = "..")]` on a field names one.
+/// properties' names for the browser, and `#[livewire(name = "..")]` on a field names one. A
+/// name for the browser can't be the name of another property's field, since Rust code names
+/// a property either way.
 #[proc_macro_derive(Component, attributes(locked, validate, wireable, url, livewire))]
 pub fn derive_component(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
@@ -62,8 +64,9 @@ pub fn derive_wireable(input: TokenStream) -> TokenStream {
 /// Takes optional arguments: `name = "posts.create-post"` to name the component yourself,
 /// `layout = "layouts.app"` and `title = "Create post"` for a full-page component,
 /// `rename_all = "camelCase"` to spell the methods' names for the browser, and `pagination` to
-/// let the page turn the pages of the component's `paginators`. `#[action(name = "..")]` names
-/// one action for the browser.
+/// let the page turn the pages of the component's `paginators`, a property that is a
+/// `Paginators` itself. `#[action(name = "..")]` names one action for the browser, which can't
+/// be the name of another method that the browser runs.
 #[proc_macro_attribute]
 pub fn component(args: TokenStream, item: TokenStream) -> TokenStream {
     let item = syn::parse_macro_input!(item as syn::ItemImpl);

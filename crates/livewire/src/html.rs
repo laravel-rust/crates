@@ -147,10 +147,18 @@ pub(crate) fn inject(html: &str, head: &str, body: &str) -> Option<String> {
     Some(result)
 }
 
+/// The most characters of a download's name.
+const MAX_FILE_NAME: usize = 150;
+
 /// The name a browser may save a download under: the last part of a path, without control
-/// characters and without the characters that file systems, shells and HTML give a meaning, at
-/// most 150 characters, and never empty or made of dots alone.
+/// characters, line breaks and the characters that file systems, shells and HTML give a
+/// meaning, at most 150 characters, and never empty or made of dots alone. A name that Windows
+/// reads as a device, such as `CON` or `nul.txt`, gets an underscore in front.
 pub(crate) fn file_name(name: &str) -> String {
+    fn trimmed(name: &str) -> &str {
+        name.trim_matches(|character: char| character == '.' || character.is_whitespace())
+    }
+
     let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let cleaned: String = last
         .chars()
@@ -162,17 +170,46 @@ pub(crate) fn file_name(name: &str) -> String {
                         // Marks that hide or reverse what follows...
                         | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
                         | '\u{2066}'..='\u{2069}' | '\u{feff}'
+                        // The line and the paragraph separator, which end a line where a
+                        // name is printed, as in a script or a log...
+                        | '\u{2028}' | '\u{2029}'
                 )
         })
-        .take(150)
+        .take(MAX_FILE_NAME)
         .collect();
-    let trimmed =
-        cleaned.trim_matches(|character: char| character == '.' || character.is_whitespace());
-    if trimmed.is_empty() {
+    let mut safe = trimmed(&cleaned).to_owned();
+    if is_windows_device(&safe) {
+        safe.insert(0, '_');
+        // The underscore may be one character too many...
+        if safe.chars().count() > MAX_FILE_NAME {
+            let cut: String = safe.chars().take(MAX_FILE_NAME).collect();
+            safe = trimmed(&cut).to_owned();
+        }
+    }
+    if safe.is_empty() {
         "download".to_owned()
     } else {
-        trimmed.to_owned()
+        safe
     }
+}
+
+/// Whether Windows opens a device for `name` and not a file: `CON`, `PRN`, `AUX`, `NUL`, and
+/// `COM` or `LPT` with one digit, in any case, alone or in front of an extension, as in
+/// `nul.tar.gz`.
+fn is_windows_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|port| {
+            stem.strip_prefix(port).is_some_and(|number| {
+                let mut digits = number.chars();
+                // Windows counts the superscript digits of Latin-1 too...
+                matches!(
+                    (digits.next(), digits.next()),
+                    (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+                )
+            })
+        })
 }
 
 /// `value` when it is a media type, as `type/subtype` with an optional `charset`, in lowercase;
@@ -249,6 +286,52 @@ fn rfind_ignoring_case(haystack: &str, needle: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_name_has_no_line_separator_and_names_no_windows_device() {
+        assert_eq!(file_name("line\u{2028}para\u{2029}.txt"), "linepara.txt");
+        assert_eq!(file_name("\u{2028}\u{2029}"), "download");
+        for (given, sent) in [
+            ("CON", "_CON"),
+            ("con", "_con"),
+            ("Prn.txt", "_Prn.txt"),
+            ("aux.tar.gz", "_aux.tar.gz"),
+            ("NUL", "_NUL"),
+            ("nul .txt", "_nul .txt"),
+            ("  nul.  ", "_nul"),
+            ("COM1", "_COM1"),
+            ("com9.log", "_com9.log"),
+            ("LPT1", "_LPT1"),
+            ("lpt9.prn", "_lpt9.prn"),
+            ("COM0", "_COM0"),
+            ("COM\u{b9}", "_COM\u{b9}"),
+            ("lpt\u{b3}.txt", "_lpt\u{b3}.txt"),
+            // What is left once the characters without a place in a name are gone...
+            ("CON:", "_CON"),
+            ("<NUL>", "_NUL"),
+            ("C:\\temp\\AUX", "_AUX"),
+            ("a/b/con.csv", "_con.csv"),
+            // These are files to Windows...
+            ("CONSOLE", "CONSOLE"),
+            ("con1", "con1"),
+            ("COM10", "COM10"),
+            ("COM", "COM"),
+            ("LPT.txt", "LPT.txt"),
+            ("null", "null"),
+            ("my.con", "my.con"),
+            ("_CON", "_CON"),
+            ("icon.png", "icon.png"),
+        ] {
+            assert_eq!(file_name(given), sent, "{given:?}");
+        }
+        // The underscore doesn't make a name longer than a name may be.
+        let long = format!("con.{}", "x".repeat(500));
+        let sent = file_name(&long);
+        assert_eq!(sent.chars().count(), 150);
+        assert!(sent.starts_with("_con.x"));
+        let dotted = format!("nul.{}", ".".repeat(500));
+        assert_eq!(file_name(&dotted), "_nul");
+    }
 
     #[test]
     fn downloads_get_a_plain_file_name_and_a_media_type() {

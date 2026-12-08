@@ -263,6 +263,23 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             url,
         });
     }
+    // Rust code names a property either way, by the browser's name or by its field's. A name
+    // for the browser that is another property's field would make such a name mean both, and
+    // a check in `authorize` would answer for the wrong one...
+    for property in &properties {
+        if property.name != property.field
+            && properties.iter().any(|other| other.field == property.name)
+        {
+            return Err(syn::Error::new_spanned(
+                property.ident,
+                format!(
+                    "`{name}` is the browser's name of `{field}` and the name of another field: code that names a property, such as a check in `authorize`, couldn't tell the two apart. Give one of them another name",
+                    name = property.name,
+                    field = property.field
+                ),
+            ));
+        }
+    }
 
     let lw = krate();
     let name = &input.ident;
@@ -292,9 +309,14 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let hydrate = properties.iter().map(|property| {
         let (name, ident) = (&property.name, property.ident);
         let kind = kind(property.ty);
+        // State that lacks a property was signed for another version of the component, such
+        // as one from before the property was renamed: it is refused, not filled with defaults...
         quote! {
-            if let ::core::option::Option::Some(raw) = data.get(#name) {
-                self.#ident = #kind.hydrate(raw).await?;
+            match data.get(#name) {
+                ::core::option::Option::Some(raw) => self.#ident = #kind.hydrate(raw).await?,
+                ::core::option::Option::None => {
+                    return ::core::result::Result::Err(#lw::__private::stale_state(#name));
+                }
             }
         }
     });

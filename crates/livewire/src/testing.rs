@@ -787,10 +787,10 @@ fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.')
         .try_fold(value, |value, segment| match value {
             Value::Object(entries) => entries.get(segment),
-            Value::Array(items) => segment
-                .parse::<usize>()
-                .ok()
-                .and_then(|index| items.get(index)),
+            // A place in a list is spelled one way, as the server reads it from the page...
+            Value::Array(items) => {
+                crate::value::position(segment).and_then(|index| items.get(index))
+            }
             _ => None,
         })
 }

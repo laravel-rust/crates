@@ -75,8 +75,8 @@ pub struct LivewireConfig {
     /// `LIVEWIRE_MAX_MOUNTS`.
     pub max_mounts: usize,
 
-    /// The largest file an action may return for the browser to save, in kilobytes.
-    /// `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`.
+    /// How large the files may be that one request's actions return for the browser to save,
+    /// all of them together, in kilobytes. `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`.
     pub max_download_kilobytes: usize,
 
     /// How many minutes a snapshot stays usable after the server made it, or `None` for the

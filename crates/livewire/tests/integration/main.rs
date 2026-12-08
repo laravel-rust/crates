@@ -15,6 +15,8 @@ mod readme2;
 mod review;
 mod round2;
 mod round3;
+mod round4;
+mod round4_fixes;
 
 use laravel::testing::TestResponse;
 use serde_json::{Value, json};

@@ -496,7 +496,7 @@ async fn unknown_test_tokens_mount_nothing(app: Application) {
 /// Signs a snapshot the way the server does: HMAC-SHA256 over the canonical JSON of the data and
 /// the memo without its children, with a key derived from `APP_KEY`. Only someone who has the
 /// application's key can do this.
-fn sign(data: &Value, memo: &Value) -> String {
+pub fn sign(data: &Value, memo: &Value) -> String {
     use hmac::{Hmac, KeyInit, Mac};
 
     fn canonical(value: &Value) -> String {

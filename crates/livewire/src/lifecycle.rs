@@ -245,20 +245,22 @@ async fn mount_in_frame(
         }
     }
 
-    init_from_url(component, registration, &given, scope).await?;
+    let from_url = init_from_url(component, registration, &given, scope).await?;
 
     let args = Args::Named(&props);
     component.hook(Hook::Boot).await?;
     component.hook(Hook::Mount(&args)).await?;
     component.hook(Hook::Booted).await?;
-    authorize(
-        component,
-        Attempt {
-            mounting: true,
-            ..Attempt::default()
-        },
-    )
-    .await?;
+    // What the address set is a change the visitor made, as an update is: `authorize` hears of
+    // it, so a rule about who may change a property holds for the first value too...
+    let mut attempt = Attempt {
+        mounting: true,
+        ..Attempt::default()
+    };
+    for path in from_url {
+        attempt.add_update(registration, path, false);
+    }
+    authorize(component, attempt).await?;
     refuse_unsafe_redirect(frame)?;
 
     let rendered = render(
@@ -335,18 +337,20 @@ async fn mount_in_frame(
 }
 
 /// Gives the `#[url]` properties their first values from the page's query string, read the way
-/// form input is. What the server chose itself, as a route's or a page's parameter or as a
-/// parameter in a template, stays; so does the default, where the query string's value doesn't
-/// fit, nests too deeply, or would name a model.
+/// form input is, and returns the paths that took one, as the browser names them.
+/// What the server chose itself, as a route's or a page's parameter or as a parameter in a
+/// template, stays; so does the default, where the query string's value doesn't fit, nests too
+/// deeply, or would name a model.
 async fn init_from_url(
     component: &mut dyn AnyComponent,
     registration: &'static Registration,
     given: &[&str],
     scope: &Scope,
-) -> laravel::Result<()> {
+) -> laravel::Result<Vec<String>> {
+    let mut set = Vec::new();
     let bindings = component.url_bindings();
     if bindings.is_empty() {
-        return Ok(());
+        return Ok(set);
     }
     let query = scope.query();
     for binding in bindings {
@@ -371,7 +375,11 @@ async fn init_from_url(
         let Some(Ok(tree)) = component.get_property(root) else {
             continue;
         };
+        // What the query string changes, path by path, as an update would name it: a key of a
+        // map that it names, and not the map around it...
+        let mut changed = Vec::new();
         let merged = if segments.len() == 1 {
+            value::merged_paths(&tree, value, &binding.path, &mut changed);
             value::merge(tree.clone(), value.clone())
         } else {
             let mut candidate = tree.clone();
@@ -379,6 +387,7 @@ async fn init_from_url(
             if value::set_path(&mut candidate, &segments[1..], value.clone(), &tombstone).is_err() {
                 continue;
             }
+            changed.push(binding.path.clone());
             candidate
         };
         // A model that the property keeps by its key stays as it is: the query string neither
@@ -389,12 +398,13 @@ async fn init_from_url(
             continue;
         }
         match component.set_property(root, merged).await {
+            Ok(()) => set.append(&mut changed),
             // A value that doesn't fit leaves the property as it was...
-            Ok(()) | Err(InputError::Invalid(_) | InputError::Unknown(_)) => {}
+            Err(InputError::Invalid(_) | InputError::Unknown(_)) => {}
             Err(InputError::Failed(error)) => return Err(error),
         }
     }
-    Ok(())
+    Ok(set)
 }
 
 /// The `url` effect: what livewire.js keeps in the query string, by property or path.
@@ -889,24 +899,40 @@ pub(crate) async fn update(
         .await
 }
 
-/// What the browser asks of a component in one request, for its `authorize` hook: the paths it
-/// changes, the actions it calls and the events it sends, with the methods the events run.
-fn attempt_of(update: &ComponentUpdate, registration: &'static Registration) -> Attempt {
-    let info = registration.info();
-    let mut attempt = Attempt::default();
-    for (path, _) in &update.updates {
-        attempt.updates.push(path.clone());
+impl Attempt {
+    /// Adds a path that the request changes, as the browser names it. `removes` says that the
+    /// change takes the item at the path out of its list.
+    fn add_update(&mut self, registration: &'static Registration, path: String, removes: bool) {
         // Under the field's name too, where Rust has another: `authorize` may ask by either...
         let (root, rest) = path
             .split_once('.')
             .map_or((path.as_str(), None), |(root, rest)| (root, Some(rest)));
         let field = registration.field(root);
         if field != root {
-            attempt.field_updates.push(match rest {
+            let renamed = match rest {
                 Some(rest) => format!("{field}.{rest}"),
                 None => field.to_owned(),
-            });
+            };
+            if removes {
+                self.removals.push(renamed.clone());
+            }
+            self.field_updates.push(renamed);
         }
+        if removes {
+            self.removals.push(path.clone());
+        }
+        self.updates.push(path);
+    }
+}
+
+/// What the browser asks of a component in one request, for its `authorize` hook: the paths it
+/// changes, the actions it calls and the events it sends, with the methods the events run.
+fn attempt_of(update: &ComponentUpdate, registration: &'static Registration) -> Attempt {
+    let info = registration.info();
+    let mut attempt = Attempt::default();
+    for (path, value) in &update.updates {
+        let removes = value.as_str() == Some(REMOVAL);
+        attempt.add_update(registration, path.clone(), removes);
     }
     for call in &update.calls {
         if call.method == "__dispatch" {

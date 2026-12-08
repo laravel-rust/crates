@@ -146,9 +146,19 @@ fn insert_query(tree: &mut Map<String, Value>, path: &[&str], value: Value) {
     let Some((first, rest)) = path.split_first() else {
         return;
     };
-    // `tags[]=a&tags[]=b`: each one gets the next number...
+    // `tags[]=a&tags[]=b`: each one gets the next number, which is one more than the highest
+    // number among the keys, as in PHP. So `a[1]=x&a[]=y` keeps both, where counting the keys
+    // would give `y` the key of `x`...
     let key = if first.is_empty() {
-        tree.len().to_string()
+        let highest = tree.keys().filter_map(|key| position(key)).max();
+        match highest {
+            Some(highest) => match highest.checked_add(1) {
+                Some(next) => next.to_string(),
+                // No number follows the highest one: PHP leaves such a value out too...
+                None => return,
+            },
+            None => "0".to_owned(),
+        }
     } else {
         (*first).to_owned()
     };
@@ -203,6 +213,24 @@ pub(crate) fn merge(base: Value, changes: Value) -> Value {
             Value::Object(base)
         }
         (_, changes) => changes,
+    }
+}
+
+/// The paths that [`merge`] gives a value when it lays `changes` over `base` at `path`: the
+/// keys of a map one by one, and whatever else replaces what was there as a whole. They are
+/// what the query string changes of a `#[url]` property, spelled as an update would spell them.
+pub(crate) fn merged_paths(base: &Value, changes: &Value, path: &str, paths: &mut Vec<String>) {
+    match (base, changes) {
+        (Value::Object(base), Value::Object(changes)) => {
+            for (key, change) in changes {
+                let path = format!("{path}.{key}");
+                match base.get(key) {
+                    Some(existing) => merged_paths(existing, change, &path, paths),
+                    None => paths.push(path),
+                }
+            }
+        }
+        _ => paths.push(path.to_owned()),
     }
 }
 
@@ -283,10 +311,7 @@ pub(crate) fn touches_model(tree: &Value, path: &[&str]) -> bool {
         }
         let next = match node {
             Value::Object(entries) => entries.get(*segment),
-            Value::Array(items) => segment
-                .parse::<usize>()
-                .ok()
-                .and_then(|index| items.get(index)),
+            Value::Array(items) => position(segment).and_then(|index| items.get(index)),
             _ => None,
         };
         match next {
@@ -412,6 +437,19 @@ pub(crate) fn segments(path: &str) -> Option<Vec<&str>> {
     Some(segments)
 }
 
+/// The place in a list that a path's segment names: a number as it is written, without a sign
+/// and without zeros in front. Each item then has one path: `items.00` and `items.+0` aren't
+/// other names of `items.0`, which a check of the paths a request changes would have to know.
+pub(crate) fn position(segment: &str) -> Option<usize> {
+    let written_out = segment == "0"
+        || (!segment.starts_with('0') && segment.bytes().all(|byte| byte.is_ascii_digit()));
+    if written_out {
+        segment.parse().ok()
+    } else {
+        None
+    }
+}
+
 /// Why an update couldn't be applied at its path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PathError {
@@ -458,12 +496,10 @@ pub(crate) fn set_path(
                 .entry((*segment).to_owned())
                 .or_insert_with(|| Value::Object(Map::new())),
             Value::Array(items) => {
-                let position = segment
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|position| *position < items.len())
+                let place = position(segment)
+                    .filter(|place| *place < items.len())
                     .ok_or_else(|| PathError::Missing(walked()))?;
-                &mut items[position]
+                &mut items[place]
             }
             _ => return Err(PathError::NotAContainer(walked())),
         };
@@ -486,13 +522,11 @@ pub(crate) fn set_path(
             Ok(())
         }
         Value::Array(items) => {
-            let position = last
-                .parse::<usize>()
-                .map_err(|_| PathError::Missing(path.join(".")))?;
-            if position < items.len() {
-                items[position] = if removal { tombstone.clone() } else { value };
+            let place = position(last).ok_or_else(|| PathError::Missing(path.join(".")))?;
+            if place < items.len() {
+                items[place] = if removal { tombstone.clone() } else { value };
                 Ok(())
-            } else if position == items.len() && !removal {
+            } else if place == items.len() && !removal {
                 items.push(value);
                 Ok(())
             } else if removal {
@@ -1133,6 +1167,93 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_bracket_takes_the_number_after_the_highest_one() {
+        let read = |query: &str| Value::Object(from_query(query));
+        let keys = |query: &str| -> Vec<String> {
+            from_query(query)["a"]
+                .as_object()
+                .map(|entries| entries.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        // As in PHP, `[]` never takes a key that is there.
+        assert_eq!(read("a[1]=x&a[]=y"), json!({ "a": { "1": "x", "2": "y" } }));
+        assert_eq!(
+            read("a[]=x&a[k]=y&a[]=z"),
+            json!({ "a": { "0": "x", "k": "y", "1": "z" } })
+        );
+        assert_eq!(keys("a[5]=x&a[]=y&a[2]=z&a[]=w"), ["5", "6", "2", "7"]);
+        assert_eq!(
+            read("f[tags][3]=x&f[tags][]=y")["f"]["tags"],
+            json!({ "3": "x", "4": "y" })
+        );
+        // A key counts as a number when it is written as one.
+        assert_eq!(
+            keys("a[07]=x&a[-3]=y&a[+9]=z&a[]=w"),
+            ["07", "-3", " 9", "0"]
+        );
+        // Numbers that count up from 0 are a list, as before.
+        assert_eq!(read("a[0]=x&a[]=y&a[]=z"), json!({ "a": ["x", "y", "z"] }));
+        assert_eq!(read("a[]=x&a[1]=y&a[]=z"), json!({ "a": ["x", "y", "z"] }));
+        // Where no number follows the highest one, the value is left out.
+        let highest = usize::MAX.to_string();
+        assert_eq!(keys(&format!("a[{highest}]=x&a[]=y")), [highest]);
+    }
+
+    #[test]
+    fn a_map_keeps_the_order_its_keys_came_in() {
+        // What serde_json's `preserve_order` gives. A query string's list is told by the order
+        // of its keys, so the crate asks for the feature itself, whoever else does.
+        let mut map = Map::new();
+        for key in ["b", "a", "10", "9"] {
+            map.insert(key.to_owned(), Value::Null);
+        }
+        assert_eq!(map.keys().collect::<Vec<_>>(), ["b", "a", "10", "9"]);
+        assert_eq!(
+            lists_of_numbered_keys(json!({ "0": "a", "1": "b" })),
+            json!(["a", "b"])
+        );
+        let backwards = from_query("a[1]=x&a[0]=y");
+        assert!(backwards["a"].is_object());
+        assert!(include_str!("../Cargo.toml").contains("\"preserve_order\""));
+    }
+
+    #[test]
+    fn a_numbered_key_of_a_map_is_spelled_one_way() {
+        // serde_json reads a number that is a map's key as it reads any number, so a path
+        // such as `scores.01` names no entry of a map with numbers for keys: it is refused,
+        // where it could otherwise be another path to `scores.1`.
+        for other in ["01", "+1", " 1", "1 ", "1.0", "1e0", "-0"] {
+            let mut raw = Map::new();
+            raw.insert(other.to_owned(), json!("b"));
+            let raw = Value::Object(raw);
+            assert!(
+                serde_json::from_value::<BTreeMap<u32, String>>(raw.clone()).is_err(),
+                "{other:?}"
+            );
+            assert!(
+                serde_json::from_value::<BTreeMap<i64, String>>(raw).is_err(),
+                "{other:?}"
+            );
+        }
+        assert!(serde_json::from_value::<BTreeMap<bool, u8>>(json!({ "True": 1 })).is_err());
+        let read = serde_json::from_value::<BTreeMap<u32, String>>(json!({ "1": "a" }));
+        assert_eq!(read.unwrap()[&1], "a");
+    }
+
+    #[test]
+    fn a_place_in_a_list_is_spelled_one_way() {
+        for (segment, place) in [("0", Some(0)), ("7", Some(7)), ("10", Some(10))] {
+            assert_eq!(position(segment), place, "{segment}");
+        }
+        for segment in [
+            "00", "07", "+7", "-0", " 7", "7 ", "", "x", "1e1", "0x1", "\u{663}",
+        ] {
+            assert_eq!(position(segment), None, "{segment:?}");
+        }
+        assert_eq!(position(&format!("{}0", usize::MAX)), None);
+    }
+
+    #[test]
     fn a_url_value_is_laid_over_the_default() {
         let base = json!({ "status": "any", "range": { "from": 1, "to": 9 }, "tags": ["a", "b"] });
         let merged = merge(base, json!({ "range": { "to": "5" }, "tags": ["c"] }));
@@ -1141,6 +1262,41 @@ mod tests {
             json!({ "status": "any", "range": { "from": 1, "to": "5" }, "tags": ["c"] })
         );
         assert_eq!(merge(json!("old"), json!("new")), json!("new"));
+    }
+
+    #[test]
+    fn what_a_url_value_changes_is_named_path_by_path() {
+        let paths = |base: Value, changes: Value| {
+            let mut paths = Vec::new();
+            merged_paths(&base, &changes, "filters", &mut paths);
+            paths
+        };
+        let base = json!({ "status": "any", "range": { "from": 1, "to": 9 }, "tags": ["a", "b"] });
+        // A map is changed key by key, a list as a whole, and a new key as a whole.
+        assert_eq!(
+            paths(
+                base.clone(),
+                json!({ "range": { "to": "5" }, "tags": ["c"], "more": { "x": "1" } })
+            ),
+            ["filters.range.to", "filters.tags", "filters.more"]
+        );
+        // What isn't a map over a map replaces everything there.
+        assert_eq!(paths(base.clone(), json!("text")), ["filters"]);
+        assert_eq!(
+            paths(base.clone(), json!({ "range": "all" })),
+            ["filters.range"]
+        );
+        assert_eq!(paths(json!("text"), json!({ "a": "1" })), ["filters"]);
+        assert_eq!(paths(json!(["a"]), json!({ "0": "b" })), ["filters"]);
+        // Each path is one that `merge` gives a value, and no other value changes.
+        let changes = json!({ "range": { "to": "5" }, "status": "open" });
+        let merged = merge(base.clone(), changes.clone());
+        assert_eq!(
+            paths(base.clone(), changes),
+            ["filters.range.to", "filters.status"]
+        );
+        assert_eq!(merged["range"]["from"], base["range"]["from"]);
+        assert_eq!(merged["tags"], base["tags"]);
     }
 
     #[test]

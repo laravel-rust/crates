@@ -120,7 +120,11 @@ LIVEWIRE_LAYOUT=layouts.app
 LIVEWIRE_RELEASE_TOKEN=2026-12-07
 ```
 
-`LIVEWIRE_LAYOUT` is the view that [full-page components](#full-page-components) render in. Change `LIVEWIRE_RELEASE_TOKEN` when a deploy changes components in a way that pages already open can't follow, such as a renamed property: the next update from such a page then offers the user a reload instead of failing.
+`LIVEWIRE_LAYOUT` is the view that [full-page components](#full-page-components) render in.
+
+A page that is open during a deploy sends back state from before it. Where the deploy added a property to a component or renamed one, that state lacks a property the component has now: the page's next update is refused with a `419`, and livewire.js offers the user a reload, whatever the release token is. The same goes for a property whose old value no longer fits its type. State with a property that the component no longer has goes on without it.
+
+Change `LIVEWIRE_RELEASE_TOKEN` for a deploy that open pages can't follow in a way their state doesn't show, such as a property that keeps its name and its type and means something else: every page from before the deploy then offers the reload on its next update.
 
 ### All variables
 
@@ -141,7 +145,7 @@ LIVEWIRE_RELEASE_TOKEN=2026-12-07
 | `LIVEWIRE_MAX_MODELS` | `100` | The most route keys a list of models may take from the browser, as an action's argument |
 | `LIVEWIRE_MAX_MODEL_LOOKUPS` | `1000` | The most models one update request may read by their keys, for its components' [model properties](#models) and its actions' model arguments |
 | `LIVEWIRE_MAX_MOUNTS` | `1000` | The most components one request may mount, counting the children of children |
-| `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES` | `10240` | The largest file an action may [send to the browser](#downloads), in kilobytes |
+| `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES` | `10240` | How large the files may be that one request's actions [send to the browser](#downloads), all of them together, in kilobytes |
 | `LIVEWIRE_SNAPSHOT_LIFETIME` | `SESSION_LIFETIME` | How many minutes a component's state stays usable after the server sent it. Every response sends a new one, so only pages left alone for longer expire |
 
 ### Changing the configuration in code
@@ -383,7 +387,7 @@ pub fn admin_routes(route: &mut Router) {
 
 `param` gives a value to `mount`'s parameter of that name, and to the public property of that name, as a route parameter does. A name that is neither is an error. What the handler gives wins over the route's parameter of the same name and over the [query string](#the-query-string), so it never comes from the browser. `layout` names the view and its data. The view also gets `slot` and `title`, and the component's own title wins over a `title` in the data. Without `layout`, the page renders in the layout `page::<C>` would use.
 
-The handler runs once, for the page. Updates from the page go to the component through the route's [persistent middleware](#persistent-middleware), and never through the handler again. So what a later request relies on belongs in a `#[locked]` property, as `resource` is here, where the component's [`authorize`](#authorization) can check it.
+The handler runs once, for the page. Updates from the page go to the component through the route's [persistent middleware](#persistent-middleware), and never through the handler again. So what a later request relies on belongs in a `#[locked]` property, as `resource` is here, where the component's [`authorize`](#authorization) can check it. A check that the handler makes itself, such as whether this user may see the resource, holds for the page and isn't made again for its updates: make it in `authorize` or in persistent middleware, which every update passes.
 
 ### Livewire's script and styles
 
@@ -651,7 +655,9 @@ impl ExportOrders {
 <button wire:click="export">Export</button>
 ```
 
-The file travels inside the response to the action, so this is for small files. One over `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`, 10 megabytes unless you change it, fails the request: serve larger files from a route, and [redirect](#redirects-and-flash-messages) to it. The browser gets the file's name without directories and without the characters that file systems and HTML give a meaning, so `../../report<1>.csv` is saved as `report1.csv`, and a content type that isn't a media type is sent as `application/octet-stream`.
+The file travels inside the response to the action, so this is for small files. `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`, 10 megabytes unless you change it, is the limit for the files of one request together: livewire.js sends the updates of several components in one request, and each of them may answer with a file. A file that is over the limit on its own fails the request with a `500`, as any error in the action does. Files that are each within it and over it together are refused with a `413`. Serve larger files from a route, and [redirect](#redirects-and-flash-messages) to it.
+
+The browser gets the file's name without directories and without the characters that file systems and HTML give a meaning, so `../../report<1>.csv` is saved as `report1.csv`. A name that Windows reads as a device, such as `CON` or `nul.txt`, gets an underscore in front. A content type that isn't a media type is sent as `application/octet-stream`.
 
 An action that returns something else, or that only sometimes has a file, calls `self.download(file)?` instead. A component can't send a file while it mounts, since the browser saves a file as the answer to an action.
 
@@ -813,9 +819,9 @@ impl OrdersTable {
 
 Everything outside your Rust code uses these names: the template and `wire:model`, `$wire`, the paths the `updating` and `updated` hooks get, the keys of the error bag, and [`Livewire::test`](#testing-your-application). The names in Rust don't exist there, so a request that names `table_search` or `load_table` gets a `404`. A validation message still calls the field "table search".
 
-In Rust, either name does wherever a method takes one: `reset`, `reset_except`, `fill`, `validate_only`, `add_error`, `reset_error`, `forget_computed` and `invalid!`, and `updates_property` and `calls_action` of the [`Attempt`] that `authorize` gets, so a check written with the field's name holds. The error bag keeps its keys in the browser's names whichever you gave. A parameter that a route, a handler or a template gives the component names a property either way too, since the server writes those. Hooks named after a property keep the field's name, as `updated_table_search` does, and `mount`'s parameters keep theirs: the browser never fills them.
+In Rust, either name does wherever a method takes one: `reset`, `reset_except`, `fill`, `validate_only`, `add_error`, `reset_error`, `forget_computed` and `invalid!`, and `updates_property` and `calls_action` of the [`Attempt`] that `authorize` gets, so a check written with the field's name holds. The two names are the property's. A path inside it, the `first_name` of `form_data.first_name`, has one spelling, the browser's, which is how serde names the fields of the property's type. The error bag keeps its keys in the browser's names whichever you gave. A parameter that a route, a handler or a template gives the component names a property either way too, since the server writes those. Hooks named after a property keep the field's name, as `updated_table_search` does, and `mount`'s parameters keep theirs: the browser never fills them.
 
-Two properties that would get the same name don't compile, and neither do two methods. livewire.js keeps some names of `$wire` for itself, such as `get`, `set`, `call`, `on`, `el`, `id`, `watch`, `dispatch` and `upload`, and for a name that a property and an action share, `$wire` gives the property. Name those apart.
+Two properties that would get the same name don't compile, and neither do two methods. Nor does a name for the browser that is the name of another property's field, or of another method that the browser runs: Rust code takes either name, so that one would mean both. livewire.js keeps some names of `$wire` for itself, such as `get`, `set`, `call`, `on`, `el`, `id`, `watch`, `dispatch` and `upload`, and for a name that a property and an action share, `$wire` gives the property. Name those apart.
 
 ### Validation
 
@@ -871,7 +877,7 @@ Templates show the messages with `error("field")`, the field's first message, an
 </form>
 ```
 
-A property with rules is also checked whenever the page changes it, so with `wire:model.blur` the email's message shows as soon as the field is left. Only that field's rules run then, and only its messages change. The rules see every public property, whether it has rules or not, so a rule that reads another field finds it: `confirmed` reads the `password_confirmation` property, and a rule of your own reads what it likes with `field.get("username")`. A rule that names another field, such as `same(email)`, needs that field to have a `#[validate(..)]` too.
+A property with rules is also checked whenever the page changes it, so with `wire:model.blur` the email's message shows as soon as the field is left. Only that field's rules run then, and only its messages change. The rules see every public property, whether it has rules or not, so a rule that reads another field finds it: `confirmed` reads the `password_confirmation` property, also where [the browser calls it](#names-for-the-browser) `passwordConfirmation`, and a rule of your own reads what it likes with `field.get("username")`. A rule that names another field, such as `same(email)`, needs that field to have a `#[validate(..)]` too.
 
 The component has more for the error bag:
 
@@ -1073,7 +1079,7 @@ impl PriceTable {
 </script>
 ```
 
-An effect's name is 1 to 64 letters, digits, `_`, `-` and `.`. The names livewire.js reads itself, such as `html`, `returns`, `redirect`, `dispatches`, `download` and `url`, are taken: `effect` returns an error for them. The value goes to the page as JSON, where the visitor can read it.
+An effect's name is 1 to 64 letters, digits, `_`, `-` and `.`. The names livewire.js reads itself, such as `html`, `returns`, `redirect`, `dispatches`, `download` and `url`, are taken: `effect` returns an error for them, and for `__proto__`, `constructor` and `prototype`, which every JavaScript object keeps for itself. The value goes to the page as JSON, where the visitor can read it.
 
 ### Nested components
 
@@ -1324,9 +1330,11 @@ impl SearchOrders {
 
 A value from the query string is input, and is read the way [form fields](#properties) are: `"25"` fills a number, `filters[status]=open` fills the `status` field of a struct or the key of a map, laid over the property's default, and `tags[]=a&tags[]=b` fills a list. A value that doesn't fit its property is left out, and the property keeps its default. A query string of more than 8 kilobytes is left out altogether. No `#[validate]` rule has seen the value when `mount` runs, so check it before you use it, as you would any property the page can set.
 
-The value is there before `mount` runs, so `mount` sees it and can overrule it. What the server chose itself comes first: a parameter from a route, a [handler](#pages-that-a-handler-sets-up) or a template is never replaced by the query string. A component that first renders during an update, such as a child that its parent starts to show, reads the query string of the page that sent the update, from the request's `Referer`, as PHP does.
+The value is there before `mount` runs, so `mount` sees it and can overrule it. What the server chose itself comes first: a parameter from a route, a [handler](#pages-that-a-handler-sets-up) or a template is never replaced by the query string. A component that first renders during an update, such as a child that its parent starts to show, reads the query string of the page that sent the update, from the request's `Referer`, as PHP does. That header is the visitor's own, like the address: a child that is hidden and shown again mounts again, and reads whatever the `Referer` says then.
 
-`#[url]` goes with `#[locked]`: the property takes its first value from the query string, and from then on the page can't change it, as with `default_action` above. That first value is still the visitor's choice, like the address itself. A [model](#models) can't be a `#[url]` property, which doesn't compile: a record that the address names belongs in a route parameter. A [`ModelKey`] inside a `#[url]` property stays as the server set it.
+[`authorize`](#authorization) hears of a value from the query string as it hears of an update: while the component mounts, its `Attempt` lists the paths that the address, or the `Referer`, gave a value. A rule there about who may change a property covers both.
+
+`#[url]` goes with `#[locked]`: the property takes its first value from the query string, and from then on the page can't change it, as with `default_action` above. `#[locked]` doesn't stop the address: that first value is the visitor's choice, each time the component mounts. A [model](#models) can't be a `#[url]` property, which doesn't compile: a record that the address names belongs in a route parameter. A [`ModelKey`] inside a `#[url]` property stays as the server set it, and that is all that stays: the query string can change everything beside it, such as the other fields of a struct that holds the key, or which variant of an enum holds it.
 
 ### Pagination
 
@@ -1394,7 +1402,7 @@ assert_eq!(paginators.current("comments"), 3);
 {{ livewire_links(comments, page_name="comments") }}
 ```
 
-The page turns the pages of the paginators the component has, to whole numbers from 1, and can't add or drop one. Which rows a page number past the last one gets is the query's answer, usually none. `livewire_links(posts, view="pagination.links")` renders a view of your own, which gets `paginator` and `page_name`. The crate's views are `livewire::pagination`, and `livewire::simple-pagination` for the paginator of `simple_paginate`, which only knows whether another page follows. Cursor pagination has no page numbers, so these helpers don't turn it.
+The page turns the pages of the paginators the component has, to whole numbers from 1, and can't add or drop one. That holds for a property that is a `Paginators` itself, and `pagination` compiles with no other: inside a `Box` or a struct of your own, a `Paginators` is data like any other, which the page changes as it likes. Which rows a page number past the last one gets is the query's answer, usually none. `livewire_links(posts, view="pagination.links")` renders a view of your own, which gets `paginator` and `page_name`. A link's `page` is a whole number there or nothing, whatever the paginator was, so a view can print it into `wire:click`. The crate's views are `livewire::pagination`, and `livewire::simple-pagination` for the paginator of `simple_paginate`, which only knows whether another page follows. Cursor pagination has no page numbers, so these helpers don't turn it.
 
 ### Models
 
@@ -1590,7 +1598,11 @@ impl TeamSettings {
 
 When the component first renders, `attempt.is_mounting()` is `true`, and `mount` has run, so the hook sees what it loaded. Keep `mount` free of side effects that a refused user mustn't cause. On a request from the page, the hook sees the public properties as the browser sent them back, with their models read again, but private fields have their defaults: `boot` hasn't run yet. A `#[locked]` property, like `team_id` here, is safe to authorize with, since the page can't change it.
 
-`authorize` stands on its own: it doesn't know which page rendered the component or who the user was then. It can't see an action's arguments either, so an action checks what it gets, as [`compare`](#models) does.
+`updates_property` takes a property, or a path inside one such as `form.email`, and answers for every change that reaches the value there: a change of `form.email`, of anything inside it, and of `form` as a whole, which brings a new `email` along. An item that leaves a list moves the ones after it, so a check on `members.1.role` also hears when the page removes `members.0`. Name the property as the browser does or by its field; the path after it is spelled as the browser has it.
+
+While a component mounts, the visitor asks with the page's address. `attempt.updates()` then lists what the query string gave the [`#[url]` properties](#the-query-string), path by path: `status` for `?status=open`, `filters.owner` for `?filters[owner]=ann`, `paginators.page` for `?page=2`. So a rule about who may change a property holds for the value that a link brings too: if `billing_email` above were a `#[url]` property, the hook would refuse `?billing_email=..` from a user who isn't an admin, as it refuses the update. A value that didn't fit its property, or that the server's own parameter overruled, changed nothing and isn't listed. What your code reads from the request itself, in `mount` or with `Paginators::page`, isn't an attempt either: check it where you read it.
+
+`authorize` stands on its own: it doesn't know which page rendered the component or who the user was then, and what a route's handler checked before it [rendered the page](#pages-that-a-handler-sets-up) isn't checked again unless the hook does. It can't see an action's arguments either, so an action checks what it gets, as [`compare`](#models) does.
 
 #### Persistent middleware
 
@@ -1618,7 +1630,7 @@ pub fn configure() -> ApplicationBuilder {
 
 An update of a component on a route with `admins_only` then passes it again, with the page's method and path. The update runs the middleware given to the provider, not the copy on the route, so persistent middleware is a type without fields, such as a `#[middleware]` function or a unit struct: its copies can't differ. Given one with settings, such as `RequireRole("admin")`, the provider panics when the application starts. The middleware doesn't see the page's route parameters either, so what depends on a route's own settings or parameters belongs in `authorize`.
 
-A middleware has passed when it lets the request through and doesn't answer with an error on the way back. Otherwise its own answer, such as a redirect to the login page, goes back to the page.
+A middleware has passed when it lets the request through and doesn't answer with an error on the way back. Otherwise its own answer, such as a redirect to the login page, goes back to the page. A route tells its middleware by the name of its type. Two types can have one name, as two structs that are declared inside one function under the same name do: an update of a page whose route has either one passes both.
 
 A package makes its own middleware persistent from its service provider, with `laravel_livewire::persistent_middleware`, whether the application adds that provider before Livewire's or after it:
 
@@ -1704,12 +1716,12 @@ The page sends a component's state back with every request, and anyone can chang
 - The update endpoint is in the `web` group, so it checks the session's CSRF token. Its body, the number of components, changes, calls and model keys in it, and the models it reads in all are limited, and each component may come once. Nothing limits how often a browser sends updates: add `Throttle` [to the endpoint](#changing-the-configuration-in-code).
 - A redirect goes to a path or an `http` or `https` URL only. Components nest at most 64 levels deep, and one request mounts at most `LIVEWIRE_MAX_MOUNTS` of them.
 - A child component mounts with what its parent's state gives it, before its own `authorize` runs, and the page can change that state: keep `mount` free of side effects, and see [nested components](#nested-components). A child that its parent still renders can't be made to mount again with other parameters.
-- State from a deployment with another `APP_URL` or `APP_KEY`, such as staging, or from another release, is refused. State that names another host than the request's is refused too, but a client chooses its own `Host` header, so give each deployment its own `APP_URL` or key.
-- A component with [names for the browser](#names-for-the-browser) is reached under those names only. `authorize` can ask its `Attempt` by either name, so a check written with the Rust name holds.
+- State from a deployment with another `APP_URL` or `APP_KEY`, such as staging, or from another release, is refused. So is state from before a deploy that lacks a property the component has now: no property, a `#[locked]` one least of all, takes its default because the state doesn't have it. State that names another host than the request's is refused too, but a client chooses its own `Host` header, so give each deployment its own `APP_URL` or key.
+- A component with [names for the browser](#names-for-the-browser) is reached under those names only. `authorize` can ask its `Attempt` by either name, so a check written with the Rust name holds, and no name for the browser is another property's or method's name in Rust. A check on a path inside a property also hears of a change to what is around it, and a place in a list has one spelling: `items.0`, and not `items.00`.
 - What a [handler](#pages-that-a-handler-sets-up) gives a page with `param` never comes from the browser, and neither does a route's or a template's parameter: the query string can't replace them. Updates don't pass the handler again, so what they rely on belongs in `#[locked]` properties.
-- A [`#[url]` property](#the-query-string) takes its first value from the address, so that value is input. It is read into the property's type, from at most 8 kilobytes of query string, 256 pairs and 8 levels of brackets, and no `#[validate]` rule has seen it. With `#[locked]`, the visitor still chooses that first value. A model can't be a `#[url]` property, and a `ModelKey` inside one stays as it is.
+- A [`#[url]` property](#the-query-string) takes its first value from the address, so that value is input. It is read into the property's type, from at most 8 kilobytes of query string, 256 pairs and 8 levels of brackets, and no `#[validate]` rule has seen it. With `#[locked]`, the visitor still chooses that first value, and `authorize` is told of it as of an update: its `Attempt` lists the paths the address set. A model can't be a `#[url]` property, and a `ModelKey` inside one stays as it is, while what stands beside the key can change.
 - The page turns the [pages](#pagination) of the paginators a component has, to whole numbers, and can't add a paginator.
-- A [download](#downloads) is whatever your action returns, so check that the user may have it, as for anything an action shows. Its size is limited, and its name and content type are made safe to hand to the browser.
+- A [download](#downloads) is whatever your action returns, so check that the user may have it, as for anything an action shows. The files of one request are limited in size, all of them together, and a file's name and content type are made safe to hand to the browser.
 - [Effects of your own](#effects-of-your-own) can't take the names of Livewire's, so none replaces the HTML or a redirect. Their values go to the page.
 
 Component state can't keep a single-use rule on its own: the page can send the same state again, in another request, as often as it likes until it expires. A redeemed coupon or a one-time payment needs a record in the database that the action checks and changes in one step.
@@ -1719,9 +1731,9 @@ Component state can't keep a single-use rule on its own: the page can send the s
 | `400` | The request or a component's state is malformed, a component comes twice, a value nests too deeply, an action's parameter doesn't fit its type, the page turns to a page that isn't a number, or a component redirects to a URL that isn't a path or an http(s) URL |
 | `403` | `authorize` returned `false`, or a persistent middleware refused with it |
 | `404` | The page calls something that isn't an action, sends an event the component doesn't listen to, changes a property that doesn't exist, turns the pages of a paginator the component doesn't have, or sends state that names another host |
-| `413` | The request is larger than the limits allow, or reads more models than `LIVEWIRE_MAX_MODEL_LOOKUPS` |
-| `419` | The state was changed, expired, belongs to another session, release or deployment, names no component, or would mount a child that its parent still renders again with other parameters; the page changes a locked property or a model, or makes one; the page's route is gone; or the CSRF token is missing |
-| `500` | Components nest more than 64 levels deep, the request mounts more than `LIVEWIRE_MAX_MOUNTS` of them, a download is larger than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`, or an effect takes a name it can't have |
+| `413` | The request is larger than the limits allow, reads more models than `LIVEWIRE_MAX_MODEL_LOOKUPS`, or is answered with files that are larger together than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES` |
+| `419` | The state was changed, expired, belongs to another session, release or deployment, names no component, lacks a property of the component or no longer fits one, or would mount a child that its parent still renders again with other parameters; the page changes a locked property or a model, or makes one; the page's route is gone; or the CSRF token is missing |
+| `500` | Components nest more than 64 levels deep, the request mounts more than `LIVEWIRE_MAX_MOUNTS` of them, one download alone is larger than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`, or an effect takes a name it can't have |
 
 ### The JavaScript
 

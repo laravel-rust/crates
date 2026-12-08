@@ -37,6 +37,41 @@
 //! }
 //! ```
 //!
+//! A name for the browser that is another property's field in Rust, or another method's name.
+//! Rust code names a property or a method either way, so such a name would mean both, and a
+//! check in `authorize` would answer for the wrong one:
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Editor {
+//!     #[livewire(name = "data")]
+//!     pub form_data: String,
+//!     #[livewire(name = "oldData")]
+//!     pub data: String,
+//! }
+//!
+//! #[component]
+//! impl Editor {}
+//! ```
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Editor {}
+//!
+//! #[component]
+//! impl Editor {
+//!     #[action(name = "publish")]
+//!     fn save(&mut self) {}
+//!
+//!     #[action(name = "release")]
+//!     fn publish(&mut self) {}
+//! }
+//! ```
+//!
 //! A method under a name that `pagination` gives the browser:
 //!
 //! ```compile_fail
@@ -55,6 +90,25 @@
 //! }
 //! ```
 //!
+//! A method that has such a name in Rust, and another for the browser:
+//!
+//! ```compile_fail
+//! use laravel_livewire::Paginators;
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Posts {
+//!     pub paginators: Paginators,
+//! }
+//!
+//! #[component(pagination)]
+//! impl Posts {
+//!     #[action(name = "jump")]
+//!     #[allow(non_snake_case)]
+//!     fn gotoPage(&mut self) {}
+//! }
+//! ```
+//!
 //! `pagination` without a `paginators` property:
 //!
 //! ```compile_fail,E0609
@@ -62,6 +116,22 @@
 //!
 //! #[derive(Default, Component)]
 //! pub struct Posts {}
+//!
+//! #[component(pagination)]
+//! impl Posts {}
+//! ```
+//!
+//! `pagination` with a `paginators` that holds a `Paginators` and isn't one: the page could add
+//! paginators of its own to it, which it can't with the property itself:
+//!
+//! ```compile_fail,E0277
+//! use laravel_livewire::Paginators;
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Posts {
+//!     pub paginators: Box<Paginators>,
+//! }
 //!
 //! #[component(pagination)]
 //! impl Posts {}
@@ -598,6 +668,11 @@ impl<'a> Args<'a> {
 /// names of its own for the browser, such as `rename_all = "camelCase"`,
 /// [`updates_property`](Self::updates_property) and [`calls_action`](Self::calls_action) also
 /// take the names of the fields and methods in Rust, so a check written with either name holds.
+///
+/// While a component mounts, the browser asks one thing: the page's address gives the
+/// `#[url]` properties their first values. [`updates`](Self::updates) lists those, as it lists
+/// the changes of an update, so a rule about who may change a property holds for the value
+/// that a link brings as well.
 #[derive(Debug, Clone, Default)]
 pub struct Attempt {
     pub(crate) mounting: bool,
@@ -608,6 +683,9 @@ pub struct Attempt {
     pub(crate) field_updates: Vec<String>,
     /// The methods of `calls` that have another name in Rust, under that name.
     pub(crate) methods: Vec<String>,
+    /// The paths of `updates` and `field_updates` that take an item out of a list, which moves
+    /// every item after it one place up.
+    pub(crate) removals: Vec<String>,
 }
 
 impl Attempt {
@@ -618,6 +696,14 @@ impl Attempt {
     }
 
     /// The property paths the browser changes, such as `form.email`.
+    ///
+    /// While the component mounts, these are the `#[url]` properties that the query string
+    /// gave a value, each as a path: `filters.status` for `?filters[status]=open`, and
+    /// `paginators.page` for `?page=2`. A value that didn't fit its property, or that the
+    /// server's own parameter overruled, changed nothing and isn't listed. What the component's
+    /// own code reads from the request, in `mount` or with
+    /// [`Paginators::page`](crate::Paginators::page), isn't listed either: the code that
+    /// reads it checks it.
     #[must_use]
     pub fn updates(&self) -> &[String] {
         &self.updates
@@ -636,14 +722,19 @@ impl Attempt {
         &self.events
     }
 
-    /// Whether the browser changes `property` or anything inside it. `property` is the name the
-    /// browser knows, or the field's name in Rust.
+    /// Whether the browser changes `property`, anything inside it, or a value around it: for
+    /// `form.email`, a change of `form.email`, of `form.email.domain`, and of `form` as a whole,
+    /// which brings a new `email` along. An item that leaves a list moves the ones after it, so
+    /// for `members.2.role` it is also a change when the browser removes `members.0`.
+    ///
+    /// `property` is the name the browser knows, or the field's name in Rust, alone or with a
+    /// path inside the property. That path is spelled as the browser has it, which is how serde
+    /// names the fields inside the property's value.
     #[must_use]
     pub fn updates_property(&self, property: &str) -> bool {
-        self.updates
-            .iter()
-            .chain(&self.field_updates)
-            .any(|path| crate::errors::within(property, path))
+        self.updates.iter().chain(&self.field_updates).any(|path| {
+            crate::errors::within(property, path) || crate::errors::within(path, property)
+        }) || self.removals.iter().any(|removed| moves(removed, property))
     }
 
     /// Whether the request runs the method `action`: as an action the browser calls, or as the
@@ -656,6 +747,22 @@ impl Attempt {
             .chain(&self.methods)
             .any(|call| call == action)
     }
+}
+
+/// Whether taking the item at `removed` out of its list moves what `path` names: `path` is a
+/// later place in that list, or inside one.
+fn moves(removed: &str, path: &str) -> bool {
+    let Some((list, place)) = removed.rsplit_once('.') else {
+        return false;
+    };
+    let Some(place) = crate::value::position(place) else {
+        return false;
+    };
+    path.strip_prefix(list)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.split('.').next())
+        .and_then(crate::value::position)
+        .is_some_and(|later| later > place)
 }
 
 /// A lifecycle hook, as Livewire calls [`Component::hook`].
@@ -759,11 +866,19 @@ pub trait Component: Properties {
     /// The view to render, or `None` for the default `livewire.<name>` view.
     fn render<'a>(&'a mut self) -> BoxFuture<'a, laravel::Result<Option<laravel::view::View>>>;
 
-    /// The actions, listeners and computed properties whose name for the browser or the
-    /// template isn't the method's name in Rust: each name, with the method's.
+    /// The actions and listeners whose name for the browser isn't the method's name in Rust:
+    /// each name, with the method's.
     #[doc(hidden)]
     #[must_use]
     fn __methods() -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
+    /// The computed properties whose name in templates isn't the method's name in Rust: each
+    /// name, with the method's.
+    #[doc(hidden)]
+    #[must_use]
+    fn __computed() -> &'static [(&'static str, &'static str)] {
         &[]
     }
 
@@ -787,7 +902,9 @@ pub trait Component: Properties {
     /// # Errors
     ///
     /// Fails for a name that Livewire uses itself, such as `html` or `redirect`, for a name that
-    /// isn't 1 to 64 letters, digits, `_`, `-` and `.`, and for a value that can't be serialized.
+    /// isn't 1 to 64 letters, digits, `_`, `-` and `.`, for `__proto__`, `constructor` and
+    /// `prototype`, which every JavaScript object keeps for itself, and for a value that can't
+    /// be serialized.
     #[track_caller]
     fn effect(&self, name: &str, value: impl Serialize) -> laravel::Result<()> {
         add_effect(&Frame::expect("effect()"), name, value)
@@ -799,7 +916,10 @@ pub trait Component: Properties {
     ///
     /// # Errors
     ///
-    /// Fails for a file larger than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`.
+    /// Fails for a file larger than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`, and with a `413` for one
+    /// that makes the files of the request larger than that together: the request carries
+    /// other components, and theirs count too. A file takes the place of one that the
+    /// component sent before it in the same request.
     #[track_caller]
     fn download(&self, file: Download) -> laravel::Result<()> {
         set_download(&Frame::expect("download()"), file)
@@ -967,7 +1087,7 @@ pub trait Component: Properties {
     #[track_caller]
     fn forget_computed(&self, name: &str) {
         // By the name templates know it by, or by the method's name in Rust...
-        let name = Self::__methods()
+        let name = Self::__computed()
             .iter()
             .find(|(_, method)| *method == name)
             .map_or(name, |(template, _)| *template);
@@ -1007,6 +1127,10 @@ pub(crate) const BUILT_IN_EFFECTS: &[&str] = &[
     "xjs",
 ];
 
+/// Names that every JavaScript object gives a meaning of its own: code that copies the effects
+/// into another object would change that object's prototype or constructor with them.
+const OBJECT_NAMES: &[&str] = &["__proto__", "constructor", "prototype"];
+
 pub(crate) fn set_download(frame: &Frame, file: Download) -> laravel::Result<()> {
     let limit = crate::config::LivewireConfig::current()
         .max_download_kilobytes
@@ -1017,6 +1141,20 @@ pub(crate) fn set_download(frame: &Frame, file: Download) -> laravel::Result<()>
             file.file_name(),
             file.len()
         )));
+    }
+    // The limit is the request's: one request carries many components, and each may answer
+    // with a file. A second file from one component takes the place of its first...
+    let replaced = frame.state().download.as_ref().map_or(0, Download::len);
+    if let Some(scope) = Scope::current()
+        && !scope.admit_download(file.len(), replaced, limit)
+    {
+        return Err(crate::errors::refused(
+            413,
+            format!(
+                "the download `{}` makes the files of this request larger together than LIVEWIRE_MAX_DOWNLOAD_KILOBYTES allows",
+                file.file_name()
+            ),
+        ));
     }
     frame.state().download = Some(file);
     Ok(())
@@ -1040,6 +1178,11 @@ fn add_effect(frame: &Frame, name: &str, value: impl Serialize) -> laravel::Resu
     {
         return Err(laravel::Error::msg(format!(
             "`{name}` is an effect that Livewire sends itself: give yours another name"
+        )));
+    }
+    if OBJECT_NAMES.contains(&name) {
+        return Err(laravel::Error::msg(format!(
+            "`{name}` means something of its own to a JavaScript object: give the effect another name"
         )));
     }
     let value = serde_json::to_value(value)?;
@@ -1139,7 +1282,7 @@ impl Current {
     ///
     /// # Errors
     ///
-    /// Fails for a file larger than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`.
+    /// Fails as [`Component::download`] does.
     pub fn download(&self, file: Download) -> laravel::Result<()> {
         set_download(&self.frame, file)
     }
@@ -1181,7 +1324,8 @@ impl Current {
 /// ```
 ///
 /// The file travels inside the response, so it is for small files: one larger than
-/// `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES` fails the request. Serve large files from a route.
+/// `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES` fails the request, and so do the files of one request's
+/// components when they are larger than that together. Serve large files from a route.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Download {
     name: String,
@@ -1349,6 +1493,8 @@ mod tests {
     use super::*;
 
     /// A component whose `form_data` is `data` to the browser, beside a field named `data`.
+    /// The derive refuses two names that cross like these; the lookup takes the browser's
+    /// name first all the same.
     const FIELDS: &[(&str, &str)] = &[
         ("tableSearch", "table_search"),
         ("data", "form_data"),
@@ -1399,9 +1545,56 @@ mod tests {
     }
 
     #[test]
+    fn a_check_on_a_path_hears_of_what_is_around_it() {
+        let attempt = |updates: &[&str], removals: &[&str]| Attempt {
+            updates: updates.iter().map(|path| (*path).to_owned()).collect(),
+            removals: removals.iter().map(|path| (*path).to_owned()).collect(),
+            ..Attempt::default()
+        };
+        // The whole brings its parts along.
+        let whole = attempt(&["member"], &[]);
+        assert!(whole.updates_property("member") && whole.updates_property("member.role"));
+        assert!(!whole.updates_property("members") && !whole.updates_property("member_id"));
+        // A part is a change of the whole, and of what is inside the part.
+        let part = attempt(&["team.owner"], &[]);
+        assert!(part.updates_property("team") && part.updates_property("team.owner.name"));
+        assert!(!part.updates_property("team.name") && !part.updates_property("team.own"));
+        // An item that leaves a list moves the ones after it, and none before it.
+        let removed = attempt(&["members.1"], &["members.1"]);
+        assert!(removed.updates_property("members.1.role"));
+        assert!(removed.updates_property("members.2.role"));
+        assert!(removed.updates_property("members.10"));
+        assert!(!removed.updates_property("members.0.role"));
+        assert!(!removed.updates_property("others.2.role"));
+        let nested = attempt(&["teams.0.members.3"], &["teams.0.members.3"]);
+        assert!(nested.updates_property("teams.0.members.4.role"));
+        assert!(!nested.updates_property("teams.1.members.4.role"));
+        assert!(!nested.updates_property("teams.0.members.2.role"));
+        // A new value in a place moves nothing.
+        let set = attempt(&["members.1"], &[]);
+        assert!(set.updates_property("members.1.role") && !set.updates_property("members.2"));
+        // A place is spelled one way, so nothing else is a later place.
+        assert!(!moves("members.1", "members.02"));
+        assert!(!moves("members.01", "members.2"));
+        assert!(!moves("members", "members.2") && !moves("1", "2"));
+    }
+
+    #[test]
     fn effect_names_are_checked() {
         let frame = Frame::new("id".to_owned(), "test", ErrorBag::new());
         for name in ["partials", "my.effect-1", "a", &"n".repeat(64)] {
+            assert!(add_effect(&frame, name, true).is_ok(), "{name}");
+        }
+        // What a JavaScript object keeps for itself is no effect's name; what only looks like
+        // it is.
+        for name in ["__proto__", "constructor", "prototype"] {
+            let refused = add_effect(&frame, name, true).unwrap_err();
+            assert!(
+                refused.to_string().contains("JavaScript"),
+                "{name}: {refused}"
+            );
+        }
+        for name in ["proto", "__proto", "Constructor", "prototypes"] {
             assert!(add_effect(&frame, name, true).is_ok(), "{name}");
         }
         for name in [
@@ -1427,6 +1620,6 @@ mod tests {
         ] {
             assert!(add_effect(&frame, name, true).is_err(), "{name}");
         }
-        assert_eq!(frame.state().effects.len(), 4);
+        assert_eq!(frame.state().effects.len(), 8);
     }
 }

@@ -73,7 +73,7 @@ pub mod __private {
         OptionalModelKind, PlainKind, TravelsAsJson, TravelsByKey, TravelsModel, TravelsPlain,
         UrlModel, UrlPaginators, UrlPlain, bound_to_url,
     };
-    pub use crate::pagination::paginate;
+    pub use crate::pagination::{IsPaginators, paginate};
     pub use crate::registry::{Registration, component_name};
     pub use crate::wireable::{Sealed, wireable};
 
@@ -100,6 +100,18 @@ pub mod __private {
         ComponentCode(())
     }
 
+    /// The refusal of state that lacks one of the component's properties: it was signed for
+    /// another version of the component, such as one whose properties had other names, and a
+    /// page that sends it is offered a reload.
+    pub fn stale_state(property: &str) -> laravel::Error {
+        crate::errors::refused(
+            419,
+            format!(
+                "the page's state has no `{property}`: it is from another version of the component"
+            ),
+        )
+    }
+
     /// Checks `rules` against every property of the component, as the template sees them, so
     /// that a rule which reads another field finds it, whether that field has rules or not.
     pub fn validate<P: Properties>(
@@ -107,9 +119,26 @@ pub mod __private {
         rules: laravel::validation::Rules,
     ) -> BoxFuture<'_, Result<(), laravel::validation::ValidationError>> {
         Box::pin(async move {
-            let input = properties
+            let mut input = properties
                 .template_properties()
                 .map_err(laravel::validation::ValidationError::Failed)?;
+            // `confirmed` looks for `<name>_confirmation` beside the field it checks. Where the
+            // browser has names of its own, the confirmation's is another, such as
+            // `passwordConfirmation`: the rule gets it under the name it looks for too...
+            let fields = P::__fields();
+            for (wire, field) in fields {
+                let Some(base) = field.strip_suffix("_confirmation") else {
+                    continue;
+                };
+                let expected =
+                    format!("{}_confirmation", crate::component::wire_name(fields, base));
+                if *wire != expected
+                    && !input.contains_key(&expected)
+                    && let Some(value) = input.get(*wire).cloned()
+                {
+                    input.insert(expected, value);
+                }
+            }
             rules.validate(&input).await
         })
     }

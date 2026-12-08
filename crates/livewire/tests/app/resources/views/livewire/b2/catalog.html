@@ -1,4 +1,4 @@
-<div wire:init="mountDefaultActions">
+<div>
     <p dusk="state">{{ query }}|{{ sort }}|{{ status }}|{{ filters.status }}|{{ filters.min }}|{{ tags|join(",") }}|{{ "archived" if archived else "current" }}</p>
     <p dusk="mounted">Mounted: {{ mounted }}</p>
     <input type="number" id="min" wire:model.live="filters.min" dusk="min">
@@ -7,4 +7,5 @@
     <button type="button" wire:click="$set('status', 'all')" dusk="set-all">All</button>
     <button type="button" wire:click="$set('tags', ['a', 'b c'])" dusk="set-tags">Tags</button>
     <button type="button" wire:click="$toggle('archived')" dusk="toggle-archived">Archived</button>
+    <button type="button" wire:click="mountDefaultActions" dusk="mount-default">Mount</button>
 </div>
