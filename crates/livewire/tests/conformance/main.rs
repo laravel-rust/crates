@@ -18,6 +18,7 @@
     clippy::wrong_self_convention
 )]
 
+mod testing;
 mod validation;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
