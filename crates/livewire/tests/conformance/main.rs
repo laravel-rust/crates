@@ -28,6 +28,7 @@ mod lifecycle_hooks;
 mod locked_properties;
 mod models;
 mod morph;
+mod multiple_root_elements;
 mod nesting;
 mod page_components;
 mod pagination;
