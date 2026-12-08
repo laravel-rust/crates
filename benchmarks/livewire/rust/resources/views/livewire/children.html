@@ -1,0 +1,8 @@
+<div>
+    <h1>Children</h1>
+    <ul>
+        {% for number in range(1, 21) %}
+        <li wire:key="child-{{ number }}">{{ livewire("child", key="child-" ~ number, number=number) }}</li>
+        {% endfor %}
+    </ul>
+</div>

@@ -1,0 +1,6 @@
+/target
+.env
+/database/*.sqlite
+/database/*.sqlite-*
+/storage/framework/sessions/*
+!/storage/framework/sessions/.gitignore

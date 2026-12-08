@@ -1,0 +1,196 @@
+name: Livewire benchmark
+
+# PHP Livewire on nginx + PHP-FPM and on Laravel Octane with FrankenPHP, against laravel-livewire on Laravel Rust's
+# own server, measured one after the other on one runner. See benchmarks/livewire/README.md.
+#
+# Started by hand, it measures the profile chosen (full: three rounds of 30 s). On a push to a bench/** branch it
+# measures the profile that the commit message names, [bench full] or [bench preliminary], or else a short smoke
+# run, and commits what it measured to that branch.
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "full: 3 rounds of 30 s; preliminary: 1 round of 15 s; smoke: 1 round of 3 s"
+        type: choice
+        options: [full, preliminary, smoke]
+        default: full
+  push:
+    branches: ["bench/**"]
+    paths:
+      - "benchmarks/livewire/**"
+      - "!benchmarks/livewire/results/**"
+      - "!benchmarks/livewire/README.md"
+      - ".github/workflows/benchmark-livewire.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-livewire-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  FRANKENPHP_IMAGE: livewire-bench-frankenphp
+  OHA_VERSION: "1.17.0"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  measure:
+    name: Measure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    outputs:
+      profile: ${{ steps.profile.outputs.profile }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose the profile
+        id: profile
+        env:
+          INPUT: ${{ inputs.profile }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          profile="$INPUT"
+          if [ -z "$profile" ]; then
+            case "$MESSAGE" in
+              *"[bench full]"*) profile=full ;;
+              *"[bench preliminary]"*) profile=preliminary ;;
+              *) profile=smoke ;;
+            esac
+          fi
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
+          echo "Profile: $profile"
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: mbstring, dom, xml, ctype, fileinfo, tokenizer, pdo_sqlite, sqlite3, opcache, pcntl, curl, zip, bcmath, intl
+          coverage: none
+          tools: composer:v2
+
+      - name: PHP-FPM and nginx
+        run: |
+          if ! command -v php-fpm8.3 > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y php8.3-fpm
+          fi
+          command -v nginx > /dev/null || sudo apt-get install -y nginx
+          # The packaged services stay stopped: the benchmark starts its own.
+          sudo systemctl stop php8.3-fpm nginx 2> /dev/null || true
+          php -v
+          php-fpm8.3 -v
+          nginx -v
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: benchmarks/livewire/rust
+
+      - name: Cache oha
+        id: oha-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.oha
+          key: oha-${{ env.OHA_VERSION }}-${{ runner.os }}-rust-${{ env.RUST_TOOLCHAIN }}
+
+      - name: Build oha
+        if: steps.oha-cache.outputs.cache-hit != 'true'
+        run: cargo install oha --version "$OHA_VERSION" --locked --root ~/.oha
+
+      - name: Put oha on the path
+        run: |
+          echo "$HOME/.oha/bin" >> "$GITHUB_PATH"
+          "$HOME/.oha/bin/oha" --version
+
+      - name: Build the Rust application
+        working-directory: benchmarks/livewire/rust
+        run: cargo build --release --locked
+
+      - name: Build the FrankenPHP image
+        run: docker build -t "$FRANKENPHP_IMAGE" -f benchmarks/livewire/php/frankenphp.Dockerfile benchmarks/livewire/php
+
+      - name: Build the PHP application
+        run: benchmarks/livewire/php/setup.sh "$RUNNER_TEMP/php-app" "$FRANKENPHP_IMAGE"
+
+      - name: Show the servers' options
+        run: |
+          cd "$RUNNER_TEMP/php-app"
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" "$FRANKENPHP_IMAGE" php artisan octane:frankenphp --help
+          docker run --rm "$FRANKENPHP_IMAGE" php -m
+          php artisan about --only=environment,cache,drivers || true
+
+      - name: Measure
+        run: |
+          python3 benchmarks/livewire/scripts/bench.py \
+            --profile "${{ steps.profile.outputs.profile }}" \
+            --php-app "$RUNNER_TEMP/php-app" \
+            --frankenphp-image "$FRANKENPHP_IMAGE" \
+            --rust-app benchmarks/livewire/rust \
+            --rust-bin benchmarks/livewire/rust/target/release/livewire-bench \
+            --oha oha \
+            --work "$RUNNER_TEMP/bench-work" \
+            --out "$RUNNER_TEMP/bench-out"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: livewire-benchmark
+          path: ${{ runner.temp }}/bench-out
+          if-no-files-found: warn
+
+  publish:
+    name: Commit the results
+    needs: measure
+    # Only to the bench/** branch that ran, never to main.
+    if: always() && startsWith(github.ref, 'refs/heads/bench/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: livewire-benchmark
+          path: ${{ runner.temp }}/bench-out
+
+      - name: Commit and push
+        env:
+          PROFILE: ${{ needs.measure.outputs.profile }}
+          OUTCOME: ${{ needs.measure.result }}
+        run: |
+          out="$RUNNER_TEMP/bench-out"
+          results=benchmarks/livewire/results
+          if [ ! -d "$out" ]; then
+            echo "The measure job left no results."
+            exit 0
+          fi
+          # Every run's files go under dev/, for whoever develops the benchmark. A full run that passed also
+          # becomes a published result.
+          mkdir -p "$results/dev/$GITHUB_RUN_ID-$PROFILE"
+          cp -R "$out/." "$results/dev/$GITHUB_RUN_ID-$PROFILE/"
+          if [ "$PROFILE" = full ] && [ "$OUTCOME" = success ] && [ -f "$out/results.md" ]; then
+            name="$(date -u +%Y-%m-%d)-run-$GITHUB_RUN_ID"
+            cp "$out/results.json" "$results/$name.json"
+            cp "$out/results.md" "$results/$name.md"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$results"
+          git commit -m "Livewire benchmark: run $GITHUB_RUN_ID ($PROFILE, $OUTCOME)"
+          for attempt in 1 2 3 4 5; do
+            if git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME"; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          exit 1
