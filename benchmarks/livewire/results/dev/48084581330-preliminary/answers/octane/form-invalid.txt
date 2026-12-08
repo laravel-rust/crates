@@ -1,0 +1,13 @@
+POST /livewire/update -> 200
+Cache-Control: max-age=0, must-revalidate, no-cache, no-store, private
+Content-Type: application/json
+Date: Tue, 08 Dec 2026 14:50:16 GMT
+Expires: Fri, 01 Jan 1990 00:00:00 GMT
+Pragma: no-cache
+Server: FrankenPHP Caddy
+Set-Cookie: XSRF-TOKEN=eyJpdiI6IjE0alY2aG40MTVwVnFlZ29OeVF2a1E9PSIsInZhbHVlIjoiL0ZjOVZzZjRZR092clNhT0o2dzFWM2J0eHc3L3N6dFo5NTJVREJnWjNNV29zWjJYR0JnU01aWjh4Q1ZNVXdDaWJYbW5XcU9wNzlmVkp2ZVpnU3VoTURGRjNzaUJWdFl4bVRkSGE1aUdEeGd0VjFsc1BzTG43SG9mNHpMNVR4U1kiLCJtYWMiOiIyM2JjZWNkZjJkMjgwNmU2YWFmMTY0NWVhNjY2ZWI3MDNiNWUyMmRjMTIzYjk3NmZhOGM5OTc2YzNjOWY4YTc1IiwidGFnIjoiIn0%3D; expires=Tue, 08 Dec 2026 16:50:16 GMT; Max-Age=7200; path=/; samesite=lax
+Vary: Accept-Encoding
+Content-Length: 1786
+Connection: close
+
+{"components":[{"snapshot":"{\"data\":{\"name\":\"Jo\",\"email\":\"not-an-email\",\"message\":\"\",\"sent\":false},\"memo\":{\"id\":\"3fZOxgrBxlnCETMvXkgy\",\"name\":\"contact-form\",\"path\":\"form\",\"method\":\"GET\",\"origin\":\"http:\\\/\\\/127.0.0.1:8897\",\"route\":{\"uri\":\"form\",\"domain\":null},\"release\":\"a-a-a\",\"children\":[],\"scripts\":[],\"assets\":[],\"errors\":{\"name\":[\"The name field must be at least 3 characters.\"],\"email\":[\"The email field must be a valid email address.\"],\"message\":[\"The message field is required.\"]},\"locale\":\"en\"},\"checksum\":\"33a1dced90c9e9e3be8bfeb6c37081cc1fc7f07aac244716bd1b7f71df6c7f28\"}","effects":{"returns":[null],"html":"<form wire:id=\"3fZOxgrBxlnCETMvXkgy\" wire:submit=\"submit\">\n    <div>\n        <label for=\"name\">Name<\/label>\n        <input type=\"text\" id=\"name\" wire:model=\"name\">\n        <!--[if BLOCK]><![endif]--><span class=\"error\" wire:key=\"name-error\">The name field must be at least 3 characters.<\/span><!--[if ENDBLOCK]><![endif]-->    <\/div>\n    <div>\n        <label for=\"email\">Email<\/label>\n        <input type=\"email\" id=\"email\" wire:model=\"email\">\n        <!--[if BLOCK]><![endif]--><span class=\"error\" wire:key=\"email-error\">The email field must be a valid email address.<\/span><!--[if ENDBLOCK]><![endif]-->    <\/div>\n    <div>\n        <label for=\"message\">Message<\/label>\n        <textarea id=\"message\" wire:model=\"message\"><\/textarea>\n        <!--[if BLOCK]><![endif]--><span class=\"error\" wire:key=\"message-error\">The message field is required.<\/span><!--[if ENDBLOCK]><![endif]-->    <\/div>\n    <button type=\"submit\">Send<\/button>\n    <!--[if BLOCK]><![endif]--><!--[if ENDBLOCK]><![endif]--><\/form>\n"}}],"assets":[]}

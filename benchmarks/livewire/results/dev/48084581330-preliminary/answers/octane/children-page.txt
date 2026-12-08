@@ -1,0 +1,129 @@
+GET /children -> 200
+Cache-Control: max-age=0, must-revalidate, no-cache, no-store, private
+Content-Type: text/html; charset=utf-8
+Date: Tue, 08 Dec 2026 14:50:16 GMT
+Expires: Fri, 01 Jan 1990 00:00:00 GMT
+Pragma: no-cache
+Server: FrankenPHP Caddy
+Set-Cookie: XSRF-TOKEN=eyJpdiI6InN0NTk0NFQyVWR4L3haNHYrNzcxbkE9PSIsInZhbHVlIjoiOUJHSndPOEhuMFdBOCt0bXpkMzhNeU1IM1RZRzlyZ3hGVi9zclBEVEhDbytiOCtOSEdieS9WOE8yaUZuZUlINVkycXllRkVsNDNaNWJUU0QwandaUUNxOThFTGRIRDdaSStDbWtOMzBRcjl6dkdTMmh5QUZydkFCdjhQOW1ibWMiLCJtYWMiOiIwZjYxY2MwNjY1ODQxYWM5ZTY1OTI1M2NjMGQwMmIwMmRlZDNhOGYzMjZjYmI1ZmI5ZGRhY2FmOTM3NmZhZmE2IiwidGFnIjoiIn0%3D; expires=Tue, 08 Dec 2026 16:50:16 GMT; Max-Age=7200; path=/; samesite=lax
+Vary: Accept-Encoding
+Connection: close
+Transfer-Encoding: chunked
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Children</title>
+<!-- Livewire Styles --><style >[wire\:loading][wire\:loading], [wire\:loading\.delay][wire\:loading\.delay], [wire\:loading\.inline-block][wire\:loading\.inline-block], [wire\:loading\.inline][wire\:loading\.inline], [wire\:loading\.block][wire\:loading\.block], [wire\:loading\.flex][wire\:loading\.flex], [wire\:loading\.table][wire\:loading\.table], [wire\:loading\.grid][wire\:loading\.grid], [wire\:loading\.inline-flex][wire\:loading\.inline-flex] {display: none;}[wire\:loading\.delay\.none][wire\:loading\.delay\.none], [wire\:loading\.delay\.shortest][wire\:loading\.delay\.shortest], [wire\:loading\.delay\.shorter][wire\:loading\.delay\.shorter], [wire\:loading\.delay\.short][wire\:loading\.delay\.short], [wire\:loading\.delay\.default][wire\:loading\.delay\.default], [wire\:loading\.delay\.long][wire\:loading\.delay\.long], [wire\:loading\.delay\.longer][wire\:loading\.delay\.longer], [wire\:loading\.delay\.longest][wire\:loading\.delay\.longest] {display: none;}[wire\:offline][wire\:offline] {display: none;}[wire\:dirty]:not(textarea):not(input):not(select) {display: none;}:root {--livewire-progress-bar-color: #2299dd;}[x-cloak="x-cloak"],[x-cloak=""] {display: none !important;}[wire\:cloak="wire:cloak"],[wire\:cloak=""] {display: none !important;}dialog#livewire-error::backdrop {background-color: rgba(0, 0, 0, .6);}</style>
+</head>
+<body>
+    <div wire:snapshot="{&quot;data&quot;:[],&quot;memo&quot;:{&quot;id&quot;:&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;name&quot;:&quot;children&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:{&quot;child-1&quot;:[&quot;div&quot;,&quot;IrrpsLZ6JyNn1l0Qp7M4&quot;],&quot;child-2&quot;:[&quot;div&quot;,&quot;BhVvTGgqXuirdBXqhci0&quot;],&quot;child-3&quot;:[&quot;div&quot;,&quot;eQdS5D5CNWgHtFGSeiWN&quot;],&quot;child-4&quot;:[&quot;div&quot;,&quot;kZ3gRbhDZLqyZH5An8fP&quot;],&quot;child-5&quot;:[&quot;div&quot;,&quot;V48YonICbyGWjqz5jao3&quot;],&quot;child-6&quot;:[&quot;div&quot;,&quot;3m9SsJVj2k5mdIdWv3YI&quot;],&quot;child-7&quot;:[&quot;div&quot;,&quot;waCGOlSZ5eWBaLWxZlnn&quot;],&quot;child-8&quot;:[&quot;div&quot;,&quot;4YHQkoM7iWQGF9WsW76H&quot;],&quot;child-9&quot;:[&quot;div&quot;,&quot;x1c5tJ8ZEd02LqXRakAC&quot;],&quot;child-10&quot;:[&quot;div&quot;,&quot;Eg6ShNjPpDwahIFUhMlU&quot;],&quot;child-11&quot;:[&quot;div&quot;,&quot;d3q1mpz5NIUjo8LyqGoK&quot;],&quot;child-12&quot;:[&quot;div&quot;,&quot;YaSTbpZTwaVRc03ehCyc&quot;],&quot;child-13&quot;:[&quot;div&quot;,&quot;DleTLkKbuJVbSwSnGKuO&quot;],&quot;child-14&quot;:[&quot;div&quot;,&quot;e8U8k9yZL4M8sflNd7k4&quot;],&quot;child-15&quot;:[&quot;div&quot;,&quot;H6QEFvFSqLuzzgKXOzQR&quot;],&quot;child-16&quot;:[&quot;div&quot;,&quot;dV0yrjG9nqzAwqTK5FDR&quot;],&quot;child-17&quot;:[&quot;div&quot;,&quot;d4SEssH7pMGcXDmoqCXy&quot;],&quot;child-18&quot;:[&quot;div&quot;,&quot;qQziohVrTryPawLvQUBG&quot;],&quot;child-19&quot;:[&quot;div&quot;,&quot;XpWwctFoGEeDcSFyCI9c&quot;],&quot;child-20&quot;:[&quot;div&quot;,&quot;2WoGCIFaV4a8TswUYLVn&quot;]},&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;afcae88208737f7ac7fd419e045c4507d619da933d42acc95b922bd4c3e1d9c3&quot;}" wire:effects="[]" wire:id="TNGXPXA6pJFRxPe0jTNy">
+    <h1>Children</h1>
+    <ul>
+        <!--[if BLOCK]><![endif]-->        <li wire:key="child-1"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:1,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;IrrpsLZ6JyNn1l0Qp7M4&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-1&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;449bf5fb2671dcf2448124c9c8b8e29b8995fd652a80b544f93bb864193eedee&quot;}" wire:effects="[]" wire:id="IrrpsLZ6JyNn1l0Qp7M4">
+    <span>Child 1</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-2"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:2,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;BhVvTGgqXuirdBXqhci0&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-2&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;a25352fab0109c827d96e4a183cefd4e414102b575679c5d45f9d84e7f82cd9a&quot;}" wire:effects="[]" wire:id="BhVvTGgqXuirdBXqhci0">
+    <span>Child 2</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-3"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:3,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;eQdS5D5CNWgHtFGSeiWN&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-3&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;ee0e71ac81f411cc5227a5770d491a993766c3974c6d3e9db37419507b904311&quot;}" wire:effects="[]" wire:id="eQdS5D5CNWgHtFGSeiWN">
+    <span>Child 3</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-4"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:4,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;kZ3gRbhDZLqyZH5An8fP&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-4&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;295b3a7908b230fa3f28cb0f25a45b4466756c8317c7d46de8f04bb8322fb763&quot;}" wire:effects="[]" wire:id="kZ3gRbhDZLqyZH5An8fP">
+    <span>Child 4</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-5"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:5,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;V48YonICbyGWjqz5jao3&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-5&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;1eca1b8d0a0ba9c9fc3fbffbfe9862130bc41968ca50fd95bde90668e4786088&quot;}" wire:effects="[]" wire:id="V48YonICbyGWjqz5jao3">
+    <span>Child 5</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-6"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:6,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;3m9SsJVj2k5mdIdWv3YI&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-6&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;a0d8cc8d167a0507f2724fac3a6eb79547eb2860d1a522c47a198f4c88474bc0&quot;}" wire:effects="[]" wire:id="3m9SsJVj2k5mdIdWv3YI">
+    <span>Child 6</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-7"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:7,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;waCGOlSZ5eWBaLWxZlnn&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-7&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;677b87ece777c5b343179a1cdb92fadf906211b95466573158a9e4e8d0b920f5&quot;}" wire:effects="[]" wire:id="waCGOlSZ5eWBaLWxZlnn">
+    <span>Child 7</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-8"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:8,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;4YHQkoM7iWQGF9WsW76H&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-8&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;7b644ce9065c2aa4ab77e72db05c84dad27c4afeb965819ebc1102f5e27981fa&quot;}" wire:effects="[]" wire:id="4YHQkoM7iWQGF9WsW76H">
+    <span>Child 8</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-9"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:9,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;x1c5tJ8ZEd02LqXRakAC&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-9&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;99f131c8bc167e24fe62ca612ead3216e4dbc4a45157e81ee544408b62d6d0e2&quot;}" wire:effects="[]" wire:id="x1c5tJ8ZEd02LqXRakAC">
+    <span>Child 9</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-10"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:10,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;Eg6ShNjPpDwahIFUhMlU&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-10&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;c49984f121010de33aa19cca6eca965de2aad49a6adc56bb91820e72cba69c2e&quot;}" wire:effects="[]" wire:id="Eg6ShNjPpDwahIFUhMlU">
+    <span>Child 10</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-11"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:11,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;d3q1mpz5NIUjo8LyqGoK&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-11&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;f856105d5b224b103af61298650fc1cee23c1ca9cd5794d5d04261a5354fd559&quot;}" wire:effects="[]" wire:id="d3q1mpz5NIUjo8LyqGoK">
+    <span>Child 11</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-12"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:12,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;YaSTbpZTwaVRc03ehCyc&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-12&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;594462aacca33f27878ac6cbffe33290287e08aa4c5aeef1c42706805d5b034a&quot;}" wire:effects="[]" wire:id="YaSTbpZTwaVRc03ehCyc">
+    <span>Child 12</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-13"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:13,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;DleTLkKbuJVbSwSnGKuO&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-13&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;9b4652cd4240a21de80f7a27df1e60d0c4adf997e8b3dc812f551959ea4ead81&quot;}" wire:effects="[]" wire:id="DleTLkKbuJVbSwSnGKuO">
+    <span>Child 13</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-14"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:14,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;e8U8k9yZL4M8sflNd7k4&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-14&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;11e1e9beb4ae0f861b4a9ccbb2fc4a06b0046f1d1f53d2ef6b0fd5635ffd2b9d&quot;}" wire:effects="[]" wire:id="e8U8k9yZL4M8sflNd7k4">
+    <span>Child 14</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-15"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:15,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;H6QEFvFSqLuzzgKXOzQR&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-15&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;f1d910348de358d434b1ae248bd16816c56627378e4839b583988b03fec19ba5&quot;}" wire:effects="[]" wire:id="H6QEFvFSqLuzzgKXOzQR">
+    <span>Child 15</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-16"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:16,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;dV0yrjG9nqzAwqTK5FDR&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-16&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;1043378a5c5da3e19eb11dcec87402ece53edc42a0dd7082d62bef4975c17af8&quot;}" wire:effects="[]" wire:id="dV0yrjG9nqzAwqTK5FDR">
+    <span>Child 16</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-17"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:17,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;d4SEssH7pMGcXDmoqCXy&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-17&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;1855af90b3fd63e48fe202a65c4e35bcb278e2c9252c58c8ae5c9b01a44c1a52&quot;}" wire:effects="[]" wire:id="d4SEssH7pMGcXDmoqCXy">
+    <span>Child 17</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-18"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:18,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;qQziohVrTryPawLvQUBG&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-18&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;8bb7823cdc0271b2553b6e7222c3d238c0024c4bfc5db373374f899197e09a68&quot;}" wire:effects="[]" wire:id="qQziohVrTryPawLvQUBG">
+    <span>Child 18</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-19"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:19,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;XpWwctFoGEeDcSFyCI9c&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-19&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;2b4b4f58fd3e44323971c0be8a7ac126f3842c23b748a557be4c1360e078c0b6&quot;}" wire:effects="[]" wire:id="XpWwctFoGEeDcSFyCI9c">
+    <span>Child 19</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+                <li wire:key="child-20"><div wire:snapshot="{&quot;data&quot;:{&quot;number&quot;:20,&quot;done&quot;:false},&quot;memo&quot;:{&quot;id&quot;:&quot;2WoGCIFaV4a8TswUYLVn&quot;,&quot;name&quot;:&quot;child&quot;,&quot;path&quot;:&quot;children&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;children&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;parent&quot;:[&quot;TNGXPXA6pJFRxPe0jTNy&quot;,&quot;child-20&quot;],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;8430cdb9e9b4abc5b99ab8819e5ee787c28c7ccc1614488049886639dd844bf5&quot;}" wire:effects="[]" wire:id="2WoGCIFaV4a8TswUYLVn">
+    <span>Child 20</span>
+    <button wire:click="toggle">Open</button>
+</div>
+</li>
+        <!--[if ENDBLOCK]><![endif]-->    </ul>
+</div>
+<script src="/livewire/livewire.min.js?id=87ed3957"   data-csrf="X0T9ImGqPIvqBDCJIcZt6cT5jrueXCzbepa62TEf" data-update-uri="/livewire/update" data-navigate-once="true"></script>
+</body>
+</html>
