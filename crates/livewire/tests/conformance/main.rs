@@ -21,6 +21,7 @@
 mod computed;
 mod events;
 mod page_components;
+mod redirects;
 mod testing;
 mod validation;
 
