@@ -224,11 +224,15 @@ use crate::model_key::ModelKey;
 /// impl Board {}
 /// ```
 ///
-/// The trait can't be implemented by hand, and the derive refuses a model. For a field whose
+/// The trait is implemented by its derive, which refuses a model, and isn't meant to be
+/// implemented by hand: an `impl Wireable` of your own doesn't compile without also naming a
+/// hidden trait, and a type that does so has none of the derive's checks. For a field whose
 /// type comes from another crate and holds no model, such as a currency type, say so with
 /// `#[wireable(unchecked)]`, on a field of a type that derives `Wireable` or on a component's
 /// property. The field's type is then taken as it is, unless it names a model, as
-/// `Option<Note>` does:
+/// `Option<Note>` does. That check reads the type as it is written and nothing behind it: a
+/// model inside a type alias, or inside a type of your own marked this way, isn't seen, and it
+/// would travel with every field it serializes. So mark only types that hold no model:
 ///
 /// ```
 /// # mod money { #[derive(Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Money(pub i64); }

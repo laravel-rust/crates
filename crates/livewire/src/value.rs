@@ -643,19 +643,27 @@ impl<'de> Deserializer<'de> for Lenient {
 
     fn deserialize_tuple<V: Visitor<'de>>(
         self,
-        _len: usize,
+        len: usize,
         visitor: V,
     ) -> Result<V::Value, LenientError> {
-        self.deserialize_seq(visitor)
+        // A tuple or an array has as many items as its type says: a list that is read past its
+        // end could be shifted under the type, and a kept model with it...
+        match &self.0 {
+            Value::Array(items) if items.len() != len => Err(LenientError::expecting(
+                Expected::List,
+                format!("invalid length {}, expected a list of {len}", items.len()),
+            )),
+            _ => self.deserialize_seq(visitor),
+        }
     }
 
     fn deserialize_tuple_struct<V: Visitor<'de>>(
         self,
         _name: &'static str,
-        _len: usize,
+        len: usize,
         visitor: V,
     ) -> Result<V::Value, LenientError> {
-        self.deserialize_seq(visitor)
+        self.deserialize_tuple(len, visitor)
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, LenientError> {
@@ -818,10 +826,10 @@ impl<'de> VariantAccess<'de> for VariantValue {
 
     fn tuple_variant<V: Visitor<'de>>(
         self,
-        _len: usize,
+        len: usize,
         visitor: V,
     ) -> Result<V::Value, LenientError> {
-        Lenient(self.0.unwrap_or(Value::Null)).deserialize_seq(visitor)
+        Lenient(self.0.unwrap_or(Value::Null)).deserialize_tuple(len, visitor)
     }
 
     fn struct_variant<V: Visitor<'de>>(

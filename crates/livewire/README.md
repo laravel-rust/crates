@@ -382,7 +382,7 @@ pub struct EditCustomer {
 impl EditCustomer {}
 ```
 
-`#[derive(Wireable)]` needs every field to be `Wireable`, as serde's derives need every field to be `Serialize`. A [model](#models) never is, so a type that holds one doesn't compile as a property: a model is a property of its own, or a [`ModelKey`] inside another type. For a field whose type comes from another crate and holds no model, say so with `#[wireable(unchecked)]`, on the field of your struct or on the component's property. Its type is then taken as it is, unless it names a model:
+`#[derive(Wireable)]` needs every field to be `Wireable`, as serde's derives need every field to be `Serialize`. A [model](#models) never is, so a type that holds one doesn't compile as a property: a model is a property of its own, or a [`ModelKey`] inside another type. For a field whose type comes from another crate and holds no model, say so with `#[wireable(unchecked)]`, on the field of your struct or on the component's property. Its type is then taken as it is, unless it names a model. That check reads the type as you wrote it and nothing behind it: a model inside a type alias, or inside a type of your own that you mark this way, isn't seen, and it would travel with every field it serializes and be the page's to rewrite. So use it only for types that hold no model, and give types of your own the derive instead:
 
 ```rust,no_run
 # mod money { #[derive(Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Money(pub i64); }
@@ -863,7 +863,7 @@ A child mounts once, with the parameters it is given then. When the parent rende
 
 A child that the parent stops rendering is gone, and when the parent renders it again it mounts afresh with the parameters it is given then, as in PHP: a panel under a fixed `key="editor"` that the parent hides, points at another post and shows again edits that post. While the parent keeps rendering a child, the child keeps what it mounted with, so a child that should follow the parent's state needs a key that changes with it, as `key=item.id` does above. If the browser claims to have lost such a child, the child mounts again only with the parameters it had, and a request that would give it others gets a `419`.
 
-Parameters come from the parent's state, and the page can change that state. So a child's `mount` may run with parameters the browser chose, and its `authorize` only runs after it, on what `mount` loaded: treat `mount`'s parameters as input, keep `mount` free of side effects, and check what it loaded in the child's own `authorize`.
+Parameters come from the parent's state, and the page can change that state. So a child's `mount` may run with parameters the browser chose, and its `authorize` only runs after it, on what `mount` loaded: treat `mount`'s parameters as input, keep `mount` free of side effects, and check what it loaded in the child's own `authorize`. Where the page shouldn't choose at all, mark the parent's property `#[locked]`.
 
 A child talks to its parent with events, or calls its actions with `$parent`:
 
@@ -1140,7 +1140,7 @@ impl ReplyToTicket {
 }
 ```
 
-The page can't change, replace or remove a `ModelKey`, or anything that holds one, such as a list item, and it can't make one where there was none. A `ModelKey` keeps the record it loaded for the rest of the request, so `send` doesn't read the ticket a second time.
+The page can't change, replace or remove a `ModelKey`, or the value that holds it directly, such as the list item or the struct it is a field of, and it can't make one where there was none or move one between the places of a tuple or an array. Fields beside a `ModelKey` are ordinary state: where an enum carries its variant's name as a field (`#[serde(tag = "..")]`), the page can change that field, and with it the variant around the same key, and in a list it can remove items that hold no key. Mark the property `#[locked]` when the page shouldn't change anything around the key. A `ModelKey` keeps the record it loaded for the rest of the request, so `send` doesn't read the ticket a second time.
 
 ### Authorization
 

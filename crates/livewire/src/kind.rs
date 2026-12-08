@@ -525,7 +525,14 @@ impl<T: WireModel> ModelListKind<Vec<T>> for &&&Kind<Vec<T>> {
     ) -> BoxFuture<'static, laravel::Result<Vec<T>>> {
         let value = args.get(position, name).cloned().unwrap_or(Value::Null);
         let keys = browser_keys(value, name);
-        Box::pin(async move { find_all::<T>(keys?).await })
+        Box::pin(async move {
+            // The browser can spell one key in several ways (`1`, `"1"`, `"01"`): a list that it
+            // sends holds each record once.
+            let mut seen = std::collections::HashSet::new();
+            let mut models = find_all::<T>(keys?).await?;
+            models.retain(|model| seen.insert(model.to_route_param()));
+            Ok(models)
+        })
     }
 }
 

@@ -1,0 +1,1 @@
+<div>{{ depth }}{% if depth > 0 %}{{ livewire("r3.chain", key="next", depth=depth - 1, note=note.id) }}{% endif %}</div>

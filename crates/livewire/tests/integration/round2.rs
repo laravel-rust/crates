@@ -39,6 +39,11 @@ use crate::{payload, snapshot_attribute};
 
 laravel::db::migrations!(fn round2_migrations = "tests/round2/migrations");
 
+/// The same tables for the third round's tests.
+pub(crate) fn migrations() -> laravel::db::Migrations {
+    round2_migrations()
+}
+
 fn database_url() -> String {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     format!(
