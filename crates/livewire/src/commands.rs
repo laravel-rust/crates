@@ -149,8 +149,9 @@ impl Names {
     }
 }
 
-/// The directories a view prefix names: `admin.live` is `admin` and `live`.
-fn view_directories(prefix: &str) -> impl Iterator<Item = &str> {
+/// The directories a view prefix names: `admin.live` is `admin` and `live`, and so is
+/// `admin/live`. A component without a `render` method reads the prefix the same way.
+pub(crate) fn view_directories(prefix: &str) -> impl Iterator<Item = &str> {
     prefix.split(['.', '/']).filter(|part| !part.is_empty())
 }
 
@@ -616,6 +617,35 @@ mod tests {
         // A prefix that names no directory of the application's views makes no file.
         for prefix in ["admin::livewire", "live wire", "a\\b", "x.<y>"] {
             assert!(check_view_prefix(prefix).is_err(), "{prefix}");
+        }
+        // A component without a `render` method renders the view the stub names, whichever way
+        // the prefix parts its directories...
+        for (prefix, view) in [
+            ("livewire", "livewire.posts.create-post"),
+            (
+                "components/livewire",
+                "components.livewire.posts.create-post",
+            ),
+            (
+                "/components//livewire/",
+                "components.livewire.posts.create-post",
+            ),
+            (".admin.live.", "admin.live.posts.create-post"),
+            ("", "posts.create-post"),
+        ] {
+            let config = crate::config::LivewireConfig {
+                view_prefix: prefix.to_owned(),
+                ..Default::default()
+            };
+            assert_eq!(
+                crate::lifecycle::default_view(&config, "posts.create-post"),
+                view,
+                "{prefix}"
+            );
+            assert!(
+                component_stub(&names, prefix).contains(&format!("view(\"{view}\", ())")),
+                "{prefix}"
+            );
         }
         // Dots and slashes only part directories, so none leads out of the views.
         assert_eq!(

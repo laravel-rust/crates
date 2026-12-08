@@ -26,6 +26,7 @@ Fixed, where a fresh install from the published README found the crate or the RE
 
 - The README's `ShowPosts` example imports the `Post` it uses, so it compiles as printed in an application, as the other examples do. A test checks that no example uses a type that only its hidden lines declare.
 - The README's `PriceTable` example takes no discount larger than the price. It subtracted the number the page sent from 100, so `apply(200)` overflowed: a `500` in a debug build, and a wrapped total in a release build.
+- A component without a `render` method reads `LIVEWIRE_VIEW_PREFIX` as `make:livewire` does, with `.` or `/` between directories. Before, `make:livewire` wrote the view of `components/livewire` to `resources/views/components/livewire/`, but the component looked for the view `components/livewire.<name>`, which isn't a view name, and the page failed with a `500`.
 
 ## 0.2.0
 

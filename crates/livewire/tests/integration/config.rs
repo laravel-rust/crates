@@ -100,6 +100,29 @@ async fn views_and_layouts_follow_their_variables(app: Application) {
         .assert_see("A counter from the components directory: 0");
 }
 
+fn views_under_a_slashed_prefix() -> Application {
+    with_env(
+        support::configure(),
+        &[("LIVEWIRE_VIEW_PREFIX", "components/live")],
+    )
+}
+
+/// `make:livewire` takes `components/live` as the directories `components` and `live`, and writes
+/// the component's view there: a component without a `render` method finds it there too.
+#[laravel::test(app = views_under_a_slashed_prefix)]
+async fn a_prefix_with_slashes_names_directories(app: Application) {
+    app.get("/counter")
+        .await
+        .assert_ok()
+        .assert_see("A counter from components/live: 0");
+    Livewire::test::<Counter>(&app)
+        .await
+        .call("increment", ())
+        .await
+        .assert_ok()
+        .assert_see("A counter from components/live: 1");
+}
+
 fn without_assets() -> Application {
     with_env(support::configure(), &[("LIVEWIRE_INJECT_ASSETS", "false")])
 }

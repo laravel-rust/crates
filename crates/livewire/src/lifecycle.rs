@@ -162,13 +162,14 @@ pub(crate) struct Mounting {
     pub route_params: Vec<(String, String)>,
 }
 
-/// The view a component renders when it has no `render` method: `livewire.<name>`.
+/// The view a component renders when it has no `render` method: `livewire.<name>`. The prefix is
+/// read as `make:livewire` reads it, with `.` or `/` between its directories, so the component
+/// renders the view that the command wrote.
 pub(crate) fn default_view(config: &LivewireConfig, name: &str) -> String {
-    if config.view_prefix.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{}.{name}", config.view_prefix)
-    }
+    crate::commands::view_directories(&config.view_prefix)
+        .chain(std::iter::once(name))
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// Mounts a component, renders it with its children and returns its HTML with its snapshot.
