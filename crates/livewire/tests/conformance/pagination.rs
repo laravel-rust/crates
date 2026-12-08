@@ -117,7 +117,6 @@ async fn test_previous_page_uses_current_page_when_not_yet_initialized(app: Appl
 }
 
 #[laravel::test(app = create)]
-#[ignore = "LW-7: a page of 2.5 turns to page 1"]
 async fn test_double_page_value_should_be_casted_to_int(app: Application) {
     Livewire::test::<ComponentWithPaginationStub>(&app)
         .await

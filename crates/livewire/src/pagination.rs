@@ -273,12 +273,18 @@ pub fn paginate<P: IsPaginators>(
     }
     match method {
         "gotoPage" | "setPage" => {
-            // As in PHP: a number below 1 is page 1...
+            // As in PHP, which takes `(int) $page`: a number below 1 is page 1, and a fraction
+            // is the whole number before it, as is numeric text...
             let page = match args.get(0, "page") {
-                Some(Value::Number(number)) => number.as_u64().unwrap_or(1),
+                Some(Value::Number(number)) => match number.as_u64() {
+                    Some(page) => page.max(1),
+                    None => whole_page(number.as_f64())
+                        .ok_or_else(|| refused(400, "a page is a number"))?,
+                },
                 Some(Value::String(text)) => match text.trim().parse::<i128>() {
                     Ok(page) => u64::try_from(page.max(1)).unwrap_or(MAX_PAGE),
-                    Err(_) => return Err(refused(400, "a page is a whole number")),
+                    Err(_) => whole_page(text.trim().parse::<f64>().ok())
+                        .ok_or_else(|| refused(400, "a page is a number"))?,
                 },
                 _ => return Err(refused(400, "a page is a whole number")),
             };
@@ -289,6 +295,18 @@ pub fn paginate<P: IsPaginators>(
         _ => paginators.reset_page(&name),
     }
     Ok(())
+}
+
+/// The page of a number that isn't a whole one, as PHP's `(int)` reads it: the whole number
+/// before it, at least 1, at most `MAX_PAGE`. `None` for what isn't a number.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the value is finite, at least 1 and at most MAX_PAGE when it is cast"
+)]
+fn whole_page(number: Option<f64>) -> Option<u64> {
+    let number = number.filter(|number| number.is_finite())?;
+    Some(number.trunc().clamp(1.0, MAX_PAGE as f64) as u64)
 }
 
 /// `livewire_links(paginator, page_name="page", view="livewire::pagination")`: the links of a
@@ -349,6 +367,33 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_page_that_isnt_whole_is_the_whole_number_before_it() {
+        assert_eq!(whole_page(Some(2.5)), Some(2));
+        assert_eq!(whole_page(Some(2.999)), Some(2));
+        assert_eq!(whole_page(Some(0.5)), Some(1));
+        assert_eq!(whole_page(Some(-3.7)), Some(1));
+        assert_eq!(whole_page(Some(1e30)), Some(MAX_PAGE));
+        assert_eq!(whole_page(Some(f64::NAN)), None);
+        assert_eq!(whole_page(None), None);
+
+        let mut paginators = Paginators::new();
+        for (sent, page) in [
+            (json!(2.5), 2),
+            (json!("2.5"), 2),
+            (json!("7"), 7),
+            (json!(-2), 1),
+            (json!(0), 1),
+        ] {
+            let sent = [sent];
+            paginate(&mut paginators, "gotoPage", &Args::Positional(&sent)).unwrap();
+            assert_eq!(paginators.current("page"), page, "{sent:?}");
+        }
+        let sent = [json!("two")];
+        let error = paginate(&mut paginators, "gotoPage", &Args::Positional(&sent)).unwrap_err();
+        assert_eq!(error.status(), 400);
+    }
 
     #[test]
     fn pages_turn_and_stay_within_bounds() {
