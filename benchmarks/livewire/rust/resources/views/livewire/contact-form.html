@@ -1,0 +1,19 @@
+<form wire:submit="submit">
+    <div>
+        <label for="name">Name</label>
+        <input type="text" id="name" wire:model="name">
+        {% if error("name") %}<span class="error" wire:key="name-error">{{ error("name") }}</span>{% endif %}
+    </div>
+    <div>
+        <label for="email">Email</label>
+        <input type="email" id="email" wire:model="email">
+        {% if error("email") %}<span class="error" wire:key="email-error">{{ error("email") }}</span>{% endif %}
+    </div>
+    <div>
+        <label for="message">Message</label>
+        <textarea id="message" wire:model="message"></textarea>
+        {% if error("message") %}<span class="error" wire:key="message-error">{{ error("message") }}</span>{% endif %}
+    </div>
+    <button type="submit">Send</button>
+    {% if sent %}<p wire:key="sent">Thanks, we will be in touch.</p>{% endif %}
+</form>

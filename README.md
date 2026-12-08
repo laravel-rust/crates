@@ -40,6 +40,10 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 | [`laravel-short-url`](crates/short-url) | Short URLs: custom keys, single-use and scheduled links, query forwarding and visit tracking |
 | [`laravel-zipstream`](crates/zipstream) | Streaming zip downloads built from files, storage disks, URLs and raw data |
 
+## Benchmarks
+
+[Livewire: PHP and Rust](benchmarks/livewire/README.md) serves the same components from PHP Livewire 3.8.13 on Laravel 12 and from `laravel-livewire` on Laravel Rust, on one GitHub-hosted machine, and checks every answer before it measures. In the published run, the Rust version answered 4.4 to 12.3 times as many requests per second as PHP's faster setup, Octane on FrankenPHP. Anyone can run it again from the repository's Actions tab.
+
 ## Compatibility
 
 | Packages | Laravel Rust | Rust |
