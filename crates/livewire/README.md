@@ -879,7 +879,7 @@ Templates show the messages with `error("field")`, the field's first message, an
 
 A component that mounts on a page where a form elsewhere sent the browser back after failed validation starts with that form's messages, so its view shows them as the page's other views do.
 
-A property with rules is also checked whenever the page changes it, so with `wire:model.blur` the email's message shows as soon as the field is left. Only that field's rules run then, and only its messages change. The rules see every public property, whether it has rules or not, so a rule that reads another field finds it: `confirmed` reads the `password_confirmation` property, also where [the browser calls it](#names-for-the-browser) `passwordConfirmation`, and a rule of your own reads what it likes with `field.get("username")`. A rule that names another field, such as `same(email)`, needs that field to have a `#[validate(..)]` too.
+A property with rules is also checked whenever the page changes it, so with `wire:model.blur` the email's message shows as soon as the field is left. Only that field's rules run then, and only its messages change. The rules see every public property, whether it has rules or not, so a rule that reads another field finds it, except inside a [form object](#validation), whose rules see the form's fields: `confirmed` reads the `password_confirmation` property, also where [the browser calls it](#names-for-the-browser) `passwordConfirmation`, and a rule of your own reads what it likes with `field.get("username")`. A rule that names another field, such as `same(email)`, needs that field to have a `#[validate(..)]` too.
 
 The component has more for the error bag:
 
@@ -889,7 +889,7 @@ The component has more for the error bag:
 - `self.reset_validation()` empties the bag, and `self.reset_error("email")` forgets one field
 - `self.errors()` is the [`ErrorBag`], for checks of your own
 
-A property can be a struct with rules of its own, a form object. Mark it `#[validate]` without rules, and its fields' messages are named after their path, such as `form.title`:
+A property can be a struct with rules of its own, a form object. Mark it `#[validate]` without rules. It is checked on its own, as Livewire checks a form object: with its own rules against its own value, so its rules, yours included, see the form's fields, and its messages call a field by its own name, "The title field is required.". The messages are kept under the field's path, such as `form.title`. A list of structs, or an `Option` of one, is checked as part of the component, and its messages name the path, "The items.0.name field is required.", as Livewire's do for arrays and objects that may be null:
 
 ```rust,no_run
 use laravel::validation::Validate;

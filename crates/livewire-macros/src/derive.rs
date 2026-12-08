@@ -533,18 +533,64 @@ fn validation(name: &Ident, properties: &[Property<'_>]) -> TokenStream {
         };
     }
 
+    // Form objects are checked on their own, the other properties together: a form's rules
+    // against the form's own value, as Livewire checks a form object, so that its messages call
+    // its fields by their own names...
     let rules_struct = format_ident!("__{}Rules", name);
-    let fields = validated.iter().map(|property| rules_field(property));
+    let fields: Vec<TokenStream> = validated
+        .iter()
+        .filter(|property| form_type(property).is_none())
+        .map(|property| rules_field(property))
+        .collect();
+    let together = (!fields.is_empty()).then(|| {
+        quote! {
+            #[derive(::laravel::validation::Validate)]
+            #[allow(dead_code, non_camel_case_types, clippy::all)]
+            struct #rules_struct {
+                #(#fields)*
+            }
+
+            results.push(
+                #lw::__private::validate(
+                    self,
+                    <#rules_struct as ::laravel::validation::Validate>::declared_rules(),
+                )
+                .await,
+            );
+        }
+    });
+    let forms = validated.iter().filter_map(|property| {
+        let ty = form_type(property)?;
+        let property_name = &property.name;
+        Some(quote! {
+            results.push(
+                #lw::__private::validate_form(
+                    self,
+                    #property_name,
+                    <#ty as ::laravel::validation::Validate>::declared_rules(),
+                )
+                .await,
+            );
+        })
+    });
 
     // A property's own rules, alone, unless they name another field, which the rules' struct
     // then has to have: such a property is checked with the others' rules, and the caller
     // keeps its messages...
     let single = validated.iter().map(|property| {
-        let (ident, ty, property_name) = (property.ident, property.ty, &property.name);
+        let (ident, property_name) = (property.ident, &property.name);
+        if let Some(ty) = form_type(property) {
+            return quote! {
+                #property_name => #lw::__private::validate_form(
+                    self,
+                    #property_name,
+                    <#ty as ::laravel::validation::Validate>::declared_rules(),
+                ),
+            };
+        }
         if property.rules.iter().any(|rules| names_other_fields(rules)) {
             return quote!(#property_name => self.validate_properties(),);
         }
-        let _ = ty;
         let field = rules_field(property);
         let single_struct = format_ident!("__{}Rules_{}", name, ident);
         quote! {
@@ -567,16 +613,12 @@ fn validation(name: &Ident, properties: &[Property<'_>]) -> TokenStream {
         fn validate_properties(
             &self,
         ) -> #lw::__private::BoxFuture<'_, ::core::result::Result<(), ::laravel::validation::ValidationError>> {
-            #[derive(::laravel::validation::Validate)]
-            #[allow(dead_code, non_camel_case_types, clippy::all)]
-            struct #rules_struct {
-                #(#fields)*
-            }
-
-            #lw::__private::validate(
-                self,
-                <#rules_struct as ::laravel::validation::Validate>::declared_rules(),
-            )
+            ::std::boxed::Box::pin(async move {
+                let mut results = ::std::vec::Vec::new();
+                #together
+                #(#forms)*
+                #lw::__private::merge_validation(results)
+            })
         }
 
         fn validate_property(
@@ -589,6 +631,55 @@ fn validation(name: &Ident, properties: &[Property<'_>]) -> TokenStream {
             }
         }
     }
+}
+
+/// The struct of a form object: the type of a property marked with a bare `#[validate]` alone,
+/// where that is a struct of the application's own and not an `Option`, a list, a map or a
+/// wrapper. Livewire's form objects are never null; an `Option` of a struct, like a list, is
+/// checked as part of the component, with messages that name the path, as Livewire's are for a
+/// nullable object or an array.
+fn form_type<'a>(property: &Property<'a>) -> Option<&'a Type> {
+    if !property
+        .rules
+        .iter()
+        .all(|attribute| matches!(attribute.meta, Meta::Path(_)))
+    {
+        return None;
+    }
+    let ty = property.ty;
+    if option_or_vec_inner(ty).is_some() {
+        return None;
+    }
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    if path.qself.is_some() {
+        return None;
+    }
+    let last = path.path.segments.last()?;
+    const NOT_FORMS: [&str; 17] = [
+        "Vec",
+        "VecDeque",
+        "LinkedList",
+        "HashSet",
+        "BTreeSet",
+        "IndexSet",
+        "BinaryHeap",
+        "HashMap",
+        "BTreeMap",
+        "IndexMap",
+        "Box",
+        "Arc",
+        "Rc",
+        "Cow",
+        "Option",
+        "Sometimes",
+        "Value",
+    ];
+    if NOT_FORMS.iter().any(|name| last.ident == name) {
+        return None;
+    }
+    Some(ty)
 }
 
 /// A property's field in a struct of rules: under the name the browser knows it by, so that

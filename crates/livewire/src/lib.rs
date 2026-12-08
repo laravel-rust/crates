@@ -152,6 +152,81 @@ pub mod __private {
         })
     }
 
+    /// Checks a form object, the struct in the property `name`, with its own rules against its
+    /// own value, as Livewire checks a form object: its messages call its fields by their own
+    /// names, such as "The title field is required.", and its rules see its fields, a rule of
+    /// your own included. The messages' keys get the property's name in front, as `form.title`.
+    pub fn validate_form<'a, P: Properties>(
+        properties: &'a P,
+        name: &'static str,
+        rules: laravel::validation::Rules,
+    ) -> BoxFuture<'a, Result<(), laravel::validation::ValidationError>> {
+        use laravel::validation::{InvalidInput, ValidationError};
+
+        Box::pin(async move {
+            let mut input = properties
+                .template_properties()
+                .map_err(ValidationError::Failed)?;
+            let Some(Value::Object(mut form)) = input.remove(name) else {
+                return Ok(());
+            };
+            // `validate_only` of a field in an item that isn't there, as in `validate()`...
+            if let Some(field) =
+                Frame::current().and_then(|frame| frame.state().validating_only.clone())
+                && let Some(within) = field
+                    .strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix('.'))
+            {
+                make_room(&mut form, within);
+            }
+            match rules.validate(&form).await {
+                Ok(()) => Ok(()),
+                Err(ValidationError::Invalid(invalid)) => {
+                    let mut prefixed = InvalidInput::new();
+                    for (field, messages) in invalid.errors() {
+                        for message in messages {
+                            prefixed.add(format!("{name}.{field}"), message.clone());
+                        }
+                    }
+                    Err(ValidationError::Invalid(prefixed))
+                }
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    /// The outcome of the checks that `validate_properties` runs: the first error of a check
+    /// that couldn't run, or else the messages of every check that failed, in their order.
+    ///
+    /// # Errors
+    ///
+    /// Fails with every message, or with the first check that couldn't run.
+    pub fn merge_validation(
+        results: Vec<Result<(), laravel::validation::ValidationError>>,
+    ) -> Result<(), laravel::validation::ValidationError> {
+        use laravel::validation::{InvalidInput, ValidationError};
+
+        let mut merged = InvalidInput::new();
+        for result in results {
+            match result {
+                Ok(()) => {}
+                Err(ValidationError::Invalid(invalid)) => {
+                    for (field, messages) in invalid.errors() {
+                        for message in messages {
+                            merged.add(field.clone(), message.clone());
+                        }
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if merged.is_empty() {
+            Ok(())
+        } else {
+            Err(ValidationError::Invalid(merged))
+        }
+    }
+
     /// Adds the empty objects that `field` passes through where `input` has no list item or key
     /// for them, and leaves what is there as it is. A path with a `*` adds nothing.
     fn make_room(input: &mut Map, field: &str) {

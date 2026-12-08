@@ -449,7 +449,8 @@ pub trait Properties: Default + Send + Sync + 'static {
 
     /// Checks the `#[validate(..)]` rules of the property `name` alone. The rules see every
     /// property's value, so `same(..)`, `required_with(..)` and custom rules that read another
-    /// field find it.
+    /// field find it. A form object, a struct marked with a bare `#[validate]`, is checked with
+    /// its own rules against its own value, as Livewire checks one.
     fn validate_property(&self, name: &str) -> BoxFuture<'_, Result<(), ValidationError>>;
 
     /// The `#[url]` properties.
@@ -1025,10 +1026,11 @@ pub trait Component: Properties {
     }
 
     /// Checks the rules of one field, such as `form.email`, keeping the other fields' errors.
-    /// Only the rules of the field's property run, and they see every property's value. A `*`
-    /// stands for any one segment, so `items.*.name` checks the name of every item.
-    /// A field whose list item or key isn't there, such as `items.0.name` of an empty list, is
-    /// checked as missing, as Livewire's `validateOnly` checks it.
+    /// Only the rules of the field's property run, and they see every property's value, or a
+    /// form object's own fields where the property is one. A `*` stands for any one segment, so
+    /// `items.*.name` checks the name of every item. A field whose list item or key isn't
+    /// there, such as `items.0.name` of an empty list, is checked as missing, as Livewire's
+    /// `validateOnly` checks it.
     ///
     /// # Errors
     ///

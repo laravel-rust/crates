@@ -834,7 +834,6 @@ async fn test_can_validate_a_form_object_using_rule_attributes(app: Application)
 }
 
 #[laravel::test(app = create_app)]
-#[ignore = "LW-11: a form object's messages name the field by its path, `The form.title field is required.`"]
 async fn test_multiple_forms_show_all_errors(app: Application) {
     let mut component = Livewire::test::<ValidatesTwoForms>(&app).await;
     component.assert_has_no_errors(&[]);
@@ -876,7 +875,6 @@ async fn test_can_validate_a_form_object_using_rule_attribute_with_custom_name(a
 }
 
 #[laravel::test(app = create_app)]
-#[ignore = "LW-11: a form object's messages name the field by its path, `The form.title field is required.`"]
 async fn test_validation_errors_persist_across_validation_errors(app: Application) {
     let mut component = Livewire::test::<ValidatesAFormLive>(&app).await;
     component
@@ -943,6 +941,112 @@ async fn test_all_properties_are_available_in_rules_method(app: Application) {
         !seen.is_empty() && seen.iter().all(|post| post == "42"),
         "the rule should have seen post 42 beside the title, it saw {seen:?}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Not PHP tests: how the crate's form objects are checked on their own (LW-11). A PHP form's
+// `rules()` sees the form's properties through `$this`, and its messages name its fields.
+
+/// The names a rule found in its input.
+static SEEN_INPUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Records the names in the input it is given.
+pub struct SeesItsInput;
+
+impl ValidationRule for SeesItsInput {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let mut names: Vec<String> = field.input.keys().cloned().collect();
+        names.sort();
+        *SEEN_INPUT.lock().unwrap() = names;
+        Ok(())
+    }
+
+    fn implicit(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Validate, Wireable)]
+pub struct FormWithARuleOfItsOwn {
+    #[validate(SeesItsInput, required)]
+    pub title: String,
+    pub content: String,
+    #[validate]
+    pub items: Vec<FormItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Validate, Wireable)]
+pub struct FormItem {
+    #[validate(required)]
+    pub name: String,
+}
+
+#[derive(Debug, Default, Component)]
+pub struct ChecksItsForms {
+    #[validate]
+    pub form: FormWithARuleOfItsOwn,
+    #[validate]
+    pub maybe: Option<PostFormValidateStub>,
+    #[validate(required)]
+    pub username: String,
+}
+
+#[component(name = "conformance.forms.checks-its-forms")]
+impl ChecksItsForms {
+    fn mount(&mut self) {
+        self.maybe = Some(PostFormValidateStub::default());
+    }
+
+    #[action]
+    async fn save(&mut self) -> laravel::Result<()> {
+        self.validate().await
+    }
+
+    #[action]
+    async fn save_only(&mut self, field: String) -> laravel::Result<()> {
+        self.validate_only(&field).await
+    }
+
+    fn render(&self) -> View {
+        errors_view()
+    }
+}
+
+#[laravel::test(app = create_app)]
+async fn a_form_objects_rules_see_its_fields_and_its_messages_name_them(app: Application) {
+    let mut component = Livewire::test::<ChecksItsForms>(&app).await;
+    SEEN_INPUT.lock().unwrap().clear();
+    component.call("save", ()).await.assert_ok();
+
+    // The form's rule saw the form, not the component's properties...
+    assert_eq!(
+        *SEEN_INPUT.lock().unwrap(),
+        ["content", "items", "title"],
+        "a rule inside the form sees the form's fields"
+    );
+    // ...its message names the field, under the form's path...
+    component
+        .assert_has_error_message("form.title", "The title field is required.")
+        .assert_has_error_message("username", "The username field is required.");
+    // ...and an `Option` of a struct is checked with the component, naming the path, as
+    // Livewire's messages do for a nullable object.
+    component.assert_has_error_message("maybe.title", "The maybe.title field is required.");
+}
+
+#[laravel::test(app = create_app)]
+async fn validate_only_reaches_a_missing_item_inside_a_form_object(app: Application) {
+    let mut component = Livewire::test::<ChecksItsForms>(&app).await;
+    component
+        .call("save_only", json!(["form.items.0.name"]))
+        .await
+        .assert_ok()
+        .assert_has_error_message("form.items.0.name", "The items.0.name field is required.")
+        .assert_has_no_errors(&["form.title", "username"]);
+    component
+        .call("save_only", json!(["form"]))
+        .await
+        .assert_has_errors(&["form.title"])
+        .assert_has_no_errors(&["form.items.0.name", "username"]);
 }
 
 #[laravel::test(app = create_app)]
