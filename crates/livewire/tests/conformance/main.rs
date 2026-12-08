@@ -23,6 +23,7 @@ mod computed;
 mod events;
 mod file_downloads;
 mod form_objects;
+mod lazy_loading;
 mod lifecycle_hooks;
 mod locked_properties;
 mod models;
