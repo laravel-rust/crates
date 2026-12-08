@@ -1242,3 +1242,58 @@ async fn obs_many_small_updates_of_a_large_property(app: Application) {
         started.elapsed()
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// What a fresh install found: a model argument of the wrong shape from the page failed the
+// request with a 500 and an error in the log, where every other argument that doesn't fit is a
+// 400.
+
+#[laravel::test(app = round3_app)]
+async fn a_model_argument_of_the_wrong_shape_is_a_400(app: Application) -> laravel::Result<()> {
+    create!(Note {
+        title: "Mine",
+        secret: "s"
+    })
+    .await?;
+
+    // One model: its key is text or a number.
+    let mut reader = Livewire::test::<NoteReader>(&app).await;
+    reader.assert_ok();
+    for params in [
+        json!([null]),
+        json!([{ "id": 1 }]),
+        json!([[1]]),
+        json!([true]),
+        json!([]),
+    ] {
+        reader.call("touch", params.clone()).await;
+        assert_eq!(
+            status(reader.response().unwrap()),
+            400,
+            "touch{params} should be refused as an argument that doesn't fit"
+        );
+    }
+    reader.call("touch", json!([1])).await.assert_ok();
+
+    // A list of models: a list of keys, or nothing.
+    let mut gallery = Livewire::test::<crate::review::Gallery>(&app).await;
+    gallery.assert_ok();
+    for params in [
+        json!([5]),
+        json!(["x"]),
+        json!([{ "a": 1 }]),
+        json!([[[1]]]),
+        json!([[{ "id": 1 }]]),
+        json!([[null]]),
+    ] {
+        gallery.call("pick", params.clone()).await;
+        assert_eq!(
+            status(gallery.response().unwrap()),
+            400,
+            "pick{params} should be refused as an argument that doesn't fit"
+        );
+    }
+    gallery.call("pick", json!([null])).await.assert_ok();
+    gallery.call("pick", json!([[]])).await.assert_ok();
+    Ok(())
+}

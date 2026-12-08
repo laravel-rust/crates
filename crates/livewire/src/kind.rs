@@ -170,6 +170,34 @@ fn argument_error(name: &str, error: &value::LenientError) -> laravel::Error {
     laravel::abort_with(400, format!("The `{name}` argument doesn't fit: {error}"))
 }
 
+/// What a method takes for a model is the model's route key, text or a number. Anything else
+/// doesn't fit, a `400`, like any other argument that doesn't fit its type.
+fn key_argument(value: &Value, name: &str) -> laravel::Result<()> {
+    match value {
+        Value::String(_) | Value::Number(_) => Ok(()),
+        _ => Err(laravel::abort_with(
+            400,
+            format!(
+                "The `{name}` argument doesn't fit: it holds a model, so pass the model's route key, such as `post.id`"
+            ),
+        )),
+    }
+}
+
+/// What a method takes for a list of models is a list of their route keys, or nothing.
+fn keys_argument(value: &Value, name: &str) -> laravel::Result<()> {
+    match value {
+        Value::Null => Ok(()),
+        Value::Array(keys) => keys.iter().try_for_each(|key| key_argument(key, name)),
+        _ => Err(laravel::abort_with(
+            400,
+            format!(
+                "The `{name}` argument doesn't fit: it holds models, so pass a list of their route keys"
+            ),
+        )),
+    }
+}
+
 /// Whether `value` is what the page's route has as the parameter `name` while a full-page
 /// component mounts. Such a parameter that doesn't fit its type is no page, a `404`, as a
 /// parameter that doesn't parse is for the framework's own handlers.
@@ -326,8 +354,12 @@ impl<T: WireModel> ModelKind<T> for &Kind<T> {
     ) -> BoxFuture<'static, laravel::Result<T>> {
         let value = args.get(position, name).cloned().unwrap_or(Value::Null);
         let route = route_binding(name, &value);
+        let fits = key_argument(&value, name);
         let name = name.to_owned();
-        Box::pin(async move { find_named::<T>(value, name, route).await })
+        Box::pin(async move {
+            fits?;
+            find_named::<T>(value, name, route).await
+        })
     }
 }
 
@@ -420,6 +452,7 @@ impl<T: WireModel> OptionalModelKind<Option<T>> for &&Kind<Option<T>> {
             if is_empty_key(&value) {
                 return Ok(None);
             }
+            key_argument(&value, &name)?;
             find_named::<T>(value, name, route).await.map(Some)
         })
     }
@@ -544,7 +577,7 @@ impl<T: WireModel> ModelListKind<Vec<T>> for &&&Kind<Vec<T>> {
         name: &str,
     ) -> BoxFuture<'static, laravel::Result<Vec<T>>> {
         let value = args.get(position, name).cloned().unwrap_or(Value::Null);
-        let keys = browser_keys(value, name);
+        let keys = keys_argument(&value, name).and_then(|()| browser_keys(value, name));
         Box::pin(async move {
             // The browser can spell one key in several ways (`1`, `"1"`, `"01"`): a list that it
             // sends holds each record once.
