@@ -529,7 +529,7 @@ impl EditInvoice {
 {{ livewire("edit-invoice", invoice_id=invoice.id) }}
 ```
 
-`reset` puts properties back to their defaults, every one of them when you name none, and `reset_except` all but those you name. `reset` also takes a path inside a property, such as `form.title`, and puts back the value a new component has there, as Livewire does; a path with a `*` or inside a model stays as it is. `fill` sets several at once from a map or a struct:
+`reset` puts properties back to their defaults, every one of them when you name none, and `reset_except` all but those you name. `reset` also takes a path inside a property, such as `form.title`, and puts back the value a new component has there, as Livewire does; a path with a `*` or inside a model stays as it is. Like a reset of a whole property, a reset of a path is your code's, so it puts back a `#[locked]` value too, as Livewire's does: never reset a path that the page chose. `fill` sets several at once from a map or a struct:
 
 ```rust,no_run
 use laravel_livewire::prelude::*;
@@ -557,7 +557,7 @@ impl NewsletterForm {
 
 ### Actions
 
-The page may call the methods marked `#[action]`, and no others. An action's parameters are read from what the page sends, with serde, into the types it declares; a value that doesn't fit fails the request with a `400`. A [model](#models) parameter is the record of whatever key the page sends, so check that the user may use it. A `&Request` parameter, anywhere in the list, gets the request instead. What the action returns goes back to the page:
+The page may call the methods marked `#[action]`, and no others. An action's parameters, and a listener's, are read from what the page sends into the types they declare, the way [form fields](#properties) are: `"1"` fills a number, `"on"` a `bool`, and an empty string an `Option`'s `None`. A value that doesn't fit fails the request with a `400`. The page chooses every parameter either way, so check a parameter's value, not how it was spelled. A [model](#models) parameter is the record of whatever key the page sends, so check that the user may use it. A `&Request` parameter, anywhere in the list, gets the request instead. What the action returns goes back to the page:
 
 ```rust,no_run
 use laravel::http::Request;

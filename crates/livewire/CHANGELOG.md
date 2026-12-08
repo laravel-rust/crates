@@ -30,6 +30,11 @@ Fixed, where a fresh install from the published README found the crate or the RE
 - The README's `PriceTable` example takes no discount larger than the price. It subtracted the number the page sent from 100, so `apply(200)` overflowed: a `500` in a debug build, and a wrapped total in a release build.
 - A component without a `render` method reads `LIVEWIRE_VIEW_PREFIX` as `make:livewire` does, with `.` or `/` between directories. Before, `make:livewire` wrote the view of `components/livewire` to `resources/views/components/livewire/`, but the component looked for the view `components/livewire.<name>`, which isn't a view name, and the page failed with a `500`.
 
+Documented, after the review of this release:
+
+- An action's parameters, and a listener's, are read the way form fields are: `"1"` fills a number, `"on"` a `bool`, and an empty string an `Option`'s `None`. The README said "with serde". This is safe, since the page chooses every parameter either way: check a parameter's value, not how it was spelled.
+- `reset` with a path, like `reset` of a whole property, is the application's own code, so it puts back `#[locked]` values too, as Livewire's does: never reset a path that the page chose.
+
 ## 0.2.0
 
 - Names for the browser: `#[livewire(rename_all = "camelCase")]` on a component's struct and `#[component(rename_all = "camelCase")]` on its `impl` spell the properties, actions, listeners' methods, computed properties and events' named parameters as JavaScript written for PHP's Livewire calls them, and `#[livewire(name = "..")]` and `#[action(name = "..")]` name one. Templates, `wire:model`, `$wire`, the error bag and `Livewire::test` use these names, and the names in Rust don't reach a component from the page. In Rust, the methods that take a name take either, `Attempt::updates_property` and `Attempt::calls_action` included, so a name for the browser that is the Rust name of another property, or of another method the browser runs, doesn't compile. `confirmed` finds a `password_confirmation` field that the browser calls `passwordConfirmation`.
