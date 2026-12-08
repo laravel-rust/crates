@@ -11,12 +11,23 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Every crate's test binaries link the whole framework. With debug information they came to
+  # more than the runner's disk holds, and the linker died with a bus error. A failing test
+  # still names its file and line without it.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   test:
     name: Format, lint, test
     runs-on: ubuntu-latest
     steps:
+      # Tools this workspace never uses, about 20 GB of them. Chrome stays: the browser tests
+      # of laravel-dusk and laravel-livewire drive it.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
@@ -33,3 +44,7 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+      - name: Disk space left
+        if: always()
+        run: df -h /
