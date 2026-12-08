@@ -31,6 +31,7 @@ mod pagination;
 mod redirects;
 mod testing;
 mod validation;
+mod wireables;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
