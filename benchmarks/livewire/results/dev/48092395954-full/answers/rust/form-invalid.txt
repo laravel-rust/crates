@@ -1,0 +1,11 @@
+POST /livewire/update -> 200
+content-type: application/json
+set-cookie: XSRF-TOKEN=eyJpdiI6IldnM2hKT3FOUy9xMkZ3MThpZS9hc2c9PSIsInZhbHVlIjoiV3BGNEEwSW5sOXFDVENTMXc1SndZQTNFUjU0TEc2NlFPRHBUUWJWTWdVelJZNHEwR0Yya01EZFBwRzRLVDhKZXdlb3VKUzZUbmxiaXkyaWZ0ZWFqRjBKVkJtK2NaL0hOblNZakZhRVhlR2dGZGd6bkJwcWdia21wdExHbXFZWEQiLCJtYWMiOiI5NWYyMjQ4OWVlYWZiYTNkMTU1MWI3MGFjZmQ4YjJlMWViN2YwMjQ3NTk1N2EwZWFmMDk0YjU5ZGFkODA3MjYyIiwidGFnIjoiIn0%3D; SameSite=Lax; Path=/; Max-Age=7200
+content-length: 1643
+x-frame-options: SAMEORIGIN
+x-content-type-options: nosniff
+x-request-id: e3c8569a4e00548cdf54f183e70d7f17
+connection: close
+date: Tue, 08 Dec 2026 15:22:04 GMT
+
+{"components":[{"snapshot":"{\"memo\":{\"children\":{},\"id\":\"TF7U3PzUDxRikJPqum1g\",\"name\":\"contact-form\",\"path\":\"/form\",\"method\":\"GET\",\"origin\":\"http://127.0.0.1:8898\",\"route\":{\"uri\":\"/form\",\"domain\":null},\"mounts\":{},\"scripts\":[],\"assets\":[],\"errors\":{\"name\":[\"The name field must be at least 3 characters.\"],\"email\":[\"The email field must be a valid email address.\"],\"message\":[\"The message field is required.\"]},\"release\":\"a\",\"issued\":1796743324,\"session\":\"c0a7f08bd5e6953ea02914148d7221a22ad65c6092552c6a809670d023eb52ec\"},\"data\":{\"name\":\"Jo\",\"email\":\"not-an-email\",\"message\":\"\",\"sent\":false},\"checksum\":\"6e5d97608e90d8c3231594414107930dcd528b3bec06bc5ef6a67a0181bf15f7\"}","effects":{"html":"<form wire:id=\"TF7U3PzUDxRikJPqum1g\" wire:submit=\"submit\">\n    <div>\n        <label for=\"name\">Name</label>\n        <input type=\"text\" id=\"name\" wire:model=\"name\">\n        <span class=\"error\" wire:key=\"name-error\">The name field must be at least 3 characters.</span>\n    </div>\n    <div>\n        <label for=\"email\">Email</label>\n        <input type=\"email\" id=\"email\" wire:model=\"email\">\n        <span class=\"error\" wire:key=\"email-error\">The email field must be a valid email address.</span>\n    </div>\n    <div>\n        <label for=\"message\">Message</label>\n        <textarea id=\"message\" wire:model=\"message\"></textarea>\n        <span class=\"error\" wire:key=\"message-error\">The message field is required.</span>\n    </div>\n    <button type=\"submit\">Send</button>\n    \n</form>","returns":[null]}}],"assets":[]}

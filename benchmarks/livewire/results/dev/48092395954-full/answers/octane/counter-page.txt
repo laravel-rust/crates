@@ -1,0 +1,28 @@
+GET /counter -> 200
+Cache-Control: max-age=0, must-revalidate, no-cache, no-store, private
+Content-Type: text/html; charset=utf-8
+Date: Tue, 08 Dec 2026 15:22:03 GMT
+Expires: Fri, 01 Jan 1990 00:00:00 GMT
+Pragma: no-cache
+Server: FrankenPHP Caddy
+Set-Cookie: XSRF-TOKEN=eyJpdiI6IlJmUVFqRzhjeERJYkFIbVdFcFFaRmc9PSIsInZhbHVlIjoiMitmQ1BtV1g5bmEzOTkwb0ZWMnVuUU9xcCtTK3V2dWFRck5HcFEwZk5ZbDJLOURsSnJ2WSthc0I3SkZzSUp4aGZub2lYZm9MQWlHUEFMK08zcXc2Yi9zVHNUWEt2UWFJMjFUd09OZVhsMGxrdGQxMkVCaVAxLzB2NUZOT21PMlciLCJtYWMiOiJlMDE0MDczOWM3YTZlNWQxMzAwZTU3YmY2ZjFjOTJlODJjYTM0OGVmMzBhMjYxYzA5N2E3NWQ5Zjg2ZmE3NWViIiwidGFnIjoiIn0%3D; expires=Tue, 08 Dec 2026 17:22:03 GMT; Max-Age=7200; path=/; samesite=lax
+Vary: Accept-Encoding
+Connection: close
+Transfer-Encoding: chunked
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Counter</title>
+<!-- Livewire Styles --><style >[wire\:loading][wire\:loading], [wire\:loading\.delay][wire\:loading\.delay], [wire\:loading\.inline-block][wire\:loading\.inline-block], [wire\:loading\.inline][wire\:loading\.inline], [wire\:loading\.block][wire\:loading\.block], [wire\:loading\.flex][wire\:loading\.flex], [wire\:loading\.table][wire\:loading\.table], [wire\:loading\.grid][wire\:loading\.grid], [wire\:loading\.inline-flex][wire\:loading\.inline-flex] {display: none;}[wire\:loading\.delay\.none][wire\:loading\.delay\.none], [wire\:loading\.delay\.shortest][wire\:loading\.delay\.shortest], [wire\:loading\.delay\.shorter][wire\:loading\.delay\.shorter], [wire\:loading\.delay\.short][wire\:loading\.delay\.short], [wire\:loading\.delay\.default][wire\:loading\.delay\.default], [wire\:loading\.delay\.long][wire\:loading\.delay\.long], [wire\:loading\.delay\.longer][wire\:loading\.delay\.longer], [wire\:loading\.delay\.longest][wire\:loading\.delay\.longest] {display: none;}[wire\:offline][wire\:offline] {display: none;}[wire\:dirty]:not(textarea):not(input):not(select) {display: none;}:root {--livewire-progress-bar-color: #2299dd;}[x-cloak="x-cloak"],[x-cloak=""] {display: none !important;}[wire\:cloak="wire:cloak"],[wire\:cloak=""] {display: none !important;}dialog#livewire-error::backdrop {background-color: rgba(0, 0, 0, .6);}</style>
+</head>
+<body>
+    <div wire:snapshot="{&quot;data&quot;:{&quot;count&quot;:0},&quot;memo&quot;:{&quot;id&quot;:&quot;KO07SXY1x2uvmuB1IniR&quot;,&quot;name&quot;:&quot;counter&quot;,&quot;path&quot;:&quot;counter&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;origin&quot;:&quot;http:\/\/127.0.0.1:8897&quot;,&quot;route&quot;:{&quot;uri&quot;:&quot;counter&quot;,&quot;domain&quot;:null},&quot;release&quot;:&quot;a-a-a&quot;,&quot;children&quot;:[],&quot;scripts&quot;:[],&quot;assets&quot;:[],&quot;errors&quot;:[],&quot;locale&quot;:&quot;en&quot;},&quot;checksum&quot;:&quot;bdb188ef59d3b4c7d923152bedd0ce7f622647d78ea38831c354e4ad9c6e8964&quot;}" wire:effects="[]" wire:id="KO07SXY1x2uvmuB1IniR">
+    <h1>0</h1>
+    <button wire:click="increment">+</button>
+</div>
+<script src="/livewire/livewire.min.js?id=87ed3957"   data-csrf="CY8CR31bJAsEfUIJOXvjFAYECebTyiza8zLLuqPY" data-update-uri="/livewire/update" data-navigate-once="true"></script>
+</body>
+</html>

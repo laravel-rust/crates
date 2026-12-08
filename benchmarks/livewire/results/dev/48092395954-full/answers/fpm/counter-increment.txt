@@ -1,0 +1,14 @@
+POST /livewire/update -> 200
+Server: nginx
+Content-Type: application/json
+Transfer-Encoding: chunked
+Connection: close
+Cache-Control: max-age=0, must-revalidate, no-cache, no-store, private
+Date: Tue, 08 Dec 2026 15:22:02 GMT
+Pragma: no-cache
+Expires: Fri, 01 Jan 1990 00:00:00 GMT
+Set-Cookie: XSRF-TOKEN=eyJpdiI6ImFDNEVXamN3NE1hZ2d5b3JCeFd5eVE9PSIsInZhbHVlIjoicjJOUms0cVphRXRDS0d2S1d1b21GUjY2eXY3c25NZ0hBMjdKL0FzVnFsVG14UmJHaWVGSUJTMnZJeSs1Zkl6MXRwZ0duVUhqaHhDSU8vYUs2RS9KU3FSZjI1SCs5eFByM3Rma3pqR0lBbG1NNjlhMFU2S09aeTIrSGsveE1RN1AiLCJtYWMiOiIwYzgwNWQ1NzVmNWNhZDU0MmYyY2VjYTY5MDQzNzJkMGNjYmJiN2Q3YTYzODI0Yjk2OWJiOTg4MjkzNmVmNTExIiwidGFnIjoiIn0%3D; expires=Tue, 08 Dec 2026 17:22:02 GMT; Max-Age=7200; path=/; samesite=lax
+X-Frame-Options: SAMEORIGIN
+X-Content-Type-Options: nosniff
+
+{"components":[{"snapshot":"{\"data\":{\"count\":1},\"memo\":{\"id\":\"97waqfYMLJvWbC2bUIHq\",\"name\":\"counter\",\"path\":\"counter\",\"method\":\"GET\",\"origin\":\"http:\\\/\\\/127.0.0.1:8896\",\"route\":{\"uri\":\"counter\",\"domain\":null},\"release\":\"a-a-a\",\"children\":[],\"scripts\":[],\"assets\":[],\"errors\":[],\"locale\":\"en\"},\"checksum\":\"ad4be2903983aa5ad362980b918a92f1c32390d71a5433c5155434cd54d3d4df\"}","effects":{"returns":[null],"html":"<div wire:id=\"97waqfYMLJvWbC2bUIHq\">\n    <h1>1<\/h1>\n    <button wire:click=\"increment\">+<\/button>\n<\/div>\n"}}],"assets":[]}

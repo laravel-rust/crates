@@ -1,0 +1,11 @@
+POST /livewire/update -> 200
+content-type: application/json
+set-cookie: XSRF-TOKEN=eyJpdiI6ImVpdE1XWHpHWkJUSWFTWHBEZ3AzS1E9PSIsInZhbHVlIjoiR3ZEMWtlMzhna0lGK0xuNmFGQ09Ga0NIVnpwL3VJL3RVSVFXQ0tDYXFKK2NLYUV3RVFTQTJKdGc4dy83Z0pOOWUrRzVBQTBCSWJzM3BTd28wdW5ub05EcERya0cvWVdMYTh5MkY3c3Z0OFFXcWoxbE5aY2IzOXE4bXlwaDk1NXMiLCJtYWMiOiI0MDYyMjM3OWMyMjc2YzQzNGMxYWM2MGE1YzU2NWI5YjQxMmE3ZTJiMTUzNGIzOTY3NTE2ZjFhNzJlYTE2MjJkIiwidGFnIjoiIn0%3D; SameSite=Lax; Path=/; Max-Age=7200
+content-length: 685
+x-frame-options: SAMEORIGIN
+x-content-type-options: nosniff
+x-request-id: 7fb1ed4a864cfa98bd0ff0b337b17b97
+connection: close
+date: Tue, 08 Dec 2026 15:22:04 GMT
+
+{"components":[{"snapshot":"{\"memo\":{\"children\":{},\"id\":\"NBJ3k2nJkwIS9M1LUzJr\",\"name\":\"counter\",\"path\":\"/counter\",\"method\":\"GET\",\"origin\":\"http://127.0.0.1:8898\",\"route\":{\"uri\":\"/counter\",\"domain\":null},\"mounts\":{},\"scripts\":[],\"assets\":[],\"errors\":{},\"release\":\"a\",\"issued\":1796743324,\"session\":\"c0a7f08bd5e6953ea02914148d7221a22ad65c6092552c6a809670d023eb52ec\"},\"data\":{\"count\":1},\"checksum\":\"9ef0a6d809587bcc7cc4d98aa812e3c82d38d65d2a8bcdc3c0698e87e37850da\"}","effects":{"html":"<div wire:id=\"NBJ3k2nJkwIS9M1LUzJr\">\n    <h1>1</h1>\n    <button wire:click=\"increment\">+</button>\n</div>","returns":[null]}}],"assets":[]}
