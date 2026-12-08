@@ -1,0 +1,7 @@
+<div>
+    <input type="search" id="tableSearch" wire:model.live="tableSearch">
+    {% if error("tableSearch") %}<span class="error" wire:key="search-error">{{ error("tableSearch") }}</span>{% endif %}
+    <button wire:click="loadTable">Load</button>
+    <button x-on:click="$wire.forceRender()">Render</button>
+    <p>{{ selectedCount }} selected, {{ "loaded" if isTableLoaded else "not loaded" }}</p>
+</div>

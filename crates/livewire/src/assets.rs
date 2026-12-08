@@ -91,6 +91,7 @@ pub fn scripts() -> String {
 /// Adds `livewire(..)`, `livewire_styles()` and `livewire_scripts()` to the templates.
 pub(crate) fn register(environment: &mut Environment<'static>) {
     environment.add_function("livewire", livewire);
+    environment.add_function("livewire_links", crate::pagination::links);
     environment.add_function("livewire_styles", || Value::from_safe_string(styles()));
     environment.add_function("livewire_scripts", || Value::from_safe_string(scripts()));
 }

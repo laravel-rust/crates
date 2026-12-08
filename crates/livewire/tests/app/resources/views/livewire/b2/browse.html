@@ -1,0 +1,7 @@
+<div>
+    <h1 dusk="resource">{{ panel }}/{{ resource }}</h1>
+    <input type="search" id="search" wire:model.live.debounce.400ms="search" dusk="search">
+    <p dusk="found">Search: {{ search }}</p>
+    <button type="button" wire:click="hit" dusk="hit">Hit</button>
+    <p dusk="hits">Hits: {{ hits }}</p>
+</div>

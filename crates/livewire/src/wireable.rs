@@ -333,6 +333,7 @@ wireable!(
     std::net::Ipv4Addr,
     std::net::Ipv6Addr,
     std::net::SocketAddr,
+    crate::pagination::Paginators,
     serde_json::Value,
     serde_json::Number,
     serde_json::Map<String, serde_json::Value>,

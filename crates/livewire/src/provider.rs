@@ -31,7 +31,7 @@ use crate::registry::Registry;
 #[derive(Debug, Default)]
 pub struct LivewireServiceProvider {
     update_middleware: Mutex<Option<MiddlewareGroup>>,
-    persistent: Mutex<PersistentMiddleware>,
+    persistent: PersistentMiddleware,
 }
 
 impl LivewireServiceProvider {
@@ -57,10 +57,7 @@ impl LivewireServiceProvider {
     /// copy could be set up differently from the one given here.
     #[must_use]
     pub fn persistent_middleware(self, middleware: impl IntoMiddleware) -> Self {
-        self.persistent
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .add(middleware);
+        self.persistent.add(middleware);
         self
     }
 
@@ -83,12 +80,7 @@ impl LivewireServiceProvider {
 impl ServiceProvider for LivewireServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.set(LivewireConfig::from_env(env));
-        config.set(
-            self.persistent
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
-        );
+        config.set(self.persistent.clone());
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -106,6 +98,8 @@ impl ServiceProvider for LivewireServiceProvider {
         let limit = config.max_payload_kilobytes.saturating_mul(1024);
 
         app.views().minijinja(crate::assets::register);
+        app.views()
+            .namespace(NAMESPACE, laravel::embed!("resources/views"));
         app.routing().assets(NAMESPACE, laravel::embed!("dist"));
         app.routing().web(move |route| {
             let update = route.post(&config.update_uri, crate::endpoint::update);

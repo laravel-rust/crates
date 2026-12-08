@@ -1,0 +1,12 @@
+<div>
+    <button type="button" wire:click="toggle" dusk="toggle">Toggle</button>
+    <button type="button" wire:click="add" dusk="add">Add</button>
+    <!--[if BLOCK]><![endif]-->{% if shown %}
+    <p dusk="notice">A notice above the field.</p>
+    {% endif %}<!--[if ENDBLOCK]><![endif]-->
+    <input type="text" dusk="field">
+    <!--[if BLOCK]><![endif]-->{% for item in items %}
+    <span wire:key="item-{{ item }}" dusk="item-{{ item }}">Item {{ item }}</span>
+    {% endfor %}<!--[if ENDBLOCK]><![endif]-->
+    <input type="text" dusk="second">
+</div>

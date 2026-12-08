@@ -23,7 +23,11 @@ mod wireable;
 /// A property is a model (which travels as its route key), an `Option` or a `Vec` of one, or a
 /// type that is `Wireable`. `#[wireable(unchecked)]` takes a property's type as it is, for a
 /// type from another crate that holds no model.
-#[proc_macro_derive(Component, attributes(locked, validate, wireable))]
+///
+/// `#[url]` keeps a property in the page's query string, with `as = ".."`, `history`, `keep`
+/// and `except = ..`. `#[livewire(rename_all = "camelCase")]` on the struct spells the
+/// properties' names for the browser, and `#[livewire(name = "..")]` on a field names one.
+#[proc_macro_derive(Component, attributes(locked, validate, wireable, url, livewire))]
 pub fn derive_component(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
 
@@ -56,7 +60,10 @@ pub fn derive_wireable(input: TokenStream) -> TokenStream {
 /// `render`, `authorize`, `exception` and `title`).
 ///
 /// Takes optional arguments: `name = "posts.create-post"` to name the component yourself,
-/// `layout = "layouts.app"` and `title = "Create post"` for a full-page component.
+/// `layout = "layouts.app"` and `title = "Create post"` for a full-page component,
+/// `rename_all = "camelCase"` to spell the methods' names for the browser, and `pagination` to
+/// let the page turn the pages of the component's `paginators`. `#[action(name = "..")]` names
+/// one action for the browser.
 #[proc_macro_attribute]
 pub fn component(args: TokenStream, item: TokenStream) -> TokenStream {
     let item = syn::parse_macro_input!(item as syn::ItemImpl);

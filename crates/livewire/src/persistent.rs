@@ -9,6 +9,7 @@ use laravel::axum::Router;
 use laravel::axum::body::Body;
 use laravel::axum::http::{self, Method, StatusCode, Uri, header};
 use laravel::axum::response::IntoResponse as _;
+use laravel::container::Registrar;
 use laravel::http::{IntoMiddleware, MiddlewareGroup, Response};
 use laravel::routing::CurrentRoute;
 use tower::ServiceExt as _;
@@ -19,19 +20,22 @@ use crate::lifecycle::Origin;
 
 /// The middleware that updates pass again when the route of their page has it, set with
 /// [`LivewireServiceProvider::persistent_middleware`](crate::LivewireServiceProvider::persistent_middleware).
+///
+/// An application has one list, which its Livewire provider puts in the configuration and
+/// which other providers add to while they register, with [`persistent_middleware`].
 #[derive(Clone)]
 pub(crate) struct PersistentMiddleware {
-    entries: Vec<MiddlewareGroup>,
+    entries: Arc<Mutex<Vec<MiddlewareGroup>>>,
 }
 
 impl Default for PersistentMiddleware {
     fn default() -> Self {
         Self {
-            entries: vec![
+            entries: Arc::new(Mutex::new(vec![
                 Authenticate.into_group(),
                 RequireVerifiedEmail.into_group(),
                 RedirectIfAuthenticated.into_group(),
-            ],
+            ])),
         }
     }
 }
@@ -39,9 +43,48 @@ impl Default for PersistentMiddleware {
 impl fmt::Debug for PersistentMiddleware {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
-            .entries(self.entries.iter().flat_map(|entry| entry.names()))
+            .entries(self.entries().iter().flat_map(|entry| entry.names()))
             .finish()
     }
+}
+
+/// Makes `middleware` persistent from a service provider of your own, such as a package's: call
+/// it in the provider's `register`. It does what
+/// [`LivewireServiceProvider::persistent_middleware`](crate::LivewireServiceProvider::persistent_middleware)
+/// does, for the same kind of middleware: a type without fields.
+///
+/// ```no_run
+/// use laravel::container::Registrar;
+/// use laravel::foundation::ServiceProvider;
+/// use laravel::http::{Next, Request, Response, middleware};
+///
+/// #[middleware]
+/// pub async fn panel_access(request: Request, next: Next) -> laravel::Result<Response> {
+///     let role = request.session()?.get::<String>("role");
+///     laravel::abort_unless(role.as_deref() == Some("admin"), 403)?;
+///     Ok(next.run(request).await)
+/// }
+///
+/// pub struct PanelServiceProvider;
+///
+/// impl ServiceProvider for PanelServiceProvider {
+///     fn register(&self, app: &mut Registrar) {
+///         laravel_livewire::persistent_middleware(app, panel_access);
+///     }
+/// }
+/// ```
+///
+/// # Panics
+///
+/// Panics when the application has no [`LivewireServiceProvider`](crate::LivewireServiceProvider),
+/// and for a middleware type with fields, as the provider's method does.
+pub fn persistent_middleware(app: &Registrar, middleware: impl IntoMiddleware) {
+    let Some(persistent) = app.config().get::<PersistentMiddleware>() else {
+        panic!(
+            "`laravel_livewire::persistent_middleware` needs `LivewireServiceProvider` among the application's providers"
+        );
+    };
+    persistent.add(middleware);
 }
 
 impl PersistentMiddleware {
@@ -51,7 +94,7 @@ impl PersistentMiddleware {
     ///
     /// Panics when the middleware has fields: an update would run the copy given here with its
     /// settings, not the copy on the page's route with its own.
-    pub(crate) fn add<M: IntoMiddleware>(&mut self, middleware: M) {
+    pub(crate) fn add<M: IntoMiddleware>(&self, middleware: M) {
         assert!(
             std::mem::size_of::<M>() == 0,
             "`{}` can't be persistent middleware, because it has fields: an update runs the copy \
@@ -60,15 +103,29 @@ impl PersistentMiddleware {
              the route in the component's `authorize` hook.",
             std::any::type_name::<M>()
         );
-        self.entries.push(middleware.into_group());
+        let group = middleware.into_group();
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        // The same type twice is the same middleware twice...
+        let known = entries.iter().any(|entry| entry.names().eq(group.names()));
+        if !known {
+            entries.push(group);
+        }
+    }
+
+    fn entries(&self) -> Vec<MiddlewareGroup> {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The persistent middleware among `names`, the route's middleware, in the route's order.
     fn applicable(&self, names: &[String]) -> MiddlewareGroup {
+        let entries = self.entries();
         let mut group = MiddlewareGroup::new();
-        let mut taken = vec![false; self.entries.len()];
+        let mut taken = vec![false; entries.len()];
         for name in names {
-            for (index, entry) in self.entries.iter().enumerate() {
+            for (index, entry) in entries.iter().enumerate() {
                 if !taken[index] && entry.names().any(|entry_name| name.as_str() == entry_name) {
                     taken[index] = true;
                     group.append(entry.clone());

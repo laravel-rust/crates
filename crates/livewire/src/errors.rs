@@ -101,6 +101,20 @@ impl ErrorBag {
         Self(invalid.errors().clone())
     }
 
+    /// The same messages, with every field's name passed through `rename`. Messages of fields
+    /// that come to one name follow each other.
+    pub(crate) fn renamed(self, rename: impl Fn(&str) -> String) -> Self {
+        let mut renamed = Self::new();
+        for (field, messages) in self.0 {
+            renamed
+                .0
+                .entry(rename(&field))
+                .or_default()
+                .extend(messages);
+        }
+        renamed
+    }
+
     pub(crate) fn from_map(errors: IndexMap<String, Vec<String>>) -> Self {
         Self(errors)
     }
@@ -182,5 +196,20 @@ mod tests {
 
         errors.forget_within("form");
         assert_eq!(errors.fields().collect::<Vec<_>>(), ["formula"]);
+    }
+
+    #[test]
+    fn fields_are_renamed_and_their_messages_kept_together() {
+        let mut errors = ErrorBag::new();
+        errors.add("table_search", "a");
+        errors.add("other", "b");
+        errors.add("tableSearch", "c");
+
+        let renamed = errors.renamed(|field| field.replace("table_search", "tableSearch"));
+        assert_eq!(
+            renamed.fields().collect::<Vec<_>>(),
+            ["tableSearch", "other"]
+        );
+        assert_eq!(renamed.get("tableSearch"), ["a", "c"]);
     }
 }

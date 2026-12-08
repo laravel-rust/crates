@@ -1,0 +1,9 @@
+<div wire:init="load">
+    <!--[if BLOCK]><![endif]-->{% if loaded %}
+    <ul dusk="rows">
+        {% for row in rows %}<li wire:key="row-{{ loop.index }}">{{ row }}</li>{% endfor %}
+    </ul>
+    {% else %}
+    <p dusk="waiting">Loading...</p>
+    {% endif %}<!--[if ENDBLOCK]><![endif]-->
+</div>

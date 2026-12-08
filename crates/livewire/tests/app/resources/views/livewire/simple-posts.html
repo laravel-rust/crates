@@ -1,0 +1,6 @@
+<div>
+    <ul>
+        {% for post in posts.data %}<li wire:key="post-{{ post.id }}">{{ post.title }}</li>{% endfor %}
+    </ul>
+    {{ livewire_links(posts) }}
+</div>

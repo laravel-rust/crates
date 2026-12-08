@@ -51,6 +51,184 @@ pub(crate) fn contains_model(value: &Value) -> bool {
     }
 }
 
+/// The longest query string that `#[url]` properties are read from.
+pub(crate) const MAX_QUERY_BYTES: usize = 8 * 1024;
+
+/// The most `name=value` pairs of a query string that are read.
+pub(crate) const MAX_QUERY_PAIRS: usize = 256;
+
+/// The most brackets a query string's name may have, as in `filters[status][0]`.
+pub(crate) const MAX_QUERY_BRACKETS: usize = 8;
+
+/// A query string as a tree, the way PHP and livewire.js read one: `a=1&b[]=2&b[]=3&c[d]=4` is
+/// `{"a": "1", "b": ["2", "3"], "c": {"d": "4"}}`. Every value is text. A query string that is
+/// too long reads as empty, and pairs that are malformed, nest too deeply or name a model marker
+/// are left out.
+pub(crate) fn from_query(query: &str) -> Map<String, Value> {
+    let mut tree = Map::new();
+    if query.len() > MAX_QUERY_BYTES {
+        return tree;
+    }
+    for pair in query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .take(MAX_QUERY_PAIRS)
+    {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let (Some(name), Some(value)) = (percent_decode(name), percent_decode(value)) else {
+            continue;
+        };
+        let Some(path) = query_path(&name) else {
+            continue;
+        };
+        if path.contains(&MODEL_MARKER) {
+            continue;
+        }
+        insert_query(&mut tree, &path, Value::String(value));
+    }
+    tree.into_iter()
+        .map(|(name, value)| (name, lists_of_numbered_keys(value)))
+        .collect()
+}
+
+/// `%41` as `A` and `+` as a space; `None` for bytes that aren't UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => decoded.push(b' '),
+            b'%' => {
+                let hex = bytes
+                    .get(index + 1..index + 3)
+                    .and_then(|hex| std::str::from_utf8(hex).ok())
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+                match hex {
+                    Some(byte) => {
+                        decoded.push(byte);
+                        index += 2;
+                    }
+                    None => decoded.push(b'%'),
+                }
+            }
+            byte => decoded.push(byte),
+        }
+        index += 1;
+    }
+    String::from_utf8(decoded).ok()
+}
+
+/// `filters[status][]` as `["filters", "status", ""]`; `None` for a name that is empty, has
+/// too many brackets, or has brackets that don't pair up.
+fn query_path(name: &str) -> Option<Vec<&str>> {
+    let (root, mut rest) = match name.find('[') {
+        Some(open) => (&name[..open], &name[open..]),
+        None => (name, ""),
+    };
+    if root.is_empty() {
+        return None;
+    }
+    let mut path = vec![root];
+    while !rest.is_empty() {
+        let inner = rest.strip_prefix('[')?;
+        let close = inner.find(']')?;
+        path.push(&inner[..close]);
+        rest = &inner[close + 1..];
+        if path.len() > MAX_QUERY_BRACKETS + 1 {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+fn insert_query(tree: &mut Map<String, Value>, path: &[&str], value: Value) {
+    let Some((first, rest)) = path.split_first() else {
+        return;
+    };
+    // `tags[]=a&tags[]=b`: each one gets the next number...
+    let key = if first.is_empty() {
+        tree.len().to_string()
+    } else {
+        (*first).to_owned()
+    };
+    if rest.is_empty() {
+        tree.insert(key, value);
+        return;
+    }
+    let entry = tree.entry(key).or_insert_with(|| Value::Object(Map::new()));
+    if !entry.is_object() {
+        *entry = Value::Object(Map::new());
+    }
+    if let Value::Object(branch) = entry {
+        insert_query(branch, rest, value);
+    }
+}
+
+/// Objects whose keys are `0`, `1`, `2`, and so on, in that order, as lists.
+fn lists_of_numbered_keys(value: Value) -> Value {
+    match value {
+        Value::Object(entries) => {
+            let entries: Map<String, Value> = entries
+                .into_iter()
+                .map(|(key, value)| (key, lists_of_numbered_keys(value)))
+                .collect();
+            let numbered = !entries.is_empty()
+                && entries
+                    .keys()
+                    .enumerate()
+                    .all(|(index, key)| *key == index.to_string());
+            if numbered {
+                Value::Array(entries.into_iter().map(|(_, value)| value).collect())
+            } else {
+                Value::Object(entries)
+            }
+        }
+        other => other,
+    }
+}
+
+/// `changes` laid over `base`: maps are merged key by key, anything else replaces what was
+/// there, as a `#[url]` property takes its first value from the query string.
+pub(crate) fn merge(base: Value, changes: Value) -> Value {
+    match (base, changes) {
+        (Value::Object(mut base), Value::Object(changes)) => {
+            for (key, change) in changes {
+                let merged = match base.remove(&key) {
+                    Some(existing) => merge(existing, change),
+                    None => change,
+                };
+                base.insert(key, merged);
+            }
+            Value::Object(base)
+        }
+        (_, changes) => changes,
+    }
+}
+
+/// A field's path as words, for a message: `form.first_name` and `form.firstName` are both
+/// `form first name`.
+pub(crate) fn words(path: &str) -> String {
+    let mut words = String::with_capacity(path.len() + 4);
+    let mut previous_lower = false;
+    for character in path.chars() {
+        if character == '_' || character == '.' {
+            words.push(' ');
+            previous_lower = false;
+        } else if character.is_uppercase() {
+            if previous_lower {
+                words.push(' ');
+            }
+            words.extend(character.to_lowercase());
+            previous_lower = false;
+        } else {
+            words.push(character);
+            previous_lower = character.is_lowercase() || character.is_ascii_digit();
+        }
+    }
+    words
+}
+
 /// Every model marker in `value`, as JSON text, as often as it is there.
 pub(crate) fn markers(value: &Value) -> Vec<String> {
     let mut found = Vec::new();
@@ -81,6 +259,15 @@ pub(crate) fn makes_marker(before: &Value, after: &Value) -> bool {
             None => true,
         }
     })
+}
+
+/// Whether `after` holds the model markers of `before`, each as often, and no other: what a
+/// query string may leave of a property, which neither makes a marker nor drops one.
+pub(crate) fn same_markers(before: &Value, after: &Value) -> bool {
+    let (mut before, mut after) = (markers(before), markers(after));
+    before.sort_unstable();
+    after.sort_unstable();
+    before == after
 }
 
 /// Whether an update at `path` (the segments after the property's name) of the property `tree`
@@ -369,7 +556,7 @@ impl LenientError {
 
     /// Laravel's wording for a field that doesn't fit its type.
     pub(crate) fn field_message(&self, field: &str) -> String {
-        let attribute = field.replace(['_', '.'], " ");
+        let attribute = words(field);
         match self.expected {
             Expected::Integer => format!("The {attribute} field must be an integer."),
             Expected::Number => format!("The {attribute} field must be a number."),
@@ -865,6 +1052,117 @@ mod tests {
     enum Status {
         Draft,
         Published,
+    }
+
+    #[test]
+    fn a_path_reads_as_words_in_a_message() {
+        assert_eq!(words("form.first_name"), "form first name");
+        assert_eq!(words("form.firstName"), "form first name");
+        assert_eq!(words("tableSearch"), "table search");
+        assert_eq!(words("items.0.sku"), "items 0 sku");
+        assert_eq!(words("URL"), "url");
+        assert_eq!(words("age"), "age");
+    }
+
+    #[test]
+    fn a_query_string_is_read_as_a_tree_of_text() {
+        let tree = from_query(
+            "search=red+shoes&tags[]=a&tags[]=b&filters[status]=open&filters[ids][0]=7&page=2&empty=&flag",
+        );
+        assert_eq!(
+            Value::Object(tree),
+            json!({
+                "search": "red shoes",
+                "tags": ["a", "b"],
+                "filters": { "status": "open", "ids": ["7"] },
+                "page": "2",
+                "empty": "",
+                "flag": "",
+            })
+        );
+        // Percent-encoding, in names too; what isn't UTF-8 is left out.
+        let tree = from_query("caf%C3%A9=ol%C3%A9&bad=%ff&half=50%&q=a%26b%3Dc");
+        assert_eq!(
+            Value::Object(tree),
+            json!({ "café": "olé", "half": "50%", "q": "a&b=c" })
+        );
+        // The last one wins, and text gives way to a map of the same name.
+        assert_eq!(
+            Value::Object(from_query("a=1&a=2&b=1&b[c]=2")),
+            json!({ "a": "2", "b": { "c": "2" } })
+        );
+    }
+
+    #[test]
+    fn a_hostile_query_string_reads_as_less_not_as_more() {
+        // Too long: nothing is read.
+        assert!(from_query(&format!("a={}", "x".repeat(MAX_QUERY_BYTES))).is_empty());
+        // Too many pairs: the first ones are read.
+        let many: String = (0..1000).map(|index| format!("k{index}=1&")).collect();
+        assert_eq!(
+            from_query(&many[..many.len().min(MAX_QUERY_BYTES)]).len(),
+            MAX_QUERY_PAIRS
+        );
+        // Too deep, unpaired brackets, no name: left out.
+        assert!(from_query(&format!("a{}=1", "[b]".repeat(MAX_QUERY_BRACKETS + 1))).is_empty());
+        assert_eq!(
+            from_query(&format!("a{}=1", "[b]".repeat(MAX_QUERY_BRACKETS))).len(),
+            1
+        );
+        assert!(
+            from_query("a[b=1&[x]=2&=3&a]b[=4")
+                .keys()
+                .all(|key| key == "a]b[")
+        );
+        // A model marker can't be named, at any level.
+        assert!(
+            from_query("form[%00livewire:model]=note&form[key]=2")["form"]
+                .get(MODEL_MARKER)
+                .is_none()
+        );
+        assert!(from_query("%00livewire:model=note").is_empty());
+        // Numbered keys are a list only when they count up from 0.
+        assert_eq!(
+            Value::Object(from_query("a[1]=x&a[0]=y")),
+            json!({ "a": { "1": "x", "0": "y" } })
+        );
+        assert_eq!(
+            Value::Object(from_query("0=a&1=b")),
+            json!({ "0": "a", "1": "b" })
+        );
+    }
+
+    #[test]
+    fn a_url_value_is_laid_over_the_default() {
+        let base = json!({ "status": "any", "range": { "from": 1, "to": 9 }, "tags": ["a", "b"] });
+        let merged = merge(base, json!({ "range": { "to": "5" }, "tags": ["c"] }));
+        assert_eq!(
+            merged,
+            json!({ "status": "any", "range": { "from": 1, "to": "5" }, "tags": ["c"] })
+        );
+        assert_eq!(merge(json!("old"), json!("new")), json!("new"));
+    }
+
+    #[test]
+    fn a_query_string_leaves_every_model_marker_as_it_is() {
+        let marker = |key: &str| json!({ MODEL_MARKER: "note", "key": key });
+        let before = json!({ "note": marker("7"), "others": [marker("8")], "comment": "" });
+        let beside = json!({ "note": marker("7"), "others": [marker("8")], "comment": "hi" });
+        assert!(same_markers(&before, &beside));
+        for after in [
+            json!({ "note": marker("9"), "others": [marker("8")], "comment": "" }),
+            json!({ "note": null, "others": [marker("8")], "comment": "" }),
+            json!({ "note": marker("7"), "others": [], "comment": "" }),
+            json!({ "note": marker("7"), "others": [marker("8"), marker("8")], "comment": "" }),
+            json!({ "note": { MODEL_MARKER: "note", "key": "7", "more": 1 }, "others": [marker("8")] }),
+            json!("gone"),
+        ] {
+            assert!(!same_markers(&before, &after), "{after}");
+        }
+        assert!(same_markers(
+            &json!({ "a": 1 }),
+            &json!("anything without one")
+        ));
     }
 
     #[test]

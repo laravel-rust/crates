@@ -214,31 +214,38 @@ async fn mount_in_frame(
     scope: &Arc<Scope>,
 ) -> laravel::Result<Mounted> {
     let name = registration.name();
-    // Parameters named like public properties set them, as in Livewire...
-    for (property, value) in &props {
+    // Parameters named like public properties set them, as in Livewire: by the name the browser
+    // knows, or by the field's name in Rust, since the server is the one that names them...
+    let mut given = Vec::new();
+    for (parameter, value) in &props {
+        let property = crate::component::wire_name(registration.fields(), parameter);
         if registration.property(property).is_none() {
             continue;
         }
+        given.push(property);
         match component.set_property(property, value.clone()).await {
             Ok(()) | Err(InputError::Unknown(_)) => {}
             // A full page's route parameter that doesn't fit its property is no page, as a
-            // parameter that doesn't parse is for the framework's own handlers.
+            // parameter that doesn't parse is for the framework's own handlers. The route has
+            // it under the name it was given by, which may be the field's.
             Err(InputError::Invalid(_))
                 if mounting
                     .route_params
                     .iter()
-                    .any(|(param, _)| param == property) =>
+                    .any(|(param, _)| param == parameter) =>
             {
                 return Err(laravel::abort(404));
             }
             Err(InputError::Invalid(invalid)) => {
                 return Err(laravel::Error::msg(format!(
-                    "the `{property}` passed to `{name}` doesn't fit the property: {invalid}"
+                    "the `{parameter}` passed to `{name}` doesn't fit the property: {invalid}"
                 )));
             }
             Err(InputError::Failed(error)) => return Err(error),
         }
     }
+
+    init_from_url(component, registration, &given, scope).await?;
 
     let args = Args::Named(&props);
     component.hook(Hook::Boot).await?;
@@ -270,6 +277,13 @@ async fn mount_in_frame(
         _ => registration.info().title.map(str::to_owned),
     };
 
+    // livewire.js saves a file when a request of its own is answered, not when a page loads...
+    if frame.state().download.is_some() {
+        return Err(laravel::Error::msg(format!(
+            "`{name}` has a download while it mounts: the browser saves a file as the answer to an action, so send it from one"
+        )));
+    }
+
     let redirect = frame.state().redirect.clone();
     if let Some(url) = redirect {
         if !scope.update {
@@ -294,7 +308,12 @@ async fn mount_in_frame(
         &mounting.origin,
         scope,
     )?;
-    let effects = effects(frame, registration, true, None, None);
+    let mut effects = effects(frame, registration, true, None, None);
+    // livewire.js keeps the query string in step with the `#[url]` properties from here on...
+    let url = url_effect(component);
+    if !url.is_empty() {
+        effects.insert("url".to_owned(), Value::Object(url));
+    }
     let encoded = snapshot.encode();
     let html = with_root_attributes(
         &html,
@@ -313,6 +332,88 @@ async fn mount_in_frame(
         snapshot: encoded,
         effects,
     })
+}
+
+/// Gives the `#[url]` properties their first values from the page's query string, read the way
+/// form input is. What the server chose itself, as a route's or a page's parameter or as a
+/// parameter in a template, stays; so does the default, where the query string's value doesn't
+/// fit, nests too deeply, or would name a model.
+async fn init_from_url(
+    component: &mut dyn AnyComponent,
+    registration: &'static Registration,
+    given: &[&str],
+    scope: &Scope,
+) -> laravel::Result<()> {
+    let bindings = component.url_bindings();
+    if bindings.is_empty() {
+        return Ok(());
+    }
+    let query = scope.query();
+    for binding in bindings {
+        let Some(value) = query.get(&binding.alias) else {
+            continue;
+        };
+        let Some(segments) = value::segments(&binding.path) else {
+            continue;
+        };
+        let root = segments[0];
+        // What the server gave stays, and so does a model. The word that removes an item in an
+        // update removes nothing here...
+        if given.contains(&root)
+            || registration.property(root).is_none()
+            || component.is_model_property(root)
+            || value.as_str() == Some(REMOVAL)
+            || value::depth(value) > MAX_INPUT_DEPTH
+            || value::contains_model(value)
+        {
+            continue;
+        }
+        let Some(Ok(tree)) = component.get_property(root) else {
+            continue;
+        };
+        let merged = if segments.len() == 1 {
+            value::merge(tree.clone(), value.clone())
+        } else {
+            let mut candidate = tree.clone();
+            let tombstone = Value::Null;
+            if value::set_path(&mut candidate, &segments[1..], value.clone(), &tombstone).is_err() {
+                continue;
+            }
+            candidate
+        };
+        // A model that the property keeps by its key stays as it is: the query string neither
+        // makes one, nor changes or drops the one that is there...
+        if !value::same_markers(&tree, &merged)
+            || value::depth(&merged) > MAX_INPUT_DEPTH.max(value::depth(&tree))
+        {
+            continue;
+        }
+        match component.set_property(root, merged).await {
+            // A value that doesn't fit leaves the property as it was...
+            Ok(()) | Err(InputError::Invalid(_) | InputError::Unknown(_)) => {}
+            Err(InputError::Failed(error)) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// The `url` effect: what livewire.js keeps in the query string, by property or path.
+fn url_effect(component: &dyn AnyComponent) -> Map<String, Value> {
+    component
+        .url_bindings()
+        .into_iter()
+        .map(|binding| {
+            let mut entry = Map::new();
+            entry.insert("as".to_owned(), Value::String(binding.alias));
+            entry.insert(
+                "use".to_owned(),
+                Value::String(if binding.history { "push" } else { "replace" }.to_owned()),
+            );
+            entry.insert("alwaysShow".to_owned(), Value::Bool(binding.keep));
+            entry.insert("except".to_owned(), binding.except.unwrap_or(Value::Null));
+            (binding.path, Value::Object(entry))
+        })
+        .collect()
 }
 
 fn missing_root(name: &str) -> laravel::Error {
@@ -357,9 +458,25 @@ fn render<'a>(
             return Ok(None);
         }
         let config = LivewireConfig::current();
-        component.hook(Hook::Rendering).await?;
-        let computed = component.computed().await?;
-        let view = component.render().await?;
+        // From here on, a child that the component's own code places, with `child()` in
+        // `render` or in a computed property, or its template, with `livewire()`, is its own...
+        scope.collect();
+        frame.state().rendering = true;
+        let prepared = async {
+            component.hook(Hook::Rendering).await?;
+            let computed = component.computed().await?;
+            let view = component.render().await?;
+            laravel::Result::Ok((computed, view))
+        }
+        .await;
+        let (computed, view) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                frame.state().rendering = false;
+                drop(scope.collected());
+                return Err(error);
+            }
+        };
 
         let mut data = component.template_properties()?;
         data.extend(computed);
@@ -374,8 +491,8 @@ fn render<'a>(
             None => default_view(&config, registration.name()),
         };
 
-        scope.collect();
         let rendered = laravel::view::view(name, data).render();
+        frame.state().rendering = false;
         let pending = scope.collected();
         let html = rendered?.into_string();
         let html = with_root_attributes(&html, &[("wire:id", &frame.id)])
@@ -427,6 +544,11 @@ pub(crate) fn resolve_children<'a>(
         let mut children = Children::new();
         let mut mounts = Mounts::new();
         for (index, child) in pending.into_iter().enumerate() {
+            // A child whose place isn't in the HTML, such as one that a computed property placed
+            // and the view didn't show, isn't there...
+            if !html.contains(&child.marker) {
+                continue;
+            }
             let raw = child.key.clone().unwrap_or_else(|| format!("lw-{index}"));
             if raw.is_empty() || raw.len() > MAX_CHILD_KEY_BYTES {
                 return Err(laravel::Error::msg(format!(
@@ -654,6 +776,12 @@ fn effects(
             effects.insert("redirectUsingNavigate".to_owned(), Value::Bool(true));
         }
     }
+    for (name, value) in &state.effects {
+        effects.insert(name.clone(), value.clone());
+    }
+    if let Some(download) = &state.download {
+        effects.insert("download".to_owned(), download.to_effect());
+    }
     if !state.js.is_empty() {
         effects.insert(
             "xjs".to_owned(),
@@ -768,6 +896,17 @@ fn attempt_of(update: &ComponentUpdate, registration: &'static Registration) -> 
     let mut attempt = Attempt::default();
     for (path, _) in &update.updates {
         attempt.updates.push(path.clone());
+        // Under the field's name too, where Rust has another: `authorize` may ask by either...
+        let (root, rest) = path
+            .split_once('.')
+            .map_or((path.as_str(), None), |(root, rest)| (root, Some(rest)));
+        let field = registration.field(root);
+        if field != root {
+            attempt.field_updates.push(match rest {
+                Some(rest) => format!("{field}.{rest}"),
+                None => field.to_owned(),
+            });
+        }
     }
     for call in &update.calls {
         if call.method == "__dispatch" {
@@ -781,6 +920,12 @@ fn attempt_of(update: &ComponentUpdate, registration: &'static Registration) -> 
             }
         } else if !attempt.calls.contains(&call.method) {
             attempt.calls.push(call.method.clone());
+        }
+    }
+    for call in &attempt.calls {
+        let method = registration.method(call);
+        if method != call {
+            attempt.methods.push(method.to_owned());
         }
     }
     attempt
@@ -984,7 +1129,7 @@ async fn apply_updates(
         }
         let result = component
             .hook(Hook::UpdatingProperty {
-                property: &root,
+                property: registration.field(&root),
                 value: &value,
                 key: key.as_deref(),
             })
@@ -1003,10 +1148,7 @@ async fn apply_updates(
             state.errors.forget(&path);
             state.errors.add(
                 path.clone(),
-                format!(
-                    "The {} field is invalid ({error}).",
-                    path.replace(['.', '_'], " ")
-                ),
+                format!("The {} field is invalid ({error}).", value::words(&path)),
             );
             continue;
         }
@@ -1046,7 +1188,7 @@ async fn apply_updates(
         guard(component, frame, result).await?;
         let result = component
             .hook(Hook::UpdatedProperty {
-                property: root,
+                property: registration.field(root),
                 value,
                 key: key.as_deref(),
             })
@@ -1118,7 +1260,13 @@ async fn guard<T>(
         Ok(value) => Ok(Some(value)),
         Err(error) => {
             if let Some(invalid) = error.downcast_ref::<InvalidInput>() {
-                frame.state().errors = ErrorBag::from_invalid(invalid);
+                // A method names a field as Rust does, as `invalid!(table_search => ..)` must:
+                // the bag holds it under the name the browser and the template know...
+                let fields = Registry::get()
+                    .find(frame.name)
+                    .map_or(&[][..], Registration::fields);
+                frame.state().errors = ErrorBag::from_invalid(invalid)
+                    .renamed(|field| crate::component::wire_path(fields, field).into_owned());
                 return Ok(None);
             }
             if error.downcast_ref::<crate::errors::Refused>().is_some()

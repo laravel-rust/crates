@@ -1,5 +1,190 @@
 //! What a component is: the traits `#[derive(Component)]` and `#[component]` implement, and the
 //! methods every component gets.
+//!
+//! What the macros refuse about the names a component has for the browser, as tests. Two
+//! properties under one name:
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! #[livewire(rename_all = "camelCase")]
+//! pub struct Table {
+//!     pub table_search: String,
+//!     #[livewire(name = "tableSearch")]
+//!     pub search: String,
+//! }
+//!
+//! #[component]
+//! impl Table {}
+//! ```
+//!
+//! Two methods under one name:
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Table {}
+//!
+//! #[component(rename_all = "camelCase")]
+//! impl Table {
+//!     #[action]
+//!     fn mount_action(&mut self) {}
+//!
+//!     #[action(name = "mountAction")]
+//!     fn mount_another(&mut self) {}
+//! }
+//! ```
+//!
+//! A method under a name that `pagination` gives the browser:
+//!
+//! ```compile_fail
+//! use laravel_livewire::Paginators;
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Posts {
+//!     pub paginators: Paginators,
+//! }
+//!
+//! #[component(pagination)]
+//! impl Posts {
+//!     #[action(name = "gotoPage")]
+//!     fn jump(&mut self) {}
+//! }
+//! ```
+//!
+//! `pagination` without a `paginators` property:
+//!
+//! ```compile_fail,E0609
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Posts {}
+//!
+//! #[component(pagination)]
+//! impl Posts {}
+//! ```
+//!
+//! A name that would be a path, and one that Livewire's own calls start with:
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Signup {
+//!     #[livewire(name = "form.email")]
+//!     pub email: String,
+//! }
+//!
+//! #[component]
+//! impl Signup {}
+//! ```
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Signup {}
+//!
+//! #[component]
+//! impl Signup {
+//!     #[action(name = "__dispatch")]
+//!     fn send(&mut self) {}
+//! }
+//! ```
+//!
+//! A spelling that isn't offered:
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! #[livewire(rename_all = "kebab-case")]
+//! pub struct Signup {
+//!     pub email_address: String,
+//! }
+//!
+//! #[component]
+//! impl Signup {}
+//! ```
+//!
+//! And what they refuse about `#[url]`. A model, which a query string would let the page choose:
+//!
+//! ```compile_fail,E0308
+//! # use laravel::model::model;
+//! # #[model] pub struct Note { pub id: i64, pub title: String }
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct ShowNote {
+//!     #[url]
+//!     pub note: Option<Note>,
+//! }
+//!
+//! #[component]
+//! impl ShowNote {}
+//! ```
+//!
+//! Two properties under one name of the query string:
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Search {
+//!     #[url(as = "q")]
+//!     pub query: String,
+//!     #[url]
+//!     pub q: String,
+//! }
+//!
+//! #[component]
+//! impl Search {}
+//! ```
+//!
+//! A name that a query string can't have, an option that doesn't exist, and a field that isn't a
+//! property:
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Search {
+//!     #[url(as = "search term")]
+//!     pub query: String,
+//! }
+//!
+//! #[component]
+//! impl Search {}
+//! ```
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Search {
+//!     #[url(sometimes)]
+//!     pub query: String,
+//! }
+//!
+//! #[component]
+//! impl Search {}
+//! ```
+//!
+//! ```compile_fail
+//! use laravel_livewire::prelude::*;
+//!
+//! #[derive(Default, Component)]
+//! pub struct Search {
+//!     #[url]
+//!     query: String,
+//! }
+//!
+//! #[component]
+//! impl Search {}
+//! ```
 
 use std::fmt;
 use std::sync::Arc;
@@ -17,7 +202,9 @@ use crate::value::LenientError;
 /// A public property, as [`Properties::properties`] lists it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PropertyInfo {
-    /// The property's name, which is the field's.
+    /// The property's name, as the browser, templates and error messages know it: the field's,
+    /// unless `#[livewire(rename_all = "camelCase")]` or `#[livewire(name = "..")]` says
+    /// otherwise.
     pub name: &'static str,
     /// Whether the browser may not change it (`#[locked]`).
     pub locked: bool,
@@ -35,6 +222,106 @@ impl PropertyInfo {
             locked,
             validated,
         }
+    }
+}
+
+/// A `#[url]` property, as [`Properties::url_properties`] lists it: a property that the page's
+/// query string holds, and that takes its first value from there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UrlProperty {
+    /// The property's name, as the browser knows it.
+    pub name: &'static str,
+    /// The name in the query string, from `as = ".."`, when it isn't the property's.
+    pub alias: Option<&'static str>,
+    /// Whether each change adds an entry to the browser's history, so that the back button
+    /// undoes it (`history`). `None` leaves it to the property's type: a change of page does,
+    /// other changes replace the current entry.
+    pub history: Option<bool>,
+    /// Whether the query string holds the value even when it is the one the page started with
+    /// (`keep`).
+    pub keep: bool,
+    /// The value that stays out of the query string (`except = ..`), as JSON.
+    pub except: Option<&'static str>,
+}
+
+impl UrlProperty {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __new(
+        name: &'static str,
+        alias: Option<&'static str>,
+        history: Option<bool>,
+        keep: bool,
+        except: Option<&'static str>,
+    ) -> Self {
+        Self {
+            name,
+            alias,
+            history,
+            keep,
+            except,
+        }
+    }
+}
+
+/// One name of the query string, and the property, or the path inside one, that it holds: what
+/// [`Properties::url_bindings`] lists, and what livewire.js gets to keep the two in step.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct UrlBinding {
+    /// The property, or a path inside it, such as `paginators.page`.
+    pub path: String,
+    /// The name in the query string.
+    pub alias: String,
+    /// Whether a change adds an entry to the browser's history.
+    pub history: bool,
+    /// Whether the query string holds the value even when it is the one the page started with.
+    pub keep: bool,
+    /// The value that stays out of the query string.
+    pub except: Option<Value>,
+}
+
+impl UrlBinding {
+    /// A binding of `path` to the query string's `alias`, which replaces the current history
+    /// entry and leaves the first value out of the query string.
+    #[must_use]
+    pub fn new(path: impl Into<String>, alias: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            alias: alias.into(),
+            history: false,
+            keep: false,
+            except: None,
+        }
+    }
+
+    /// The binding of a whole property, as its `#[url]` attribute describes it.
+    #[must_use]
+    pub fn of(property: &UrlProperty) -> Self {
+        Self {
+            path: property.name.to_owned(),
+            alias: property.alias.unwrap_or(property.name).to_owned(),
+            history: property.history.unwrap_or(false),
+            keep: property.keep,
+            except: property
+                .except
+                .and_then(|except| serde_json::from_str(except).ok()),
+        }
+    }
+
+    /// The same binding, with or without an entry in the browser's history for each change.
+    #[must_use]
+    pub const fn history(mut self, history: bool) -> Self {
+        self.history = history;
+        self
+    }
+
+    /// The same binding, kept in the query string or not while the value is the first one.
+    #[must_use]
+    pub const fn keep(mut self, keep: bool) -> Self {
+        self.keep = keep;
+        self
     }
 }
 
@@ -94,6 +381,59 @@ pub trait Properties: Default + Send + Sync + 'static {
     /// property's value, so `same(..)`, `required_with(..)` and custom rules that read another
     /// field find it.
     fn validate_property(&self, name: &str) -> BoxFuture<'_, Result<(), ValidationError>>;
+
+    /// The `#[url]` properties.
+    #[must_use]
+    fn url_properties() -> &'static [UrlProperty] {
+        &[]
+    }
+
+    /// What the query string holds of the component as it is now: one binding for each `#[url]`
+    /// property, and one for each page of a `#[url]` [`Paginators`](crate::Paginators).
+    fn url_bindings(&self) -> Vec<UrlBinding> {
+        Vec::new()
+    }
+
+    /// The properties' names, each with its field's name in Rust.
+    #[doc(hidden)]
+    #[must_use]
+    fn __fields() -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+}
+
+/// The name the browser knows a property by, for a name that Rust code gave: the name itself,
+/// or the property's own when `name` is its field's name in Rust.
+pub(crate) fn wire_name<'a>(
+    fields: &'static [(&'static str, &'static str)],
+    name: &'a str,
+) -> &'a str {
+    if fields.iter().any(|(wire, _)| *wire == name) {
+        return name;
+    }
+    fields
+        .iter()
+        .find(|(_, field)| *field == name)
+        .map_or(name, |(wire, _)| *wire)
+}
+
+/// A path such as `form.email` with its property named as the browser knows it.
+pub(crate) fn wire_path<'a>(
+    fields: &'static [(&'static str, &'static str)],
+    path: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    let (root, rest) = match path.split_once('.') {
+        Some((root, rest)) => (root, Some(rest)),
+        None => (path, None),
+    };
+    let wire = wire_name(fields, root);
+    if wire == root {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    std::borrow::Cow::Owned(match rest {
+        Some(rest) => format!("{wire}.{rest}"),
+        None => wire.to_owned(),
+    })
 }
 
 /// Why a value couldn't be set on a property.
@@ -253,12 +593,21 @@ impl<'a> Args<'a> {
 }
 
 /// What the browser asks of a component, for its `authorize` hook.
+///
+/// The paths, methods and events are named as the browser names them. For a component with
+/// names of its own for the browser, such as `rename_all = "camelCase"`,
+/// [`updates_property`](Self::updates_property) and [`calls_action`](Self::calls_action) also
+/// take the names of the fields and methods in Rust, so a check written with either name holds.
 #[derive(Debug, Clone, Default)]
 pub struct Attempt {
     pub(crate) mounting: bool,
     pub(crate) updates: Vec<String>,
     pub(crate) calls: Vec<String>,
     pub(crate) events: Vec<String>,
+    /// The paths of `updates` whose property has another name in Rust, under that name.
+    pub(crate) field_updates: Vec<String>,
+    /// The methods of `calls` that have another name in Rust, under that name.
+    pub(crate) methods: Vec<String>,
 }
 
 impl Attempt {
@@ -287,19 +636,25 @@ impl Attempt {
         &self.events
     }
 
-    /// Whether the browser changes `property` or anything inside it.
+    /// Whether the browser changes `property` or anything inside it. `property` is the name the
+    /// browser knows, or the field's name in Rust.
     #[must_use]
     pub fn updates_property(&self, property: &str) -> bool {
         self.updates
             .iter()
+            .chain(&self.field_updates)
             .any(|path| crate::errors::within(property, path))
     }
 
     /// Whether the request runs the method `action`: as an action the browser calls, or as the
-    /// listener of an event the browser sends.
+    /// listener of an event the browser sends. `action` is the name the browser knows, or the
+    /// method's name in Rust.
     #[must_use]
     pub fn calls_action(&self, action: &str) -> bool {
-        self.calls.iter().any(|call| call == action)
+        self.calls
+            .iter()
+            .chain(&self.methods)
+            .any(|call| call == action)
     }
 }
 
@@ -333,7 +688,7 @@ pub enum Hook<'a> {
     },
     /// `updating_<property>`.
     UpdatingProperty {
-        /// The property, such as `form`.
+        /// The property, by its field's name in Rust, such as `form`.
         property: &'a str,
         /// The new value.
         value: &'a Value,
@@ -342,7 +697,7 @@ pub enum Hook<'a> {
     },
     /// `updated_<property>`.
     UpdatedProperty {
-        /// The property, such as `form`.
+        /// The property, by its field's name in Rust, such as `form`.
         property: &'a str,
         /// The new value.
         value: &'a Value,
@@ -404,6 +759,14 @@ pub trait Component: Properties {
     /// The view to render, or `None` for the default `livewire.<name>` view.
     fn render<'a>(&'a mut self) -> BoxFuture<'a, laravel::Result<Option<laravel::view::View>>>;
 
+    /// The actions, listeners and computed properties whose name for the browser or the
+    /// template isn't the method's name in Rust: each name, with the method's.
+    #[doc(hidden)]
+    #[must_use]
+    fn __methods() -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     /// The component's ID, which stays the same from request to request.
     #[track_caller]
     fn id(&self) -> String {
@@ -414,18 +777,32 @@ pub trait Component: Properties {
     /// Alpine, receive it. Add parameters and choose who receives it on what this returns.
     #[track_caller]
     fn dispatch(&self, event: impl Into<String>) -> Dispatch {
-        let frame = Frame::expect("dispatch()");
-        let index = {
-            let mut state = frame.state();
-            state.dispatched.push(Dispatched {
-                name: event.into(),
-                params: Value::Object(Map::new()),
-                to_self: false,
-                to: None,
-            });
-            state.dispatched.len() - 1
-        };
-        Dispatch { frame, index }
+        dispatch(Frame::expect("dispatch()"), event.into())
+    }
+
+    /// Adds an effect of your own to the response, for JavaScript of yours that reads
+    /// `component.effects`, such as a `Livewire.hook("commit", ..)`. It is sent even when the
+    /// component doesn't render.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a name that Livewire uses itself, such as `html` or `redirect`, for a name that
+    /// isn't 1 to 64 letters, digits, `_`, `-` and `.`, and for a value that can't be serialized.
+    #[track_caller]
+    fn effect(&self, name: &str, value: impl Serialize) -> laravel::Result<()> {
+        add_effect(&Frame::expect("effect()"), name, value)
+    }
+
+    /// Has the browser save a file once the request is done, as an action that returns a
+    /// [`Download`] does: for an action that returns something else, or that only sometimes has
+    /// a file.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a file larger than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`.
+    #[track_caller]
+    fn download(&self, file: Download) -> laravel::Result<()> {
+        set_download(&Frame::expect("download()"), file)
     }
 
     /// Sends the browser to `url` once the request is done. The component doesn't render again.
@@ -482,10 +859,11 @@ pub trait Component: Properties {
     /// Adds a validation error for a field.
     #[track_caller]
     fn add_error(&self, field: impl Into<String>, message: impl Into<String>) {
+        let field = field.into();
         Frame::expect("add_error()")
             .state()
             .errors
-            .add(field, message);
+            .add(wire_path(Self::__fields(), &field), message);
     }
 
     /// Clears every validation error.
@@ -497,7 +875,10 @@ pub trait Component: Properties {
     /// Clears one field's validation errors. A `*` matches any one segment, as in `items.*.name`.
     #[track_caller]
     fn reset_error(&self, field: &str) {
-        Frame::expect("reset_error()").state().errors.forget(field);
+        Frame::expect("reset_error()")
+            .state()
+            .errors
+            .forget(&wire_path(Self::__fields(), field));
     }
 
     /// Checks every `#[validate(..)]` rule. When one fails, the error bag holds the messages and
@@ -522,8 +903,10 @@ pub trait Component: Properties {
     #[track_caller]
     fn validate_only<'a>(&'a self, field: &'a str) -> BoxFuture<'a, laravel::Result<()>> {
         let frame = Frame::expect("validate_only()");
-        let property = field.split('.').next().unwrap_or(field);
+        let field = wire_path(Self::__fields(), field);
         Box::pin(async move {
+            let field: &str = &field;
+            let property = field.split('.').next().unwrap_or(field);
             crate::lifecycle::only(&frame, &[field], self.validate_property(property).await)
         })
     }
@@ -541,14 +924,17 @@ pub trait Component: Properties {
             properties
         };
         for property in chosen {
-            self.reset_property(property);
+            self.reset_property(wire_name(Self::__fields(), property));
         }
     }
 
     /// Sets every public property back to its default value except `properties`.
     fn reset_except(&mut self, properties: &[&str]) {
         for property in Self::properties() {
-            if !properties.contains(&property.name) {
+            let kept = properties
+                .iter()
+                .any(|kept| wire_name(Self::__fields(), kept) == property.name);
+            if !kept {
                 self.reset_property(property.name);
             }
         }
@@ -564,10 +950,11 @@ pub trait Component: Properties {
                 return Err(laravel::Error::msg("`fill` takes a map or a struct"));
             };
             for (name, value) in values {
-                match self.set_property(&name, value).await {
+                let name = wire_name(Self::__fields(), &name);
+                match self.set_property(name, value).await {
                     Ok(()) | Err(InputError::Unknown(_)) => {}
                     Err(InputError::Invalid(value)) => {
-                        return Err(laravel::Error::msg(value.message(&name)));
+                        return Err(laravel::Error::msg(value.message(name)));
                     }
                     Err(InputError::Failed(error)) => return Err(error),
                 }
@@ -579,10 +966,293 @@ pub trait Component: Properties {
     /// Forgets a `#[computed]` property's value, so the next read computes it again.
     #[track_caller]
     fn forget_computed(&self, name: &str) {
+        // By the name templates know it by, or by the method's name in Rust...
+        let name = Self::__methods()
+            .iter()
+            .find(|(_, method)| *method == name)
+            .map_or(name, |(template, _)| *template);
         Frame::expect("forget_computed()")
             .state()
             .computed
             .remove(name);
+    }
+}
+
+fn dispatch(frame: Arc<Frame>, event: String) -> Dispatch {
+    let index = {
+        let mut state = frame.state();
+        state.dispatched.push(Dispatched {
+            name: event,
+            params: Value::Object(Map::new()),
+            to_self: false,
+            to: None,
+        });
+        state.dispatched.len() - 1
+    };
+    Dispatch { frame, index }
+}
+
+/// The effects livewire.js reads, which Livewire sends itself.
+pub(crate) const BUILT_IN_EFFECTS: &[&str] = &[
+    "dispatches",
+    "download",
+    "html",
+    "js",
+    "listeners",
+    "redirect",
+    "redirectUsingNavigate",
+    "returns",
+    "scripts",
+    "url",
+    "xjs",
+];
+
+pub(crate) fn set_download(frame: &Frame, file: Download) -> laravel::Result<()> {
+    let limit = crate::config::LivewireConfig::current()
+        .max_download_kilobytes
+        .saturating_mul(1024);
+    if file.len() > limit {
+        return Err(laravel::Error::msg(format!(
+            "the download `{}` has {} bytes, more than LIVEWIRE_MAX_DOWNLOAD_KILOBYTES allows: serve a file that large from a route",
+            file.file_name(),
+            file.len()
+        )));
+    }
+    frame.state().download = Some(file);
+    Ok(())
+}
+
+fn add_effect(frame: &Frame, name: &str, value: impl Serialize) -> laravel::Result<()> {
+    let well_formed = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "_-.".contains(character));
+    if !well_formed {
+        return Err(laravel::Error::msg(format!(
+            "`{}` can't name an effect: use 1 to 64 letters, digits, `_`, `-` and `.`",
+            name.chars().take(80).collect::<String>()
+        )));
+    }
+    if BUILT_IN_EFFECTS
+        .iter()
+        .any(|built_in| built_in.eq_ignore_ascii_case(name))
+    {
+        return Err(laravel::Error::msg(format!(
+            "`{name}` is an effect that Livewire sends itself: give yours another name"
+        )));
+    }
+    let value = serde_json::to_value(value)?;
+    frame.state().effects.insert(name.to_owned(), value);
+    Ok(())
+}
+
+/// The component that the current task is running: what [`current`] returns, for code that
+/// has no `&self` of the component, such as a notification helper that an action calls. It
+/// does what the component's own methods of the same names do.
+///
+/// ```no_run
+/// # use laravel_livewire::prelude::*;
+/// /// Shows a toast, from wherever an action happens to call it.
+/// pub fn notify(message: &str) {
+///     if let Some(component) = laravel_livewire::current() {
+///         component.dispatch("notify").with("message", message);
+///     }
+/// }
+///
+/// #[derive(Default, Component)]
+/// pub struct SaveSettings {}
+///
+/// #[component]
+/// impl SaveSettings {
+///     #[action]
+///     fn save(&mut self) {
+///         notify("Saved.");
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct Current {
+    frame: Arc<Frame>,
+}
+
+/// The component that the current task is running an action, a listener, a hook or a render
+/// of, or `None` anywhere else: outside a request, in a route's own handler, in a task that the
+/// component spawned.
+#[must_use]
+pub fn current() -> Option<Current> {
+    Frame::current().map(|frame| Current { frame })
+}
+
+impl Current {
+    /// The component's ID.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.frame.id
+    }
+
+    /// The component's name, such as `posts.create-post`.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.frame.name
+    }
+
+    /// Dispatches an event to the browser, as [`Component::dispatch`] does.
+    pub fn dispatch(&self, event: impl Into<String>) -> Dispatch {
+        dispatch(Arc::clone(&self.frame), event.into())
+    }
+
+    /// Runs a JavaScript expression in the browser once the request is done, as
+    /// [`Component::js`] does.
+    pub fn js(&self, expression: impl Into<String>) {
+        self.frame.state().js.push(expression.into());
+    }
+
+    /// Sends the browser to a path or an http(s) URL, as [`Component::redirect`] does.
+    pub fn redirect(&self, url: impl Into<String>) {
+        set_redirect(&self.frame, url.into(), false);
+    }
+
+    /// Sends the browser to a path or an http(s) URL with `wire:navigate`, as
+    /// [`Component::redirect_navigate`] does.
+    pub fn redirect_navigate(&self, url: impl Into<String>) {
+        set_redirect(&self.frame, url.into(), true);
+    }
+
+    /// Flashes a value to the session, as [`Component::flash`] does.
+    pub fn flash(&self, key: &str, value: impl Serialize) {
+        if let Some(session) = Scope::current().and_then(|scope| scope.session()) {
+            session.flash(key, value);
+        }
+    }
+
+    /// Adds an effect of your own to the response, as [`Component::effect`] does.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Component::effect`] does.
+    pub fn effect(&self, name: &str, value: impl Serialize) -> laravel::Result<()> {
+        add_effect(&self.frame, name, value)
+    }
+
+    /// Has the browser save a file once the request is done, as [`Component::download`] does.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a file larger than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`.
+    pub fn download(&self, file: Download) -> laravel::Result<()> {
+        set_download(&self.frame, file)
+    }
+
+    /// Leaves the component's HTML in the browser as it is for this request.
+    pub fn skip_render(&self) {
+        self.frame.state().skip_render = true;
+    }
+
+    /// Adds a validation error for a field.
+    pub fn add_error(&self, field: impl Into<String>, message: impl Into<String>) {
+        let field = field.into();
+        let fields = crate::registry::Registry::get()
+            .find(self.frame.name)
+            .map_or(&[][..], crate::registry::Registration::fields);
+        self.frame
+            .state()
+            .errors
+            .add(wire_path(fields, &field), message);
+    }
+}
+
+/// A file for the browser to save, which an action returns:
+///
+/// ```no_run
+/// use laravel_livewire::Download;
+/// use laravel_livewire::prelude::*;
+///
+/// #[derive(Default, Component)]
+/// pub struct ExportOrders {}
+///
+/// #[component]
+/// impl ExportOrders {
+///     #[action]
+///     fn export(&self) -> Download {
+///         Download::new("orders.csv", "id,total\n1,20\n").content_type("text/csv")
+///     }
+/// }
+/// ```
+///
+/// The file travels inside the response, so it is for small files: one larger than
+/// `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES` fails the request. Serve large files from a route.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Download {
+    name: String,
+    content: Vec<u8>,
+    content_type: String,
+}
+
+impl fmt::Debug for Download {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Download")
+            .field("name", &self.name)
+            .field("bytes", &self.content.len())
+            .field("content_type", &self.content_type)
+            .finish()
+    }
+}
+
+impl Download {
+    /// A file named `name` with `content`, as `application/octet-stream` until
+    /// [`content_type`](Self::content_type) says what it is.
+    ///
+    /// The browser gets the name without any directories and without characters that file
+    /// systems or HTML give a meaning: `../../report.csv` is saved as `report.csv`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, content: impl Into<Vec<u8>>) -> Self {
+        Self {
+            name: name.into(),
+            content: content.into(),
+            content_type: "application/octet-stream".to_owned(),
+        }
+    }
+
+    /// Says what kind of file it is, such as `text/csv`. Anything that isn't a media type, as
+    /// `type/subtype` with an optional `charset`, is sent as `application/octet-stream`.
+    #[must_use]
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = content_type.into();
+        self
+    }
+
+    /// The file's size in bytes.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.content.len()
+    }
+
+    /// Whether the file is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty()
+    }
+
+    /// The name the browser saves the file under.
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        crate::html::file_name(&self.name)
+    }
+
+    /// The effect livewire.js saves a file from.
+    pub(crate) fn to_effect(&self) -> Value {
+        let mut effect = Map::new();
+        effect.insert("name".to_owned(), Value::String(self.file_name()));
+        effect.insert(
+            "content".to_owned(),
+            Value::String(crate::html::base64(&self.content)),
+        );
+        effect.insert(
+            "contentType".to_owned(),
+            Value::String(crate::html::media_type(&self.content_type)),
+        );
+        Value::Object(effect)
     }
 }
 
@@ -671,5 +1341,92 @@ impl Dispatch {
             dispatched.to = None;
         });
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A component whose `form_data` is `data` to the browser, beside a field named `data`.
+    const FIELDS: &[(&str, &str)] = &[
+        ("tableSearch", "table_search"),
+        ("data", "form_data"),
+        ("oldData", "data"),
+        ("plain", "plain"),
+    ];
+
+    #[test]
+    fn rust_code_names_a_property_either_way() {
+        assert_eq!(wire_name(FIELDS, "table_search"), "tableSearch");
+        assert_eq!(wire_name(FIELDS, "tableSearch"), "tableSearch");
+        assert_eq!(wire_name(FIELDS, "form_data"), "data");
+        // A name that the browser has is that property, whatever Rust calls another.
+        assert_eq!(wire_name(FIELDS, "data"), "data");
+        assert_eq!(wire_name(FIELDS, "plain"), "plain");
+        assert_eq!(wire_name(FIELDS, "unknown"), "unknown");
+
+        assert_eq!(wire_path(FIELDS, "table_search"), "tableSearch");
+        assert_eq!(wire_path(FIELDS, "form_data.first_name"), "data.first_name");
+        assert_eq!(wire_path(FIELDS, "data.0.name"), "data.0.name");
+        assert_eq!(
+            wire_path(FIELDS, "unknown.table_search"),
+            "unknown.table_search"
+        );
+        assert_eq!(wire_path(FIELDS, ""), "");
+    }
+
+    #[test]
+    fn an_attempt_answers_to_both_names() {
+        let attempt = Attempt {
+            updates: vec!["tableSearch".to_owned(), "data.email".to_owned()],
+            field_updates: vec!["table_search".to_owned(), "form_data.email".to_owned()],
+            calls: vec!["mountAction".to_owned()],
+            methods: vec!["mount_action".to_owned()],
+            ..Attempt::default()
+        };
+        assert!(
+            attempt.updates_property("tableSearch") && attempt.updates_property("table_search")
+        );
+        assert!(attempt.updates_property("data") && attempt.updates_property("form_data"));
+        assert!(attempt.updates_property("form_data.email"));
+        assert!(!attempt.updates_property("table") && !attempt.updates_property("form"));
+        assert!(attempt.calls_action("mountAction") && attempt.calls_action("mount_action"));
+        assert!(!attempt.calls_action("mount"));
+        // What the browser sent is listed as it sent it.
+        assert_eq!(attempt.updates(), ["tableSearch", "data.email"]);
+        assert_eq!(attempt.calls(), ["mountAction"]);
+    }
+
+    #[test]
+    fn effect_names_are_checked() {
+        let frame = Frame::new("id".to_owned(), "test", ErrorBag::new());
+        for name in ["partials", "my.effect-1", "a", &"n".repeat(64)] {
+            assert!(add_effect(&frame, name, true).is_ok(), "{name}");
+        }
+        for name in [
+            "html",
+            "HTML",
+            "returns",
+            "redirect",
+            "redirectUsingNavigate",
+            "REDIRECTUSINGNAVIGATE",
+            "dispatches",
+            "download",
+            "url",
+            "xjs",
+            "js",
+            "scripts",
+            "listeners",
+            "",
+            "two words",
+            "sl/ash",
+            "quote\"",
+            "caf\u{e9}",
+            &"n".repeat(65),
+        ] {
+            assert!(add_effect(&frame, name, true).is_err(), "{name}");
+        }
+        assert_eq!(frame.state().effects.len(), 4);
     }
 }

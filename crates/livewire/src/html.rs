@@ -147,6 +147,87 @@ pub(crate) fn inject(html: &str, head: &str, body: &str) -> Option<String> {
     Some(result)
 }
 
+/// The name a browser may save a download under: the last part of a path, without control
+/// characters and without the characters that file systems, shells and HTML give a meaning, at
+/// most 150 characters, and never empty or made of dots alone.
+pub(crate) fn file_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let cleaned: String = last
+        .chars()
+        .filter(|character| {
+            !character.is_control()
+                && !matches!(
+                    character,
+                    '"' | '\'' | '<' | '>' | ':' | '|' | '?' | '*' | '&' | ';' | '`' | '$'
+                        // Marks that hide or reverse what follows...
+                        | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}' | '\u{feff}'
+                )
+        })
+        .take(150)
+        .collect();
+    let trimmed =
+        cleaned.trim_matches(|character: char| character == '.' || character.is_whitespace());
+    if trimmed.is_empty() {
+        "download".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// `value` when it is a media type, as `type/subtype` with an optional `charset`, in lowercase;
+/// `application/octet-stream` otherwise.
+pub(crate) fn media_type(value: &str) -> String {
+    fn token(text: &str) -> bool {
+        !text.is_empty()
+            && text.len() <= 64
+            && text.chars().all(|character| {
+                character.is_ascii_alphanumeric() || "!#$&^_.+-".contains(character)
+            })
+    }
+    let value = value.trim().to_ascii_lowercase();
+    let (essence, parameter) = match value.split_once(';') {
+        Some((essence, parameter)) => (essence.trim(), Some(parameter.trim())),
+        None => (value.as_str(), None),
+    };
+    let well_formed = essence
+        .split_once('/')
+        .is_some_and(|(kind, subtype)| token(kind) && token(subtype))
+        && parameter.is_none_or(|parameter| {
+            parameter.strip_prefix("charset=").is_some_and(|charset| {
+                token(charset) && !charset.contains(['!', '#', '$', '&', '^'])
+            })
+        });
+    if well_formed {
+        match parameter {
+            Some(parameter) => format!("{essence}; {parameter}"),
+            None => essence.to_owned(),
+        }
+    } else {
+        "application/octet-stream".to_owned()
+    }
+}
+
+/// `bytes` in base64, with padding, as the browser's `atob` reads it.
+pub(crate) fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = (u32::from(chunk[0]) << 16)
+            | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
+            | u32::from(chunk.get(2).copied().unwrap_or(0));
+        for position in 0..4 {
+            if position <= chunk.len() {
+                let index = (group >> (18 - 6 * position)) & 0x3f;
+                encoded.push(char::from(ALPHABET[index as usize]));
+            } else {
+                encoded.push('=');
+            }
+        }
+    }
+    encoded
+}
+
 fn contains_ignoring_case(haystack: &str, needle: &str) -> bool {
     find_ignoring_case(haystack, needle).is_some()
 }
@@ -168,6 +249,60 @@ fn rfind_ignoring_case(haystack: &str, needle: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_get_a_plain_file_name_and_a_media_type() {
+        assert_eq!(file_name("orders.csv"), "orders.csv");
+        assert_eq!(file_name("../../etc/passwd"), "passwd");
+        assert_eq!(file_name("C:\\Users\\me\\report.pdf"), "report.pdf");
+        assert_eq!(file_name("a\u{0}b\r\n.txt"), "ab.txt");
+        assert_eq!(
+            file_name("\"><img src=x onerror=1>.html"),
+            "img src=x onerror=1.html"
+        );
+        assert_eq!(file_name("invoice\u{202e}fdp.exe"), "invoicefdp.exe");
+        assert_eq!(file_name(".."), "download");
+        assert_eq!(file_name(""), "download");
+        assert_eq!(file_name("  .hidden.  "), "hidden");
+        assert_eq!(file_name(&"x".repeat(500)).len(), 150);
+
+        assert_eq!(media_type("text/csv"), "text/csv");
+        assert_eq!(
+            media_type("Text/CSV; Charset=UTF-8"),
+            "text/csv; charset=utf-8"
+        );
+        assert_eq!(
+            media_type("application/vnd.ms-excel"),
+            "application/vnd.ms-excel"
+        );
+        for bad in [
+            "",
+            "csv",
+            "text/",
+            "text/html\r\nX: y",
+            "a/b; q=1",
+            "a/b;charset=x y",
+            "te xt/csv",
+        ] {
+            assert_eq!(media_type(bad), "application/octet-stream", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn base64_is_the_standard_one() {
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(plain.as_bytes()), encoded);
+        }
+        assert_eq!(base64(&[0xfb, 0xff, 0xfe]), "+//+");
+    }
 
     #[test]
     fn attributes_go_on_the_root_element() {

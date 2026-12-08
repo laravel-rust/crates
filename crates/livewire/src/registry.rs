@@ -21,6 +21,8 @@ pub struct Registration {
     create: fn() -> Box<dyn AnyComponent>,
     properties: fn() -> &'static [PropertyInfo],
     info: fn() -> &'static ComponentInfo,
+    fields: fn() -> &'static [(&'static str, &'static str)],
+    methods: fn() -> &'static [(&'static str, &'static str)],
 }
 
 inventory::collect!(Registration);
@@ -36,6 +38,8 @@ impl Registration {
             create: create::<C>,
             properties: C::properties,
             info: C::info,
+            fields: C::__fields,
+            methods: C::__methods,
         }
     }
 
@@ -57,6 +61,28 @@ impl Registration {
 
     pub(crate) fn info(&self) -> &'static ComponentInfo {
         (self.info)()
+    }
+
+    /// The name in Rust of the field behind the property the browser knows as `name`, which
+    /// is what `updating_<field>` and `updated_<field>` hooks are named after.
+    pub(crate) fn field<'a>(&self, name: &'a str) -> &'a str {
+        (self.fields)()
+            .iter()
+            .find(|(property, _)| *property == name)
+            .map_or(name, |(_, field)| *field)
+    }
+
+    /// The properties' names, each with its field's name in Rust.
+    pub(crate) fn fields(&self) -> &'static [(&'static str, &'static str)] {
+        (self.fields)()
+    }
+
+    /// The name in Rust of the method the browser knows as `name`.
+    pub(crate) fn method<'a>(&self, name: &'a str) -> &'a str {
+        (self.methods)()
+            .iter()
+            .find(|(wire, _)| *wire == name)
+            .map_or(name, |(_, method)| *method)
     }
 
     pub(crate) fn property(&self, name: &str) -> Option<&'static PropertyInfo> {
@@ -191,6 +217,7 @@ pub(crate) trait AnyComponent: Send + Sync {
         value: Value,
     ) -> BoxFuture<'a, Result<(), InputError>>;
     fn validate_property(&self, name: &str) -> BoxFuture<'_, Result<(), ValidationError>>;
+    fn url_bindings(&self) -> Vec<crate::component::UrlBinding>;
     fn hook<'a>(&'a mut self, hook: Hook<'a>) -> BoxFuture<'a, laravel::Result<HookOutcome>>;
     fn call<'a>(
         &'a mut self,
@@ -235,6 +262,9 @@ impl<C: Component> AnyComponent for C {
 
     fn validate_property(&self, name: &str) -> BoxFuture<'_, Result<(), ValidationError>> {
         Properties::validate_property(self, name)
+    }
+    fn url_bindings(&self) -> Vec<crate::component::UrlBinding> {
+        Properties::url_bindings(self)
     }
 
     fn hook<'a>(&'a mut self, hook: Hook<'a>) -> BoxFuture<'a, laravel::Result<HookOutcome>> {

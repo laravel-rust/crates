@@ -89,6 +89,20 @@ pub async fn mount(Params(token): Params<String>, request: Request) -> laravel::
 
 type Prepare = Arc<dyn Fn(TestRequest) -> TestRequest + Send + Sync>;
 
+/// `text` for a query string: everything but letters, digits, `-`, `_`, `.`, `[` and `]` as
+/// `%XX`.
+fn percent_encode(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.[]".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// Tests a component through the same requests livewire.js sends.
 ///
 /// ```no_run
@@ -114,6 +128,7 @@ impl Livewire {
         PendingTest {
             app: app.clone(),
             params: Map::new(),
+            query: Vec::new(),
             prepare: Vec::new(),
             component: PhantomData,
         }
@@ -125,6 +140,7 @@ impl Livewire {
 pub struct PendingTest<C> {
     app: Application,
     params: Map<String, Value>,
+    query: Vec<(String, String)>,
     prepare: Vec<Prepare>,
     component: PhantomData<fn() -> C>,
 }
@@ -144,6 +160,18 @@ impl<C: Component> PendingTest<C> {
             name.to_owned(),
             serde_json::to_value(value).unwrap_or(Value::Null),
         );
+        self
+    }
+
+    /// Puts `name=value` in the query string of the page the component mounts on, which is
+    /// where its `#[url]` properties take their first values from, as Livewire's
+    /// `withQueryParams` does. A name may use brackets, as in `filters[status]`.
+    ///
+    /// The test's later requests carry no `Referer`, so a component that first renders during
+    /// one of them, such as a child that its parent starts to show, finds no query string
+    /// unless [`with_request`](Self::with_request) adds that header.
+    pub fn with_query(mut self, name: &str, value: impl ToString) -> Self {
+        self.query.push((name.to_owned(), value.to_string()));
         self
     }
 
@@ -190,7 +218,14 @@ impl<C: Component> IntoFuture for PendingTest<C> {
                 effects: Map::new(),
                 component: PhantomData,
             };
-            let request = testable.prepared(testable.app.get(MOUNT_URI.replace("{token}", &token)));
+            let mut uri = MOUNT_URI.replace("{token}", &token);
+            for (index, (name, value)) in self.query.iter().enumerate() {
+                uri.push(if index == 0 { '?' } else { '&' });
+                uri.push_str(&percent_encode(name));
+                uri.push('=');
+                uri.push_str(&percent_encode(value));
+            }
+            let request = testable.prepared(testable.app.get(uri));
             let response = request.await;
             testable.status = response.status();
             if response.status().is_success() {

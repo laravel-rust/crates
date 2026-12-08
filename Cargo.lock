@@ -2353,7 +2353,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-livewire"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hex",
  "hmac",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-livewire-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -6,8 +6,18 @@ use syn::spanned::Spanned;
 use syn::{Attribute, ImplItem, ImplItemFn, ItemImpl, LitStr, Type};
 
 use crate::util::{
-    is_request, krate, name_of, parameters, receiver, returns_result, returns_value,
+    RenameAll, check_wire_name, is_request, krate, name_of, parameters, receiver, returns_result,
+    returns_value,
 };
+
+/// What `#[component(pagination)]` lets the browser call, as Livewire's pagination links do.
+const PAGINATION: &[&str] = &[
+    "gotoPage",
+    "nextPage",
+    "previousPage",
+    "setPage",
+    "resetPage",
+];
 
 /// The lifecycle hooks found by name, with the values each one receives after `self`.
 const HOOKS: &[(&str, &[&str])] = &[
@@ -31,11 +41,16 @@ struct Options {
     name: Option<LitStr>,
     layout: Option<LitStr>,
     title: Option<LitStr>,
+    rename_all: Option<LitStr>,
+    /// `pagination`, and where it is written.
+    pagination: Option<Span>,
 }
 
 #[derive(Default)]
 struct Roles {
     action: bool,
+    /// `#[action(name = "..")]`: what the browser calls the action.
+    action_name: Option<LitStr>,
     listens: Vec<LitStr>,
     computed: bool,
     renderless: bool,
@@ -74,11 +89,17 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
         check_name(name)?;
     }
 
+    let rename_all = match &options.rename_all {
+        Some(value) => RenameAll::parse(value)?,
+        None => RenameAll::None,
+    };
+
     let lw = krate();
-    let mut actions = Vec::new();
+    let mut actions: Vec<String> = Vec::new();
     let mut listeners = Vec::new();
     let mut renderless = Vec::new();
-    let mut callables = Vec::new();
+    // The methods the browser may run, each under the name it knows them by.
+    let mut callables: Vec<(String, ImplItemFn)> = Vec::new();
     let mut computed = Vec::new();
     let mut hooks: Vec<ImplItemFn> = Vec::new();
     let mut property_hooks: Vec<(bool, String, ImplItemFn)> = Vec::new();
@@ -140,9 +161,19 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
                     "a `#[computed]` property returns its value",
                 ));
             }
-            let (original, accessor) = rewrite_computed(method)?;
+            let template_name = rename_all.apply(&name);
+            if computed
+                .iter()
+                .any(|(other, _): &(String, syn::Signature)| *other == template_name)
+            {
+                return Err(syn::Error::new_spanned(
+                    &method.sig.ident,
+                    format!("two computed properties would both be `{template_name}` in templates"),
+                ));
+            }
+            let (original, accessor) = rewrite_computed(method, &template_name)?;
             extra.push(ImplItem::Fn(original));
-            computed.push((name, accessor.sig.clone()));
+            computed.push((template_name, accessor.sig.clone()));
             *method = accessor;
             continue;
         }
@@ -164,16 +195,30 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
                     ));
                 }
             }
+            let wire_name = match &roles.action_name {
+                Some(given) => check_wire_name(given)?,
+                None => rename_all.apply(&name),
+            };
+            if callables.iter().any(|(other, _)| *other == wire_name)
+                || (options.pagination.is_some() && PAGINATION.contains(&wire_name.as_str()))
+            {
+                return Err(syn::Error::new_spanned(
+                    &method.sig.ident,
+                    format!(
+                        "two methods would both be `{wire_name}` to the browser: name one with `#[action(name = \"..\")]`"
+                    ),
+                ));
+            }
             if roles.action {
-                actions.push(name.clone());
+                actions.push(wire_name.clone());
             }
             for event in &roles.listens {
-                listeners.push((event.value(), name.clone()));
+                listeners.push((event.value(), wire_name.clone()));
             }
             if roles.renderless {
-                renderless.push(name.clone());
+                renderless.push(wire_name.clone());
             }
-            callables.push(method.clone());
+            callables.push((wire_name, method.clone()));
             continue;
         }
 
@@ -306,22 +351,41 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
         }
     }
 
-    let call_arms = callables
+    let mut call_arms = callables
         .iter()
-        .map(|method| {
-            let name = name_of(&method.sig.ident);
+        .map(|(name, method)| {
+            // An event's parameters come by name, spelled as the methods are...
             let call = invoke(method, |position, parameter, ty| {
+                let parameter = rename_all.apply(parameter);
                 Ok(quote!((&&&&#lw::__private::Kind::<#ty>::new()).read_arg(&args, #position, #parameter).await?))
             })?;
             Ok(quote!(#name => { #ran let value = #call; #lw::__private::returned(value) }))
         })
         .collect::<syn::Result<Vec<_>>>()?;
+    if let Some(span) = options.pagination {
+        // Livewire's own names, whatever `rename_all` says: its pagination links call them...
+        actions.extend(PAGINATION.iter().map(|name| (*name).to_owned()));
+        let turns = PAGINATION.iter();
+        // A component without a `paginators` property is told so where it says `pagination`...
+        let paginators = quote_spanned!(span=> &mut self.paginators);
+        call_arms.push(quote! {
+            #(#turns)|* => {
+                #ran
+                #lw::__private::paginate(#paginators, method, &args)?;
+                ::core::result::Result::Ok(#lw::__private::Value::Null)
+            }
+        });
+    }
 
     // What the browser sends as an argument travels as a model's key or as it is, and then it
     // has to be `Wireable`, as a property has to be. So does what `mount` is given: a template
     // may pass on what the page changed in the parent...
     let mut argument_checks = Vec::new();
-    for method in callables.iter().chain(hook("mount")) {
+    for method in callables
+        .iter()
+        .map(|(_, method)| method)
+        .chain(hook("mount"))
+    {
         for (_, ty) in parameters(&method.sig)? {
             if is_request(&ty) {
                 continue;
@@ -370,6 +434,20 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
         }
         None => quote!(::core::result::Result::Ok(::core::option::Option::None)),
     };
+
+    // Names for the browser or the template that aren't the methods' own, each with the
+    // method's: Rust code may ask by either...
+    let renamed: Vec<TokenStream> = callables
+        .iter()
+        .map(|(name, method)| (name, name_of(&method.sig.ident)))
+        .chain(
+            computed
+                .iter()
+                .map(|(name, sig)| (name, name_of(&sig.ident))),
+        )
+        .filter(|(name, method)| *name != method)
+        .map(|(name, method)| quote!((#name, #method)))
+        .collect();
 
     let explicit_name = option_str(options.name.as_ref());
     let layout = option_str(options.layout.as_ref());
@@ -459,6 +537,11 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
                 ) -> #lw::__private::BoxFuture<'a, ::laravel::Result<::core::option::Option<::laravel::view::View>>> {
                     ::std::boxed::Box::pin(async move { #render })
                 }
+
+                fn __methods() -> &'static [(&'static str, &'static str)] {
+                    const METHODS: &[(&str, &str)] = &[#(#renamed),*];
+                    METHODS
+                }
             }
 
         };
@@ -478,8 +561,15 @@ fn parse_options(args: TokenStream) -> syn::Result<Options> {
             &mut options.layout
         } else if meta.path.is_ident("title") {
             &mut options.title
+        } else if meta.path.is_ident("rename_all") {
+            &mut options.rename_all
+        } else if meta.path.is_ident("pagination") {
+            options.pagination = Some(meta.path.span());
+            return Ok(());
         } else {
-            return Err(meta.error("expected `name`, `layout` or `title`"));
+            return Err(
+                meta.error("expected `name`, `layout`, `title`, `rename_all` or `pagination`")
+            );
         };
         *slot = Some(meta.value()?.parse()?);
         Ok(())
@@ -523,7 +613,20 @@ fn take_roles(attrs: &mut Vec<Attribute>) -> syn::Result<Roles> {
     let mut kept = Vec::with_capacity(attrs.len());
     for attribute in attrs.drain(..) {
         let path = attribute.path();
-        if path.is_ident("action") || path.is_ident("computed") || path.is_ident("renderless") {
+        if path.is_ident("action") && !matches!(attribute.meta, syn::Meta::Path(_)) {
+            attribute.parse_nested_meta(|meta| {
+                if meta.path.is_ident("name") {
+                    roles.action_name = Some(meta.value()?.parse()?);
+                    Ok(())
+                } else {
+                    Err(meta.error("expected `name = \"..\"`"))
+                }
+            })?;
+            roles.action = true;
+        } else if path.is_ident("action")
+            || path.is_ident("computed")
+            || path.is_ident("renderless")
+        {
             if !matches!(attribute.meta, syn::Meta::Path(_)) {
                 return Err(syn::Error::new_spanned(
                     &attribute,
@@ -626,11 +729,10 @@ fn invoke(
 
 /// Splits a `#[computed]` method into the original, renamed, and an accessor with the original
 /// name that remembers the value for the rest of the request.
-fn rewrite_computed(method: &ImplItemFn) -> syn::Result<(ImplItemFn, ImplItemFn)> {
+fn rewrite_computed(method: &ImplItemFn, name: &str) -> syn::Result<(ImplItemFn, ImplItemFn)> {
     let lw = krate();
-    let name = name_of(&method.sig.ident);
     let mut original = method.clone();
-    original.sig.ident = format_ident!("__livewire_computed_{}", name);
+    original.sig.ident = format_ident!("__livewire_computed_{}", name_of(&method.sig.ident));
     original.vis = syn::Visibility::Inherited;
     original
         .attrs

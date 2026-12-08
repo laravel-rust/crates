@@ -1,0 +1,4 @@
+<nav role="navigation" aria-label="Pagination" class="livewire-pagination">
+    <button type="button" rel="prev" wire:click="previousPage('{{ page_name }}')" wire:loading.attr="disabled"{% if not paginator.prev_page_url %} disabled{% endif %}>Previous</button>
+    <button type="button" rel="next" wire:click="nextPage('{{ page_name }}')" wire:loading.attr="disabled"{% if not paginator.next_page_url %} disabled{% endif %}>Next</button>
+</nav>

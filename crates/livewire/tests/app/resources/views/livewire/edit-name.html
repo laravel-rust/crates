@@ -1,0 +1,6 @@
+<div>
+    <!--[if BLOCK]><![endif]-->{% if error("name") %}
+        <span class="error">{{ error("name") }}</span>
+    {% endif %}<!--[if ENDBLOCK]><![endif]-->
+    <input type="text" id="name" wire:model.blur="name">
+</div>

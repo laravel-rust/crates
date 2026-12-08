@@ -2,6 +2,28 @@
 
 All notable changes to `laravel-livewire` are documented here.
 
+## 0.2.0
+
+- Names for the browser: `#[livewire(rename_all = "camelCase")]` on a component's struct and `#[component(rename_all = "camelCase")]` on its `impl` spell the properties, actions, listeners' methods, computed properties and events' named parameters as JavaScript written for PHP's Livewire calls them, and `#[livewire(name = "..")]` and `#[action(name = "..")]` name one. Templates, `wire:model`, `$wire`, the error bag and `Livewire::test` use these names, and the names in Rust don't reach a component from the page. In Rust, the methods that take a name take either, `Attempt::updates_property` and `Attempt::calls_action` included.
+- `Page`, for a route's own handler to render a full-page component with parameters, a layout and layout data that it chooses while the application runs, so one component type serves many routes. What the handler gives never comes from the browser.
+- `laravel_livewire::persistent_middleware`, which makes a middleware persistent from another provider's `register`, as a package's provider needs.
+- `laravel_livewire::current()`, the component that is running, for code without `&self`: it dispatches, runs JavaScript, redirects, flashes, adds an effect or a download, skips the render and adds errors.
+- `laravel_livewire::child()`, which places a child component in HTML that Rust builds, in a component's `render`, `rendering` hook or computed properties, or in a route's handler.
+- `#[url]` properties, with `as`, `history`, `keep` and `except`: the page's query string holds them, a component takes their first values from it when it mounts, read like form input and within limits, and livewire.js keeps the address in step. `#[url]` with `#[locked]` takes the first value from the address and refuses changes from the page. `Livewire::test` has `with_query`.
+- Downloads: an action that returns a `Download`, or calls `self.download(..)`, has the browser save a file. `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES` limits its size.
+- `self.effect(name, value)`, for effects of your own that JavaScript of yours reads, sent even when the component doesn't render.
+- Pagination: a `Paginators` property, `#[component(pagination)]` for `gotoPage`, `nextPage`, `previousPage`, `setPage` and `resetPage`, `livewire_links()` in templates with the views `livewire::pagination` and `livewire::simple-pagination`, and `?page=` through `#[url]`.
+- Browser tests for what livewire.js does by itself against this server: `wire:poll`, `wire:init`, `x-intersect`, `wire:navigate` between pages of one component type with the back button, `$wire.$entangle`, `$commit` and `$set` on paths deep inside a map, `wire:model.fill`, and the `<!--[if BLOCK]><![endif]-->` and `<!--[if ENDBLOCK]><![endif]-->` comments, which the README now describes beside `wire:key`.
+
+Changed:
+
+- `LivewireConfig` has a new public field, `max_download_kilobytes`. Code that builds a `LivewireConfig` field by field needs it, or `..Default::default()`. Code that changes fields of the section, as the README shows, is unaffected.
+- A child component whose place isn't in its parent's HTML is no longer mounted. Before, a `livewire()` call whose output a template dropped still mounted the child, unseen.
+- A component's own code may place children from its `rendering` hook, its computed properties and `render`, with `child()`. A `livewire()` call in a view that such code renders by itself now belongs to the component, where it used to go to the page.
+- The message for a value that doesn't fit its property names a path in camelCase as words, as it did for one in snake case: `form.firstName` is "form first name".
+- `make:livewire` writes a component's view where `LIVEWIRE_VIEW_PREFIX` puts components' views, and its stub names that view. Before, both were under `livewire` whatever the prefix said.
+- The README's Rust examples are formatted as `cargo fmt` formats them in a new application, so code copied from it passes `cargo fmt --check`.
+
 ## 0.1.1
 
 Fixes from installing 0.1.0 from crates.io into a new application made from the official skeleton, following the README, and running its components over HTTP and in Google Chrome:

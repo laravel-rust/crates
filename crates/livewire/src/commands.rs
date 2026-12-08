@@ -100,14 +100,28 @@ impl Names {
         path
     }
 
-    /// The component's view, under `resources/views/livewire`.
-    pub(crate) fn view(&self) -> PathBuf {
-        let mut path = PathBuf::from("resources/views/livewire");
+    /// The component's view, under `resources/views` and the directories of `prefix`, which is
+    /// `LIVEWIRE_VIEW_PREFIX`: `resources/views/livewire` unless the application changed it.
+    pub(crate) fn view(&self, prefix: &str) -> PathBuf {
+        let mut path = PathBuf::from("resources/views");
+        for directory in view_directories(prefix) {
+            path.push(directory);
+        }
         for directory in &self.directories {
             path.push(directory.join("-"));
         }
         path.push(format!("{}.html", self.words.join("-")));
         path
+    }
+
+    /// The name of the component's view, as a component without a `render` method finds it:
+    /// `livewire.posts.create-post`.
+    fn view_name(&self, prefix: &str) -> String {
+        view_directories(prefix)
+            .map(str::to_owned)
+            .chain(std::iter::once(self.component()))
+            .collect::<Vec<_>>()
+            .join(".")
     }
 
     /// The component's test.
@@ -132,6 +146,32 @@ impl Names {
         path.push_str("::");
         path.push_str(&self.module());
         path
+    }
+}
+
+/// The directories a view prefix names: `admin.live` is `admin` and `live`.
+fn view_directories(prefix: &str) -> impl Iterator<Item = &str> {
+    prefix.split(['.', '/']).filter(|part| !part.is_empty())
+}
+
+/// Checks that views under `prefix` are files of the application, which the command can write.
+fn check_view_prefix(prefix: &str) -> Result<(), String> {
+    if prefix.contains("::") {
+        return Err(format!(
+            "`LIVEWIRE_VIEW_PREFIX` is `{prefix}`, a view namespace: `make:livewire` writes views under `resources/views`, so it can't make this component's view"
+        ));
+    }
+    let plain = view_directories(prefix).all(|part| {
+        part.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+    });
+    if plain {
+        Ok(())
+    } else {
+        Err(format!(
+            "`LIVEWIRE_VIEW_PREFIX` is `{prefix}`, which isn't a view directory such as `livewire` or `components.livewire`"
+        ))
     }
 }
 
@@ -168,9 +208,9 @@ fn split_words(segment: &str) -> Vec<String> {
     words
 }
 
-pub(crate) fn component_stub(names: &Names) -> String {
+pub(crate) fn component_stub(names: &Names, prefix: &str) -> String {
     let studly = names.studly();
-    let view = format!("livewire.{}", names.component());
+    let view = names.view_name(prefix);
     format!(
         "use laravel::view::{{View, view}};\n\
          use laravel_livewire::prelude::*;\n\
@@ -322,20 +362,27 @@ fn write_new(
     Ok(true)
 }
 
-/// Writes a component's files under `base`, and declares its modules.
+/// Writes a component's files under `base`, with its view where `prefix`, the application's
+/// `LIVEWIRE_VIEW_PREFIX`, puts components' views, and declares its modules.
 pub(crate) fn make(
     base: &Path,
     names: &Names,
+    prefix: &str,
     force: bool,
     test: bool,
     console: &mut Console,
 ) -> laravel::Result<u8> {
+    if let Err(message) = check_view_prefix(prefix) {
+        console.error(message);
+        return Ok(1);
+    }
     let source = names.source();
-    if base.join(&source).exists() && !force || base.join(names.view()).exists() && !force {
+    let view = names.view(prefix);
+    if base.join(&source).exists() && !force || base.join(&view).exists() && !force {
         let existing = if base.join(&source).exists() {
             source
         } else {
-            names.view()
+            view
         };
         console.error(format!(
             "{} already exists. Use --force to replace it.",
@@ -343,8 +390,14 @@ pub(crate) fn make(
         ));
         return Ok(1);
     }
-    write_new(base, &source, &component_stub(names), force, console)?;
-    write_new(base, &names.view(), &view_stub(names), force, console)?;
+    write_new(
+        base,
+        &source,
+        &component_stub(names, prefix),
+        force,
+        console,
+    )?;
+    write_new(base, &view, &view_stub(names), force, console)?;
     if test {
         write_new(base, &names.test(), &test_stub(names), force, console)?;
     }
@@ -376,7 +429,7 @@ pub(crate) fn make(
 }
 
 /// Create a Livewire component: its struct in `src/livewire` and its view in
-/// `resources/views/livewire`.
+/// `resources/views/livewire`, or where `LIVEWIRE_VIEW_PREFIX` puts components' views.
 #[command("make:livewire")]
 pub async fn make_livewire(
     /// The component's name, such as `counter`, `posts.create-post` or `Posts/CreatePost`.
@@ -397,7 +450,8 @@ pub async fn make_livewire(
         }
     };
     let base = laravel::config().app.base_path.clone();
-    make(&base, &names, force, test, console)
+    let prefix = crate::config::LivewireConfig::current().view_prefix;
+    make(&base, &names, &prefix, force, test, console)
 }
 
 #[cfg(test)]
@@ -420,7 +474,7 @@ mod tests {
                 PathBuf::from("src/livewire/posts/create_post.rs")
             );
             assert_eq!(
-                names.view(),
+                names.view("livewire"),
                 PathBuf::from("resources/views/livewire/posts/create-post.html")
             );
             assert_eq!(
@@ -527,7 +581,46 @@ mod tests {
     #[test]
     fn the_component_stub_names_its_view() {
         let names = Names::parse("posts.create-post").unwrap();
-        assert!(component_stub(&names).contains("pub struct CreatePost {}"));
-        assert!(component_stub(&names).contains("view(\"livewire.posts.create-post\", ())"));
+        let stub = component_stub(&names, "livewire");
+        assert!(stub.contains("pub struct CreatePost {}"));
+        assert!(stub.contains("view(\"livewire.posts.create-post\", ())"));
+    }
+
+    #[test]
+    fn the_view_follows_the_view_prefix() {
+        let names = Names::parse("posts.create-post").unwrap();
+        for (prefix, file, view) in [
+            (
+                "components",
+                "resources/views/components/posts/create-post.html",
+                "components.posts.create-post",
+            ),
+            (
+                "admin.live",
+                "resources/views/admin/live/posts/create-post.html",
+                "admin.live.posts.create-post",
+            ),
+            (
+                "",
+                "resources/views/posts/create-post.html",
+                "posts.create-post",
+            ),
+        ] {
+            assert!(check_view_prefix(prefix).is_ok(), "{prefix}");
+            assert_eq!(names.view(prefix), PathBuf::from(file), "{prefix}");
+            assert!(
+                component_stub(&names, prefix).contains(&format!("view(\"{view}\", ())")),
+                "{prefix}"
+            );
+        }
+        // A prefix that names no directory of the application's views makes no file.
+        for prefix in ["admin::livewire", "live wire", "a\\b", "x.<y>"] {
+            assert!(check_view_prefix(prefix).is_err(), "{prefix}");
+        }
+        // Dots and slashes only part directories, so none leads out of the views.
+        assert_eq!(
+            names.view("../../etc"),
+            PathBuf::from("resources/views/etc/posts/create-post.html")
+        );
     }
 }

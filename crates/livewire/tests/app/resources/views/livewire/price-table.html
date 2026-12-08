@@ -1,0 +1,12 @@
+<div>
+    <script>
+        document.addEventListener('livewire:init', () => {
+            Livewire.hook('commit', ({ succeed }) => {
+                succeed(({ effects }) => {
+                    if (effects.totals) console.log(effects.totals.gross)
+                })
+            })
+        })
+    </script>
+    <button wire:click="apply(10)">Take 10 off</button>
+</div>

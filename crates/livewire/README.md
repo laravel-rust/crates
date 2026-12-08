@@ -50,11 +50,14 @@ This is a community port of [Livewire](https://livewire.laravel.com) 3, the PHP 
     - [Actions](#actions)
     - [Computed properties](#computed-properties)
     - [Lifecycle hooks](#lifecycle-hooks)
+    - [Names for the browser](#names-for-the-browser)
     - [Validation](#validation)
     - [Events](#events)
     - [Nested components](#nested-components)
     - [Redirects and flash messages](#redirects-and-flash-messages)
     - [Navigation](#navigation)
+    - [The query string](#the-query-string)
+    - [Pagination](#pagination)
     - [Models](#models)
     - [Authorization](#authorization)
     - [Errors](#errors)
@@ -91,10 +94,9 @@ use laravel::foundation::ApplicationBuilder;
 use laravel_livewire::LivewireServiceProvider;
 
 pub fn configure() -> ApplicationBuilder {
-    Application::configure()
-        .with_providers(|providers| {
-            providers.add(LivewireServiceProvider::new());
-        })
+    Application::configure().with_providers(|providers| {
+        providers.add(LivewireServiceProvider::new());
+    })
 }
 ```
 
@@ -102,7 +104,7 @@ The provider reads the `LIVEWIRE_*` variables, and then:
 
 - adds `POST /livewire/update` to the `web` route group. livewire.js sends every update there, with the session's CSRF token
 - serves livewire.js at `/vendor/livewire/livewire.min.js`
-- adds the `livewire()`, `livewire_styles()` and `livewire_scripts()` template functions
+- adds the `livewire()`, `livewire_styles()`, `livewire_scripts()` and `livewire_links()` template functions, and the views of the [pagination links](#pagination) as `livewire::pagination` and `livewire::simple-pagination`
 - adds a middleware to the `web` group that mounts the components a view names, and adds Livewire's script and styles to pages that show a component
 - adds the `make:livewire` command
 - finds every component of your application by itself, so there is no list to keep. At boot, it fails when two components have the same name
@@ -125,7 +127,7 @@ LIVEWIRE_RELEASE_TOKEN=2026-12-07
 | Variable | Default | What it sets |
 | --- | --- | --- |
 | `LIVEWIRE_UPDATE_URI` | `/livewire/update` | The path that livewire.js sends updates to |
-| `LIVEWIRE_VIEW_PREFIX` | `livewire` | Where components' views are: `livewire` makes `posts.create-post` render `livewire.posts.create-post` |
+| `LIVEWIRE_VIEW_PREFIX` | `livewire` | Where components' views are: `livewire` makes `posts.create-post` render `livewire.posts.create-post`, and `make:livewire` write that view |
 | `LIVEWIRE_LAYOUT` | `layouts.app` | The view that full-page components render in, unless they name their own |
 | `LIVEWIRE_INJECT_ASSETS` | `true` | Whether pages that show a component get Livewire's styles and script by themselves |
 | `LIVEWIRE_RENDER_ON_REDIRECT` | `false` | Whether a component that redirects still renders |
@@ -139,6 +141,7 @@ LIVEWIRE_RELEASE_TOKEN=2026-12-07
 | `LIVEWIRE_MAX_MODELS` | `100` | The most route keys a list of models may take from the browser, as an action's argument |
 | `LIVEWIRE_MAX_MODEL_LOOKUPS` | `1000` | The most models one update request may read by their keys, for its components' [model properties](#models) and its actions' model arguments |
 | `LIVEWIRE_MAX_MOUNTS` | `1000` | The most components one request may mount, counting the children of children |
+| `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES` | `10240` | The largest file an action may [send to the browser](#downloads), in kilobytes |
 | `LIVEWIRE_SNAPSHOT_LIFETIME` | `SESSION_LIFETIME` | How many minutes a component's state stays usable after the server sent it. Every response sends a new one, so only pages left alone for longer expire |
 
 ### Changing the configuration in code
@@ -174,14 +177,13 @@ use laravel::http::middleware::Throttle;
 use laravel_livewire::LivewireServiceProvider;
 
 pub fn configure() -> ApplicationBuilder {
-    Application::configure()
-        .with_providers(|providers| {
-            providers.add(
-                LivewireServiceProvider::new()
-                    .update_middleware(Throttle::per_minute(120))
-                    .update_middleware(Authenticate),
-            );
-        })
+    Application::configure().with_providers(|providers| {
+        providers.add(
+            LivewireServiceProvider::new()
+                .update_middleware(Throttle::per_minute(120))
+                .update_middleware(Authenticate),
+        );
+    })
 }
 ```
 
@@ -197,7 +199,7 @@ The `make:livewire` command writes a component and its view:
 laravel make:livewire posts.create-post
 ```
 
-That makes `src/livewire/posts/create_post.rs` and `resources/views/livewire/posts/create-post.html`, and declares the modules, `pub mod livewire;` in `src/lib.rs` included. `--test` also writes a test in `tests/`, and `--force` replaces files that exist. `Posts/CreatePost` names the same component.
+That makes `src/livewire/posts/create_post.rs` and `resources/views/livewire/posts/create-post.html`, and declares the modules, `pub mod livewire;` in `src/lib.rs` included. With another `LIVEWIRE_VIEW_PREFIX`, the view goes where that puts components' views. `--test` also writes a test in `tests/`, and `--force` replaces files that exist. `Posts/CreatePost` names the same component.
 
 A component is a struct that derives `Component` and `Default`, with an `impl` block marked `#[component]`:
 
@@ -250,7 +252,10 @@ pub struct InvoiceList {
 #[component]
 impl InvoiceList {
     fn render(&self) -> View {
-        view("billing.invoices", data! { heading => format!("Invoices of {}", self.year) })
+        view(
+            "billing.invoices",
+            data! { heading => format!("Invoices of {}", self.year) },
+        )
     }
 }
 ```
@@ -328,6 +333,57 @@ impl ShowTicket {
 ```
 
 A route parameter that doesn't fit its type is a `404`, as it is for Laravel Rust's own handlers: on a `/tickets/{number}` route, `/tickets/abc` is no page, whether `number` is a public field, as here, or a parameter of `mount`.
+
+#### Pages that a handler sets up
+
+`page::<C>` is a handler of its own. A handler of yours can render the page instead, with [`Page`], and choose the component's parameters, the layout and what the layout gets. One component type can then serve many routes:
+
+```rust,no_run
+use laravel::http::{Request, Response};
+use laravel::routing::Router;
+use laravel::view::data;
+use laravel_livewire::Page;
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ListRecords {
+    #[locked]
+    pub resource: String,
+    pub search: String,
+}
+
+#[component]
+impl ListRecords {
+    fn mount(&mut self, resource: String) {
+        self.resource = resource;
+    }
+}
+
+async fn posts(request: Request) -> laravel::Result<Response> {
+    Page::<ListRecords>::new()
+        .param("resource", "posts")
+        .layout("layouts.admin", data! { section => "Posts" })
+        .render(request)
+        .await
+}
+
+async fn users(request: Request) -> laravel::Result<Response> {
+    Page::<ListRecords>::new()
+        .param("resource", "users")
+        .layout("layouts.admin", data! { section => "Users" })
+        .render(request)
+        .await
+}
+
+pub fn admin_routes(route: &mut Router) {
+    route.get("/admin/posts", posts);
+    route.get("/admin/users", users);
+}
+```
+
+`param` gives a value to `mount`'s parameter of that name, and to the public property of that name, as a route parameter does. A name that is neither is an error. What the handler gives wins over the route's parameter of the same name and over the [query string](#the-query-string), so it never comes from the browser. `layout` names the view and its data. The view also gets `slot` and `title`, and the component's own title wins over a `title` in the data. Without `layout`, the page renders in the layout `page::<C>` would use.
+
+The handler runs once, for the page. Updates from the page go to the component through the route's [persistent middleware](#persistent-middleware), and never through the handler again. So what a later request relies on belongs in a `#[locked]` property, as `resource` is here, where the component's [`authorize`](#authorization) can check it.
 
 ### Livewire's script and styles
 
@@ -567,6 +623,38 @@ impl ArticleReader {
 }
 ```
 
+#### Downloads
+
+An action that returns a [`Download`] has the browser save a file:
+
+```rust,no_run
+use laravel_livewire::Download;
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ExportOrders {
+    pub year: i32,
+}
+
+#[component]
+impl ExportOrders {
+    #[action]
+    fn export(&self) -> Download {
+        let csv = format!("year,total\n{},1200\n", self.year);
+
+        Download::new(format!("orders-{}.csv", self.year), csv).content_type("text/csv")
+    }
+}
+```
+
+```html
+<button wire:click="export">Export</button>
+```
+
+The file travels inside the response to the action, so this is for small files. One over `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`, 10 megabytes unless you change it, fails the request: serve larger files from a route, and [redirect](#redirects-and-flash-messages) to it. The browser gets the file's name without directories and without the characters that file systems and HTML give a meaning, so `../../report<1>.csv` is saved as `report1.csv`, and a content type that isn't a media type is sent as `application/octet-stream`.
+
+An action that returns something else, or that only sometimes has a file, calls `self.download(file)?` instead. A component can't send a file while it mounts, since the browser saves a file as the answer to an action.
+
 ### Computed properties
 
 A `#[computed]` method's value reaches the template under the method's name, but never the browser:
@@ -585,7 +673,10 @@ pub struct ColourPicker {
 impl ColourPicker {
     #[computed]
     fn matches(&self) -> Vec<&'static str> {
-        COLOURS.into_iter().filter(|colour| colour.contains(self.search.as_str())).collect()
+        COLOURS
+            .into_iter()
+            .filter(|colour| colour.contains(self.search.as_str()))
+            .collect()
     }
 
     #[action]
@@ -663,6 +754,68 @@ impl ChooseUsername {
     }
 }
 ```
+
+### Names for the browser
+
+The browser, templates and error messages know a component's properties and methods by their names in Rust. JavaScript that was written for PHP's Livewire spells them in camelCase. `rename_all` does that for a whole component, and `name` for one property or action:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+#[livewire(rename_all = "camelCase")]
+pub struct OrdersTable {
+    #[validate(max_length(50))]
+    pub table_search: String,
+    #[locked]
+    pub is_table_loaded: bool,
+    #[livewire(name = "data")]
+    pub selected_records: Vec<String>,
+}
+
+#[component(rename_all = "camelCase")]
+impl OrdersTable {
+    #[action]
+    fn load_table(&mut self) {
+        self.is_table_loaded = true;
+    }
+
+    #[action(name = "forceRender")]
+    fn render_again(&mut self) {}
+
+    #[on("record-saved")]
+    fn select_record(&mut self, record_key: String) {
+        self.selected_records.push(record_key);
+    }
+
+    #[computed]
+    fn selected_count(&self) -> usize {
+        self.selected_records.len()
+    }
+
+    fn updated_table_search(&mut self) {
+        self.is_table_loaded = false;
+    }
+}
+```
+
+```html
+<div>
+    <input type="search" id="tableSearch" wire:model.live="tableSearch">
+    {% if error("tableSearch") %}<span class="error" wire:key="search-error">{{ error("tableSearch") }}</span>{% endif %}
+    <button wire:click="loadTable">Load</button>
+    <button x-on:click="$wire.forceRender()">Render</button>
+    <p>{{ selectedCount }} selected, {{ "loaded" if isTableLoaded else "not loaded" }}</p>
+</div>
+```
+
+`rename_all` on the struct spells the properties, and on `#[component]` the actions, the listeners' methods, the computed properties and the parameters an event carries by name: `record-saved` gives `select_record` its `recordKey`. It takes `"camelCase"` or `"snake_case"`. A `name` is letters, digits and `_`.
+
+Everything outside your Rust code uses these names: the template and `wire:model`, `$wire`, the paths the `updating` and `updated` hooks get, the keys of the error bag, and [`Livewire::test`](#testing-your-application). The names in Rust don't exist there, so a request that names `table_search` or `load_table` gets a `404`. A validation message still calls the field "table search".
+
+In Rust, either name does wherever a method takes one: `reset`, `reset_except`, `fill`, `validate_only`, `add_error`, `reset_error`, `forget_computed` and `invalid!`, and `updates_property` and `calls_action` of the [`Attempt`] that `authorize` gets, so a check written with the field's name holds. The error bag keeps its keys in the browser's names whichever you gave. A parameter that a route, a handler or a template gives the component names a property either way too, since the server writes those. Hooks named after a property keep the field's name, as `updated_table_search` does, and `mount`'s parameters keep theirs: the browser never fills them.
+
+Two properties that would get the same name don't compile, and neither do two methods. livewire.js keeps some names of `$wire` for itself, such as `get`, `set`, `call`, `on`, `el`, `id`, `watch`, `dispatch` and `upload`, and for a name that a property and an action share, `$wire` gives the property. Name those apart.
 
 ### Validation
 
@@ -850,6 +1003,78 @@ The page dispatches events with livewire.js's helpers, and JavaScript and Alpine
 
 `self.js("..")` runs JavaScript in the page once the request is done, with `$wire` at hand.
 
+#### Without the component at hand
+
+Code that an action calls, such as a helper that shows a notification, has no `&self` to dispatch with. `laravel_livewire::current()` gives it the component that is running:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+/// Shows a toast, from wherever an action calls it.
+pub fn notify(message: &str) {
+    if let Some(component) = laravel_livewire::current() {
+        component.dispatch("notify").with("message", message);
+    }
+}
+
+#[derive(Default, Component)]
+pub struct SaveSettings {
+    pub saves: u32,
+}
+
+#[component]
+impl SaveSettings {
+    #[action]
+    fn save(&mut self) {
+        // Store the settings...
+
+        self.saves += 1;
+        notify("Saved.");
+    }
+}
+```
+
+[`Current`] has `dispatch`, `js`, `redirect`, `redirect_navigate`, `flash`, `effect`, `download`, `skip_render` and `add_error`, which do what the component's own methods do. `current()` is `None` where no component is running: in a route's handler, a command or a job, and in a task that a component spawned.
+
+#### Effects of your own
+
+livewire.js gets what a request did as a map of effects: the HTML, the events, a redirect. `effect` adds one of your own, for JavaScript of yours that reads them, and it is sent even when the component doesn't render:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+use serde_json::json;
+
+#[derive(Default, Component)]
+pub struct PriceTable {
+    pub discount: u32,
+}
+
+#[component]
+impl PriceTable {
+    #[action]
+    fn apply(&mut self, discount: u32) -> laravel::Result<()> {
+        self.discount = discount;
+        self.effect("totals", json!({ "net": 100 - discount, "gross": 120 - discount }))?;
+        self.skip_render();
+        Ok(())
+    }
+}
+```
+
+```html
+<script>
+    document.addEventListener('livewire:init', () => {
+        Livewire.hook('commit', ({ succeed }) => {
+            succeed(({ effects }) => {
+                if (effects.totals) console.log(effects.totals.gross)
+            })
+        })
+    })
+</script>
+```
+
+An effect's name is 1 to 64 letters, digits, `_`, `-` and `.`. The names livewire.js reads itself, such as `html`, `returns`, `redirect`, `dispatches`, `download` and `url`, are taken: `effect` returns an error for them. The value goes to the page as JSON, where the visitor can read it.
+
 ### Nested components
 
 A component's view can render other components. In a loop, give each child a `key`, so that it keeps its state when the list changes:
@@ -942,6 +1167,51 @@ impl ChecklistItem {
 </span>
 ```
 
+#### Children placed by Rust code
+
+Where Rust builds part of a component's HTML, no template is there to call `livewire()`. [`child`] gives a child's place as text to put into that HTML:
+
+```rust,no_run
+use laravel::view::{View, data, view};
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct Dashboard {
+    pub widgets: Vec<String>,
+}
+
+#[component]
+impl Dashboard {
+    fn mount(&mut self) {
+        self.widgets = vec!["sales".to_owned(), "visitors".to_owned()];
+    }
+
+    fn render(&self) -> laravel::Result<View> {
+        let mut grid = String::new();
+        for widget in &self.widgets {
+            let child = laravel_livewire::child("widget")
+                .key(format!("widget-{widget}"))
+                .param("kind", widget)
+                .html()?;
+            grid.push_str(&format!("<section>{child}</section>"));
+        }
+        Ok(view("livewire.dashboard", data! { grid }))
+    }
+}
+```
+
+```html
+<!-- resources/views/livewire/dashboard.html -->
+<div>
+    <h1>Dashboard</h1>
+    {{ grid|safe }}
+</div>
+```
+
+The child mounts where its text ends up, with the key and the parameters it was given, and is a child like any other from then on: it keeps its state while the parent renders it under the same key. Put the text into the HTML as it is, without escaping it. A child whose text doesn't reach the component's HTML isn't mounted.
+
+Inside a component, `child` works while the component renders: in `render`, in the `rendering` hook and in computed properties. Anywhere else, as in an action, `html()` returns an error. A route's handler can place children the same way, in HTML that it gives to its view.
+
 ### Redirects and flash messages
 
 An action can send the browser to another page, and leave a message for it. Here `projects::can_delete` is a function of the application's own:
@@ -1008,6 +1278,124 @@ Links with `wire:navigate` load the next page in the background and swap it in, 
 
 livewire.js stays loaded from page to page, and the components of the new page start as they would after a full load. `LIVEWIRE_NAVIGATE_PROGRESS_BAR` and `LIVEWIRE_NAVIGATE_PROGRESS_BAR_COLOR` set the progress bar at the top of the page.
 
+### The query string
+
+A `#[url]` property is kept in the page's query string. The page starts with the value its address has for the property, and livewire.js changes the address when the property changes, so a link to the page brings its state along:
+
+```rust,no_run
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct SearchOrders {
+    #[url]
+    pub search: String,
+    #[url(as = "s", history)]
+    pub status: String,
+    #[url(keep)]
+    pub sort: String,
+    #[url(except = 25)]
+    pub per_page: u32,
+    #[url(as = "action")]
+    #[locked]
+    pub default_action: Option<String>,
+}
+
+#[component]
+impl SearchOrders {
+    fn mount(&mut self) {
+        if self.per_page == 0 {
+            self.per_page = 25;
+        }
+        if self.sort.is_empty() {
+            self.sort = "newest".to_owned();
+        }
+    }
+}
+```
+
+`/orders?search=shoes&s=open` mounts the component with `search` and `status` set, and typing in a field bound to `search` changes the address to match.
+
+| Option | What it does |
+| --- | --- |
+| `as = "s"` | The name in the query string, when it isn't the property's |
+| `history` | Each change adds an entry to the browser's history, so the back button undoes it. Without it, a change replaces the current entry |
+| `keep` | The value is in the query string even while it is the one the page started with |
+| `except = 25` | The value that stays out of the query string: text, a number, `true` or `false` |
+
+A value from the query string is input, and is read the way [form fields](#properties) are: `"25"` fills a number, `filters[status]=open` fills the `status` field of a struct or the key of a map, laid over the property's default, and `tags[]=a&tags[]=b` fills a list. A value that doesn't fit its property is left out, and the property keeps its default. A query string of more than 8 kilobytes is left out altogether. No `#[validate]` rule has seen the value when `mount` runs, so check it before you use it, as you would any property the page can set.
+
+The value is there before `mount` runs, so `mount` sees it and can overrule it. What the server chose itself comes first: a parameter from a route, a [handler](#pages-that-a-handler-sets-up) or a template is never replaced by the query string. A component that first renders during an update, such as a child that its parent starts to show, reads the query string of the page that sent the update, from the request's `Referer`, as PHP does.
+
+`#[url]` goes with `#[locked]`: the property takes its first value from the query string, and from then on the page can't change it, as with `default_action` above. That first value is still the visitor's choice, like the address itself. A [model](#models) can't be a `#[url]` property, which doesn't compile: a record that the address names belongs in a route parameter. A [`ModelKey`] inside a `#[url]` property stays as the server set it.
+
+### Pagination
+
+[`Paginators`] holds the pages that a component's lists are on, and `pagination` lets the page turn them. Here `Post` is a model of the application, with a `title`:
+
+```rust,no_run
+# use laravel::model::model;
+# #[model] pub struct Post { pub id: i64, pub title: String }
+use laravel::pagination::Paginator;
+use laravel_livewire::Paginators;
+use laravel_livewire::prelude::*;
+
+#[derive(Default, Component)]
+pub struct ShowPosts {
+    #[url]
+    pub paginators: Paginators,
+    pub search: String,
+}
+
+#[component(pagination)]
+impl ShowPosts {
+    #[computed]
+    async fn posts(&self) -> laravel::Result<Paginator<Post>> {
+        Post::query()
+            .filter(Post::title.contains(&self.search))
+            .order_by(Post::id)
+            .paginate(10)
+            .page(self.paginators.current("page"))
+            .await
+    }
+
+    fn updated_search(&mut self) {
+        self.paginators.reset_page("page");
+    }
+}
+```
+
+```html
+<div>
+    <input type="search" id="search" wire:model.live="search">
+    <ul>
+        {% for post in posts.data %}<li wire:key="post-{{ post.id }}">{{ post.title }}</li>{% endfor %}
+    </ul>
+    {{ livewire_links(posts) }}
+</div>
+```
+
+`livewire_links` renders a paginator's links as buttons that call `previousPage`, `nextPage` and `gotoPage`. With `pagination`, the page may call those, and `setPage` and `resetPage`, under these names whatever `rename_all` says, and they turn the property named `paginators`. Give the query its page with `.page(..)`, as above: a paginator that is left to find the page looks in the request's own query string, and an update has none.
+
+With `#[url]`, the page is in the address as `?page=2`, each turn is an entry of the browser's history, and a link to page 2 opens page 2.
+
+A component starts with one paginator, `page`. One with two lists names them, in `mount` or in its `Default`, and tells the links which one they turn:
+
+```rust
+use laravel_livewire::Paginators;
+
+let mut paginators = Paginators::named(["posts", "comments"]);
+paginators.set_page("comments", 3);
+
+assert_eq!(paginators.current("posts"), 1);
+assert_eq!(paginators.current("comments"), 3);
+```
+
+```html
+{{ livewire_links(comments, page_name="comments") }}
+```
+
+The page turns the pages of the paginators the component has, to whole numbers from 1, and can't add or drop one. Which rows a page number past the last one gets is the query's answer, usually none. `livewire_links(posts, view="pagination.links")` renders a view of your own, which gets `paginator` and `page_name`. The crate's views are `livewire::pagination`, and `livewire::simple-pagination` for the paginator of `simple_paginate`, which only knows whether another page follows. Cursor pagination has no page numbers, so these helpers don't turn it.
+
 ### Models
 
 A property, an action's parameter or a `mount` parameter can be a model. A model travels as its route key: the browser gets the key, never the record's fields, and every request reads the record again from the database. A record that is gone fails the request with a `404`, and the browser can't change a model property:
@@ -1039,7 +1427,10 @@ impl ProjectBudget {
     #[action]
     fn compare(&mut self, other: Project) -> laravel::Result<()> {
         // The page may send any project's key: compare only with projects of the same team.
-        let same_team = self.project.as_ref().is_some_and(|project| project.team_id == other.team_id);
+        let same_team = self
+            .project
+            .as_ref()
+            .is_some_and(|project| project.team_id == other.team_id);
         if !same_team {
             return Err(laravel::abort(404));
         }
@@ -1219,16 +1610,40 @@ pub async fn admins_only(request: Request, next: Next) -> laravel::Result<Respon
 }
 
 pub fn configure() -> ApplicationBuilder {
-    Application::configure()
-        .with_providers(|providers| {
-            providers.add(LivewireServiceProvider::new().persistent_middleware(admins_only));
-        })
+    Application::configure().with_providers(|providers| {
+        providers.add(LivewireServiceProvider::new().persistent_middleware(admins_only));
+    })
 }
 ```
 
 An update of a component on a route with `admins_only` then passes it again, with the page's method and path. The update runs the middleware given to the provider, not the copy on the route, so persistent middleware is a type without fields, such as a `#[middleware]` function or a unit struct: its copies can't differ. Given one with settings, such as `RequireRole("admin")`, the provider panics when the application starts. The middleware doesn't see the page's route parameters either, so what depends on a route's own settings or parameters belongs in `authorize`.
 
 A middleware has passed when it lets the request through and doesn't answer with an error on the way back. Otherwise its own answer, such as a redirect to the login page, goes back to the page.
+
+A package makes its own middleware persistent from its service provider, with `laravel_livewire::persistent_middleware`, whether the application adds that provider before Livewire's or after it:
+
+```rust,no_run
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+use laravel::http::{Next, Request, Response, middleware};
+
+#[middleware]
+pub async fn panel_access(request: Request, next: Next) -> laravel::Result<Response> {
+    let role = request.session()?.get::<String>("role");
+    laravel::abort_unless(role.as_deref() == Some("admin"), 403)?;
+    Ok(next.run(request).await)
+}
+
+pub struct PanelServiceProvider;
+
+impl ServiceProvider for PanelServiceProvider {
+    fn register(&self, app: &mut Registrar) {
+        laravel_livewire::persistent_middleware(app, panel_access);
+    }
+}
+```
+
+The function takes what the provider's method takes, a middleware type without fields, and panics for any other. It also panics when the application has no `LivewireServiceProvider`.
 
 ### Errors
 
@@ -1264,8 +1679,16 @@ impl ImportContacts {
 livewire.js updates the page by morphing the old HTML into the new, matching elements by `wire:key`, `wire:id` and `id`. Blade marks the start and end of every `@if` and `@foreach` for it; MiniJinja templates have no such marks. So:
 
 - give elements that come and go a `wire:key`, as the error messages above have. Otherwise a message that appears before a field can make the morph replace the field while someone types in it
+- or write Blade's marks yourself, which do the same job: `<!--[if BLOCK]><![endif]-->` before an `{% if %}` or a `{% for %}`, and `<!--[if ENDBLOCK]><![endif]-->` after it. livewire.js finds the two comments by their text. Put them outside the block, so that both are there when the block renders nothing
 - give form fields an `id`
 - give each element of a loop a `wire:key`, and each child component in a loop a `key`
+
+```html
+<!--[if BLOCK]><![endif]-->{% if error("name") %}
+    <span class="error">{{ error("name") }}</span>
+{% endif %}<!--[if ENDBLOCK]><![endif]-->
+<input type="text" id="name" wire:model.blur="name">
+```
 
 ### Security
 
@@ -1282,17 +1705,23 @@ The page sends a component's state back with every request, and anyone can chang
 - A redirect goes to a path or an `http` or `https` URL only. Components nest at most 64 levels deep, and one request mounts at most `LIVEWIRE_MAX_MOUNTS` of them.
 - A child component mounts with what its parent's state gives it, before its own `authorize` runs, and the page can change that state: keep `mount` free of side effects, and see [nested components](#nested-components). A child that its parent still renders can't be made to mount again with other parameters.
 - State from a deployment with another `APP_URL` or `APP_KEY`, such as staging, or from another release, is refused. State that names another host than the request's is refused too, but a client chooses its own `Host` header, so give each deployment its own `APP_URL` or key.
+- A component with [names for the browser](#names-for-the-browser) is reached under those names only. `authorize` can ask its `Attempt` by either name, so a check written with the Rust name holds.
+- What a [handler](#pages-that-a-handler-sets-up) gives a page with `param` never comes from the browser, and neither does a route's or a template's parameter: the query string can't replace them. Updates don't pass the handler again, so what they rely on belongs in `#[locked]` properties.
+- A [`#[url]` property](#the-query-string) takes its first value from the address, so that value is input. It is read into the property's type, from at most 8 kilobytes of query string, 256 pairs and 8 levels of brackets, and no `#[validate]` rule has seen it. With `#[locked]`, the visitor still chooses that first value. A model can't be a `#[url]` property, and a `ModelKey` inside one stays as it is.
+- The page turns the [pages](#pagination) of the paginators a component has, to whole numbers, and can't add a paginator.
+- A [download](#downloads) is whatever your action returns, so check that the user may have it, as for anything an action shows. Its size is limited, and its name and content type are made safe to hand to the browser.
+- [Effects of your own](#effects-of-your-own) can't take the names of Livewire's, so none replaces the HTML or a redirect. Their values go to the page.
 
 Component state can't keep a single-use rule on its own: the page can send the same state again, in another request, as often as it likes until it expires. A redeemed coupon or a one-time payment needs a record in the database that the action checks and changes in one step.
 
 | Status | When |
 | --- | --- |
-| `400` | The request or a component's state is malformed, a component comes twice, a value nests too deeply, an action's parameter doesn't fit its type, or a component redirects to a URL that isn't a path or an http(s) URL |
+| `400` | The request or a component's state is malformed, a component comes twice, a value nests too deeply, an action's parameter doesn't fit its type, the page turns to a page that isn't a number, or a component redirects to a URL that isn't a path or an http(s) URL |
 | `403` | `authorize` returned `false`, or a persistent middleware refused with it |
-| `404` | The page calls something that isn't an action, sends an event the component doesn't listen to, changes a property that doesn't exist, or sends state that names another host |
+| `404` | The page calls something that isn't an action, sends an event the component doesn't listen to, changes a property that doesn't exist, turns the pages of a paginator the component doesn't have, or sends state that names another host |
 | `413` | The request is larger than the limits allow, or reads more models than `LIVEWIRE_MAX_MODEL_LOOKUPS` |
 | `419` | The state was changed, expired, belongs to another session, release or deployment, names no component, or would mount a child that its parent still renders again with other parameters; the page changes a locked property or a model, or makes one; the page's route is gone; or the CSRF token is missing |
-| `500` | Components nest more than 64 levels deep, or the request mounts more than `LIVEWIRE_MAX_MOUNTS` of them |
+| `500` | Components nest more than 64 levels deep, the request mounts more than `LIVEWIRE_MAX_MOUNTS` of them, a download is larger than `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`, or an effect takes a name it can't have |
 
 ### The JavaScript
 
@@ -1305,6 +1734,8 @@ The crate ships livewire.js from Livewire's release [v3.8.13](https://github.com
 | `dist/LICENSE.md` | `e06b537e2f726f4011b882b3f2169acbd7ba54854edddb132af88f65d0d92e27` |
 
 `laravel_livewire::LIVEWIRE_JS_VERSION` is the release's version. livewire.js is Copyright © Caleb Porzio, under the MIT licence in `dist/LICENSE.md`.
+
+Much of Livewire is livewire.js's own work, and needs nothing from the server but its protocol. The crate's browser tests run these against it: `wire:model` with `.live`, `.blur`, `.debounce` and `.fill`, `wire:submit`, `wire:loading`, `wire:poll`, `wire:init`, `wire:navigate` with the back button, Alpine's `x-intersect`, and `$wire` with `$set`, `$toggle`, `$commit`, `$entangle`, `$dispatch` and `$parent`, also on paths deep inside a map, such as `$wire.$set('data.meta.tags.1', 'new')`.
 
 ## Testing your application
 
@@ -1322,7 +1753,11 @@ async fn the_counter_counts(app: Application) {
 
     counter.assert_set("count", 0).assert_see("0");
 
-    counter.call("increment", ()).await.assert_set("count", 1).assert_see("1");
+    counter
+        .call("increment", ())
+        .await
+        .assert_set("count", 1)
+        .assert_see("1");
 }
 ```
 
@@ -1330,14 +1765,14 @@ The test route that mounts components only exists while `APP_ENV` is `testing`, 
 
 | Method | What it does |
 | --- | --- |
-| `Livewire::test::<C>(&app)` | Mounts `C` once awaited. Before that, `.with("name", value)` passes a parameter, `.acting_as(&user)` logs a user in for every request, and `.with_request(\|request\| request.header("accept-language", "nl"))` changes every request, here to add a header |
+| `Livewire::test::<C>(&app)` | Mounts `C` once awaited. Before that, `.with("name", value)` passes a parameter, `.with_query("name", value)` puts one in the page's [query string](#the-query-string), `.acting_as(&user)` logs a user in for every request, and `.with_request(\|request\| request.header("accept-language", "nl"))` changes every request, here to add a header |
 | `set("path", value)` | Changes a property, or a path inside one, as `wire:model` does |
 | `toggle("path")` | Flips a `bool`, as `$toggle` does |
 | `call("action", params)` | Calls an action: `()` for no parameters, a value for one, a tuple or a list for more |
 | `dispatch("event", params)` | Sends an event to the component's listeners: a map of parameters by name, or `()` |
 | `refresh()` | Sends a request without changes, as `$refresh` does |
 | `get::<T>("path")` | A property's value, as an `Option<T>`: `None` when the path isn't there, or its value doesn't fit `T` |
-| `html()`, `id()`, `errors()`, `effects()`, `response()` | The component's HTML, ID and error bag, and the last response with its effects |
+| `html()`, `id()`, `errors()`, `effects()`, `response()` | The component's HTML, ID and error bag, and the last response with its effects, such as `effects()["download"]` |
 | `assert_set`, `assert_not_set`, `assert_count` | Check a property, or the length of a list |
 | `assert_see`, `assert_dont_see`, `assert_see_html`, `assert_dont_see_html` | Check the HTML, as text or as markup |
 | `assert_has_errors(&["field"])`, `assert_has_error_message`, `assert_has_no_errors(&[])` | Check the error bag. No fields means any field |
@@ -1364,8 +1799,12 @@ The test route that mounts components only exists while `APP_ENV` is `testing`, 
 | `render()` returning `view('livewire.counter')` | No `render` method, or one that returns a `View` |
 | `#[Layout('layouts.admin')]`, `#[Title('Orders')]` | `#[component(layout = "layouts.admin", title = "Orders")]`, or a `title` method |
 | `Route::get('/orders', ShowOrders::class)` | `route.get("/orders", laravel_livewire::page::<ShowOrders>)` |
+| A route's own action that renders the component with parameters and a layout | `Page::<ShowOrders>::new().param(..).layout(..).render(request)` |
+| Property and method names in camelCase | `#[livewire(rename_all = "camelCase")]` on the struct, `#[component(rename_all = "camelCase")]` on the `impl` |
 | `<livewire:counter :count="5" />`, `@livewire('counter', ['count' => 5])` | `{{ livewire("counter", count=5) }}` |
 | `wire:key` and `:key` on a child | `wire:key` on the element, `key=..` in `livewire()` |
+| `Livewire::mount('widget', ['kind' => 'sales'], 'widget-sales')` in HTML that PHP builds | `laravel_livewire::child("widget").key("widget-sales").param("kind", "sales").html()?` |
+| `Livewire::current()` | `laravel_livewire::current()` |
 | `@livewireStyles`, `@livewireScripts` | `{{ livewire_styles() }}`, `{{ livewire_scripts() }}` |
 | `#[Validate('required\|min:3')]` | `#[validate(required, min_length(3))]` |
 | `$this->validate()`, `$this->validateOnly('email')` | `self.validate().await?`, `self.validate_only("email").await?` |
@@ -1376,6 +1815,11 @@ The test route that mounts components only exists while `APP_ENV` is `testing`, 
 | `->to(Dashboard::class)`, `->self()` | `.to::<Dashboard>()`, `.to_self()` |
 | `#[On('saved')]` | `#[on("saved")]` |
 | `$this->js('..')` | `self.js("..")` |
+| `#[Url]`, `#[Url(as: 'q', history: true, keep: true, except: '')]` | `#[url]`, `#[url(as = "q", history, keep, except = "")]` |
+| `use WithPagination;`, `{{ $posts->links() }}` | A `paginators: Paginators` property, `#[component(pagination)]` and `{{ livewire_links(posts) }}` |
+| `return response()->download(..)`, `response()->streamDownload(..)` | An action that returns a `Download`, or `self.download(..)?` |
+| `wire:poll`, `wire:init`, `wire:model.fill`, `$wire.$entangle(..)` | The same: they are livewire.js's own |
+| `@if` and `@foreach` in a component's Blade view | `{% if %}` and `{% for %}` with `<!--[if BLOCK]><![endif]-->` and `<!--[if ENDBLOCK]><![endif]-->` around them, or with [keys](#keys-in-templates) |
 | `$this->redirect('/posts')`, `navigate: true` | `self.redirect("/posts")`, `self.redirect_navigate("/posts")` |
 | `session()->flash('status', '..')` | `self.flash("status", "..")` |
 | Models as properties | The same, by route key |
@@ -1384,10 +1828,11 @@ The test route that mounts components only exists while `APP_ENV` is `testing`, 
 | `Livewire::test(Counter::class)` | `Livewire::test::<Counter>(&app).await` |
 | `->set()`, `->call()`, `->assertSet()`, `->assertSee()`, `->assertHasErrors()`, `->assertDispatched()`, `->assertRedirect()` | `.set()`, `.call()`, `.assert_set()`, `.assert_see()`, `.assert_has_errors()`, `.assert_dispatched()`, `.assert_redirect()` |
 | `Livewire::actingAs($user)` | `.acting_as(&user)` before awaiting `Livewire::test` |
+| `Livewire::withQueryParams(['search' => 'shoes'])` | `.with_query("search", "shoes")` before awaiting `Livewire::test` |
 | `php artisan make:livewire` | `laravel make:livewire` |
 | `config/livewire.php` | `LivewireConfig`, from the `LIVEWIRE_*` variables |
 | `Livewire::setUpdateRoute(..)` | `LIVEWIRE_UPDATE_URI`, and `update_middleware` on the provider |
-| `Livewire::addPersistentMiddleware([..])` | `persistent_middleware(..)` on the provider |
+| `Livewire::addPersistentMiddleware([..])` | `persistent_middleware(..)` on the provider, or `laravel_livewire::persistent_middleware(app, ..)` in a package's provider |
 | `$this->authorize('update', $post)` in an action | The `authorize` hook, or the same check in the action |
 
 Some things work differently:
@@ -1401,8 +1846,11 @@ Some things work differently:
 - `authorize` runs before `boot` and `hydrate` on a request from the page. Persistent middleware is a type without fields, and runs without the page's route parameters, where PHP runs the route's own middleware with its parameters.
 - A model inside another type needs `ModelKey`, where PHP keeps any model by its key. A type that holds a model as it is doesn't compile.
 - Within one request, a model that several properties or arguments name is read once, until a component's own code runs.
+- A `#[url]` value that doesn't fit its property is left out, where PHP sets what it got. A list is taken from the query string whole, where PHP lays it over the default item by item.
+- The page can't make a paginator by naming one, where PHP's `setPage` makes any it is given. A query needs `.page(self.paginators.current("page"))`, since an update's own address has no `?page=`.
+- A download is held in memory and has a size limit. There is no streamed download.
 
-Not carried over yet: file uploads, pagination, `#[Url]`, lazy components, `wire:poll`, streaming, `#[Reactive]` and `#[Modelable]`, `Form` classes beyond structs with rules, and Blade's `@script`, `@assets` and `@persist`.
+Not carried over yet: file uploads, lazy components, streaming, `#[Reactive]` and `#[Modelable]`, `Form` classes beyond structs with rules, and Blade's `@script`, `@assets` and `@persist`.
 
 ## Development
 
@@ -1432,3 +1880,8 @@ MIT. See [LICENSE.md](LICENSE.md). livewire.js, in `dist/`, is Livewire's, under
 [`Wireable`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/trait.Wireable.html
 [`Dispatch`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Dispatch.html
 [`ErrorBag`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ErrorBag.html
+[`Page`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Page.html
+[`Download`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Download.html
+[`Current`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Current.html
+[`child`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/fn.child.html
+[`Paginators`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Paginators.html

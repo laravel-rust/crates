@@ -1,0 +1,19 @@
+<nav role="navigation" aria-label="Pagination" class="livewire-pagination">
+    <!--[if BLOCK]><![endif]-->{% if paginator.last_page > 1 %}
+    <ul>
+        <!--[if BLOCK]><![endif]-->{% for link in paginator.links %}
+        <li wire:key="paginator-{{ page_name }}-link-{{ loop.index }}"{% if link.active %} class="active" aria-current="page"{% endif %}>
+            {% if loop.first %}
+            <button type="button" rel="prev" wire:click="previousPage('{{ page_name }}')" wire:loading.attr="disabled"{% if not link.page %} disabled{% endif %}>Previous</button>
+            {% elif loop.last %}
+            <button type="button" rel="next" wire:click="nextPage('{{ page_name }}')" wire:loading.attr="disabled"{% if not link.page %} disabled{% endif %}>Next</button>
+            {% elif link.page %}
+            <button type="button" wire:click="gotoPage({{ link.page }}, '{{ page_name }}')" wire:loading.attr="disabled"{% if link.active %} disabled{% endif %}>{{ link.page }}</button>
+            {% else %}
+            <span aria-hidden="true">&hellip;</span>
+            {% endif %}
+        </li>
+        {% endfor %}<!--[if ENDBLOCK]><![endif]-->
+    </ul>
+    {% endif %}<!--[if ENDBLOCK]><![endif]-->
+</nav>

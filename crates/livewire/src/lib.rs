@@ -16,6 +16,7 @@ mod lifecycle;
 mod middleware;
 mod model_key;
 mod page;
+mod pagination;
 mod persistent;
 mod provider;
 mod registry;
@@ -28,8 +29,8 @@ use std::pin::Pin;
 
 pub use crate::assets::{LIVEWIRE_JS_VERSION, scripts, styles};
 pub use crate::component::{
-    Args, Attempt, Component, ComponentInfo, Dispatch, Hook, HookOutcome, InputError, InvalidValue,
-    Properties, PropertyInfo,
+    Args, Attempt, Component, ComponentInfo, Current, Dispatch, Download, Hook, HookOutcome,
+    InputError, InvalidValue, Properties, PropertyInfo, UrlBinding, UrlProperty, current,
 };
 pub use crate::config::LivewireConfig;
 pub use crate::endpoint::update;
@@ -37,7 +38,9 @@ pub use crate::errors::ErrorBag;
 pub use crate::kind::WireModel;
 pub use crate::middleware::HandleComponents;
 pub use crate::model_key::ModelKey;
-pub use crate::page::page;
+pub use crate::page::{Child, Page, child, page};
+pub use crate::pagination::Paginators;
+pub use crate::persistent::persistent_middleware;
 pub use crate::provider::LivewireServiceProvider;
 pub use crate::registry::Registration;
 pub use crate::testing::{Livewire, PendingTest, Testable};
@@ -65,10 +68,12 @@ pub mod __private {
 
     pub use crate::BoxFuture;
     pub use crate::kind::{
-        AModelIsNeverWireable, Kind, ModelCheckModel, ModelCheckPlain, ModelKind, ModelListKind,
-        ModelProbe, NotAModel, OptionalModelKind, PlainKind, TravelsAsJson, TravelsByKey,
-        TravelsModel, TravelsPlain,
+        AModelHasNoPlaceInAQueryString, AModelIsNeverWireable, AdmitsPaginators, AdmitsPlain, Kind,
+        ModelCheckModel, ModelCheckPlain, ModelKind, ModelListKind, ModelProbe, NotAModel,
+        OptionalModelKind, PlainKind, TravelsAsJson, TravelsByKey, TravelsModel, TravelsPlain,
+        UrlModel, UrlPaginators, UrlPlain, bound_to_url,
     };
+    pub use crate::pagination::paginate;
     pub use crate::registry::{Registration, component_name};
     pub use crate::wireable::{Sealed, wireable};
 
@@ -127,13 +132,40 @@ pub mod __private {
             })
     }
 
+    /// What an action may return: a value for the browser's JavaScript, or a file for the
+    /// browser to save.
+    pub trait Returned {
+        /// The value the browser's call resolves to.
+        ///
+        /// # Errors
+        ///
+        /// Fails when the value can't be serialized, or the file is too large to send.
+        fn into_returned(self) -> laravel::Result<Value>;
+    }
+
+    impl<T: Serialize> Returned for T {
+        fn into_returned(self) -> laravel::Result<Value> {
+            Ok(serde_json::to_value(self)?)
+        }
+    }
+
+    impl Returned for crate::Download {
+        fn into_returned(self) -> laravel::Result<Value> {
+            match Frame::current() {
+                Some(frame) => crate::component::set_download(&frame, self)?,
+                None => drop(self),
+            }
+            Ok(Value::Null)
+        }
+    }
+
     /// What an action returned, for the browser.
     ///
     /// # Errors
     ///
-    /// Fails when the value can't be serialized.
-    pub fn returned<T: Serialize>(value: T) -> laravel::Result<Value> {
-        Ok(serde_json::to_value(value)?)
+    /// Fails when the value can't be serialized, or a file is too large to send.
+    pub fn returned<T: Returned>(value: T) -> laravel::Result<Value> {
+        value.into_returned()
     }
 
     /// A computed property's value, for the template.

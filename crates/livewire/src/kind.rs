@@ -15,10 +15,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::BoxFuture;
-use crate::component::{Args, InputError, InvalidValue};
+use crate::component::{Args, InputError, InvalidValue, UrlBinding, UrlProperty};
 use crate::config::LivewireConfig;
 use crate::errors::refused;
 use crate::frame::{Frame, Scope};
+use crate::pagination::Paginators;
 use crate::value::{self, from_value};
 use crate::wireable::Wireable;
 
@@ -122,32 +123,40 @@ pub(crate) async fn find_now_or_404<T: RouteModel>(key: Value) -> laravel::Resul
         .ok_or_else(|| laravel::abort(404))
 }
 
-/// The page request, when `value` is what its route has as the parameter `name` while a
-/// full-page component mounts: such a model is found through the route's binding, which keeps
-/// scoped bindings and custom keys such as `{post:slug}`.
-fn route_binding(name: &str, value: &Value) -> Option<std::sync::Arc<laravel::http::Request>> {
+/// The page request and its route's name for the parameter, when `value` is what the route has
+/// for `name` while a full-page component mounts: such a model is found through the route's
+/// binding, which keeps scoped bindings and custom keys such as `{post:slug}`. A route may name
+/// a property as Rust does, where the browser has another name for it.
+fn route_binding(name: &str, value: &Value) -> Option<RouteBinding> {
     let frame = Frame::current()?;
-    let bound = frame
+    let fields = crate::registry::Registry::get()
+        .find(frame.name)
+        .map_or(&[][..], crate::registry::Registration::fields);
+    let param = frame
         .state()
         .route_params
         .iter()
-        .any(|(param, raw)| param == name && value.as_str() == Some(raw.as_str()));
-    if !bound {
-        return None;
-    }
-    Scope::current()?.request()
+        .find(|(param, raw)| {
+            (param == name || crate::component::wire_name(fields, param) == name)
+                && value.as_str() == Some(raw.as_str())
+        })
+        .map(|(param, _)| param.clone())?;
+    Some((Scope::current()?.request()?, param))
 }
+
+/// The page request, and the name its route has for a parameter.
+type RouteBinding = (std::sync::Arc<laravel::http::Request>, String);
 
 /// The model `value` names: through the route's binding for a full page's route parameter, or
 /// else by its key.
 async fn find_named<T: RouteModel>(
     value: Value,
     name: String,
-    route: Option<std::sync::Arc<laravel::http::Request>>,
+    route: Option<RouteBinding>,
 ) -> laravel::Result<T> {
-    if let Some(request) = route {
+    if let Some((request, param)) = route {
         count_lookup(Scope::current().as_ref())?;
-        return request.model::<T>(&name).await;
+        return request.model::<T>(&param).await;
     }
     find_or_404::<T>(key_of(value, &name)?).await
 }
@@ -614,6 +623,105 @@ impl<T: WireModel> TravelsModel for &Kind<T> {}
 impl<T: WireModel> TravelsModel for &&Kind<Option<T>> {}
 
 impl<T: WireModel> TravelsModel for &&&Kind<Vec<T>> {}
+
+/// What the query string holds of a `#[url]` property: the property itself.
+pub trait UrlPlain<T> {
+    /// Adds the property's own binding.
+    fn url_bindings(&self, _value: &T, property: &UrlProperty, bindings: &mut Vec<UrlBinding>) {
+        bindings.push(UrlBinding::of(property));
+    }
+}
+
+impl<T> UrlPlain<T> for Kind<T> {}
+
+/// What the query string holds of a `#[url]` [`Paginators`]: each paginator's page, under the
+/// paginator's name, with an entry in the browser's history for each change unless the
+/// attribute says `history = false`.
+pub trait UrlPaginators {
+    /// Adds one binding for each paginator.
+    fn url_bindings(
+        &self,
+        value: &Paginators,
+        property: &UrlProperty,
+        bindings: &mut Vec<UrlBinding>,
+    ) {
+        for name in value.names() {
+            bindings.push(
+                UrlBinding::new(format!("{}.{name}", property.name), name)
+                    .history(property.history.unwrap_or(true))
+                    .keep(property.keep),
+            );
+        }
+    }
+}
+
+impl UrlPaginators for &Kind<Paginators> {}
+
+/// What `#[url]` on a model, an optional model or a list of models comes to: a type that doesn't
+/// fit where the derive puts it, so the component doesn't compile. A query string holds values.
+/// A record that the page names belongs in a route's parameter, which the route binds.
+#[derive(Debug)]
+pub struct AModelHasNoPlaceInAQueryString;
+
+/// `#[url]` on a property that holds models.
+pub trait UrlModel<T> {
+    /// Adds nothing, and returns what the derive can't take.
+    fn url_bindings(
+        &self,
+        _value: &T,
+        _property: &UrlProperty,
+        _bindings: &mut Vec<UrlBinding>,
+    ) -> AModelHasNoPlaceInAQueryString {
+        AModelHasNoPlaceInAQueryString
+    }
+}
+
+impl<T: WireModel> UrlModel<T> for &Kind<T> {}
+
+impl<T: WireModel> UrlModel<Option<T>> for &&Kind<Option<T>> {}
+
+impl<T: WireModel> UrlModel<Vec<T>> for &&&Kind<Vec<T>> {}
+
+/// Takes what a `#[url]` property's kind returned for its bindings: nothing, unless the property
+/// holds models.
+pub const fn bound_to_url((): ()) {}
+
+/// What a property takes from outside, beyond what its type reads: anything that fits.
+pub trait AdmitsPlain<T> {
+    /// Whether `next` may take the place of `current`.
+    ///
+    /// # Errors
+    ///
+    /// Never fails.
+    fn admit(&self, _current: &T, _next: &T) -> Result<(), InputError> {
+        Ok(())
+    }
+}
+
+impl<T> AdmitsPlain<T> for Kind<T> {}
+
+/// What a [`Paginators`] takes from outside: other pages for the paginators it has. The names
+/// are the component's own, so neither the page nor a query string adds or drops one.
+pub trait AdmitsPaginators {
+    /// Whether `next` may take the place of `current`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `next` names other paginators than `current`.
+    fn admit(&self, current: &Paginators, next: &Paginators) -> Result<(), InputError> {
+        if current.names().eq(next.names()) {
+            Ok(())
+        } else {
+            Err(InputError::Invalid(InvalidValue::new(
+                <value::LenientError as serde::de::Error>::custom(
+                    "the component has other paginators",
+                ),
+            )))
+        }
+    }
+}
+
+impl AdmitsPaginators for &Kind<Paginators> {}
 
 /// How a model, an optional model and a list of models travel: by route key, whatever the model
 /// holds.

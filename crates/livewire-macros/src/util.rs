@@ -16,6 +16,100 @@ pub(crate) fn name_of(ident: &syn::Ident) -> String {
     name.strip_prefix("r#").map_or(name.clone(), str::to_owned)
 }
 
+/// How the names of a component's properties, or of its methods, are spelled for the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenameAll {
+    /// As written in Rust.
+    None,
+    /// `table_search` as `tableSearch`, as Livewire's own JavaScript and PHP spell names.
+    Camel,
+}
+
+impl RenameAll {
+    /// Reads the value of `rename_all = ".."`.
+    pub(crate) fn parse(value: &syn::LitStr) -> syn::Result<Self> {
+        match value.value().as_str() {
+            "camelCase" => Ok(Self::Camel),
+            "snake_case" => Ok(Self::None),
+            _ => Err(syn::Error::new_spanned(
+                value,
+                "`rename_all` takes \"camelCase\" or \"snake_case\"",
+            )),
+        }
+    }
+
+    /// The name the browser knows `name` by.
+    pub(crate) fn apply(self, name: &str) -> String {
+        match self {
+            Self::None => name.to_owned(),
+            Self::Camel => camel(name),
+        }
+    }
+}
+
+/// `table_search` as `tableSearch`.
+pub(crate) fn camel(name: &str) -> String {
+    let mut camel = String::with_capacity(name.len());
+    let mut upper = false;
+    for character in name.chars() {
+        if character == '_' {
+            upper = !camel.is_empty();
+        } else if upper {
+            camel.extend(character.to_uppercase());
+            upper = false;
+        } else {
+            camel.push(character);
+        }
+    }
+    camel
+}
+
+/// Checks a name given with `name = ".."`: a JavaScript identifier of letters, digits and `_`,
+/// which doesn't start with `__`, as Livewire's own calls do. A dot would make it a path.
+pub(crate) fn check_wire_name(name: &syn::LitStr) -> syn::Result<String> {
+    let value = name.value();
+    let mut characters = value.chars();
+    let starts = characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_');
+    if !starts
+        || !characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+        || value.starts_with("__")
+    {
+        return Err(syn::Error::new_spanned(
+            name,
+            "a name is made of letters, digits and `_`, starts with a letter or one `_`, and has no dots",
+        ));
+    }
+    Ok(value)
+}
+
+/// `text` as a JSON string.
+pub(crate) fn json_string(text: &str) -> String {
+    let mut json = String::with_capacity(text.len() + 2);
+    json.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => json.push_str("\\\""),
+            '\\' => json.push_str("\\\\"),
+            '\n' => json.push_str("\\n"),
+            '\r' => json.push_str("\\r"),
+            '\t' => json.push_str("\\t"),
+            control if u32::from(control) < 0x20 => {
+                json.push_str(&format!("\\u{:04x}", u32::from(control)));
+            }
+            other => json.push(other),
+        }
+    }
+    json.push('"');
+    json
+}
+
+/// The words of a Rust name, for a validation message: `table_search` as `table search`.
+pub(crate) fn words(name: &str) -> String {
+    name.replace('_', " ").trim().to_owned()
+}
+
 /// Whether a field has `#[wireable(unchecked)]`: its type holds no model, though it isn't
 /// `Wireable`, such as a type from another crate.
 pub(crate) fn unchecked(attrs: &[syn::Attribute]) -> syn::Result<bool> {
@@ -209,6 +303,44 @@ pub(crate) fn returns_value(sig: &Signature) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_spelled_for_the_browser() {
+        assert_eq!(camel("table_search"), "tableSearch");
+        assert_eq!(camel("is_table_loaded"), "isTableLoaded");
+        assert_eq!(camel("page_2"), "page2");
+        assert_eq!(camel("search"), "search");
+        assert_eq!(camel("_private_ish"), "privateIsh");
+        assert_eq!(camel("trailing_"), "trailing");
+        assert_eq!(RenameAll::None.apply("table_search"), "table_search");
+        let good: syn::LitStr = syn::parse_quote!("mountAction");
+        assert_eq!(check_wire_name(&good).unwrap(), "mountAction");
+        for bad in [
+            "",
+            "form.email",
+            "__dispatch",
+            "$refresh",
+            "9lives",
+            "a-b",
+            "with space",
+        ] {
+            let name = syn::LitStr::new(bad, proc_macro2::Span::call_site());
+            assert!(check_wire_name(&name).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn text_is_written_as_json() {
+        assert_eq!(json_string("all"), "\"all\"");
+        assert_eq!(json_string(""), "\"\"");
+        assert_eq!(json_string("a\"b\\c"), "\"a\\\"b\\\\c\"");
+        assert_eq!(
+            json_string("line\nbreak\ttab\r"),
+            "\"line\\nbreak\\ttab\\r\""
+        );
+        assert_eq!(json_string("nul\0bell\u{7}"), "\"nul\\u0000bell\\u0007\"");
+        assert_eq!(json_string("caf\u{e9} '"), "\"caf\u{e9} '\"");
+    }
 
     #[test]
     fn request_parameters_are_recognized() {

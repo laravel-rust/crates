@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{{ title }}</title></head>
+<body>
+    <nav>
+        <a href="/b2/admin/posts" wire:navigate dusk="to-posts">Posts</a>
+        <a href="/b2/admin/users" wire:navigate dusk="to-users">Users</a>
+        <span dusk="section">{{ section }}</span>
+    </nav>
+    {{ slot }}
+</body>
+</html>

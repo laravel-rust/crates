@@ -65,6 +65,8 @@ struct ScopeState {
     seen: HashSet<String>,
     /// The pages whose persistent middleware this request already passed.
     passed: HashSet<String>,
+    /// The page's query string, once it was asked for.
+    query: Option<Map<String, Value>>,
     /// How many components this request mounted.
     mounted: usize,
     /// How many models this request read by their keys, for properties and arguments.
@@ -149,6 +151,28 @@ impl Scope {
 
     pub(crate) fn session(&self) -> Option<Session> {
         self.session.get().cloned().flatten()
+    }
+
+    /// The query string of the page the request is about, as a tree of text: the request's own
+    /// when it renders a page, and the one of the page that sent it, from its `Referer`, when it
+    /// is an update. That is where `#[url]` properties take their first values from.
+    pub(crate) fn query(&self) -> Map<String, Value> {
+        if let Some(query) = &lock(&self.state).query {
+            return query.clone();
+        }
+        let query = self.request().map_or_else(Map::new, |request| {
+            let text = if self.update {
+                request
+                    .header("referer")
+                    .and_then(|referer| referer.split_once('?'))
+                    .map(|(_, query)| query.split('#').next().unwrap_or(query).to_owned())
+            } else {
+                request.uri().query().map(str::to_owned)
+            };
+            crate::value::from_query(text.as_deref().unwrap_or_default())
+        });
+        lock(&self.state).query = Some(query.clone());
+        query
     }
 
     /// Starts collecting the children that templates ask for.
@@ -343,7 +367,14 @@ pub(crate) struct FrameState {
     /// A URL the component tried to redirect to that isn't a path or an http(s) URL.
     pub refused_redirect: Option<String>,
     pub skip_render: bool,
+    /// Whether the component is rendering: from its `rendering` hook until its view is done,
+    /// which is when its own code may place children.
+    pub rendering: bool,
     pub js: Vec<String>,
+    /// Effects of the application's own, by name.
+    pub effects: indexmap::IndexMap<String, Value>,
+    /// A file an action returned for the browser to save.
+    pub download: Option<crate::component::Download>,
     pub computed: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
     /// The route parameters a full-page component mounts with, by name, as the route has them:
     /// models among them are found through the route's binding.

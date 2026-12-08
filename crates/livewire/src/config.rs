@@ -75,6 +75,10 @@ pub struct LivewireConfig {
     /// `LIVEWIRE_MAX_MOUNTS`.
     pub max_mounts: usize,
 
+    /// The largest file an action may return for the browser to save, in kilobytes.
+    /// `LIVEWIRE_MAX_DOWNLOAD_KILOBYTES`.
+    pub max_download_kilobytes: usize,
+
     /// How many minutes a snapshot stays usable after the server made it, or `None` for the
     /// session's lifetime, `SESSION_LIFETIME`. Every response makes a new one, so only pages left
     /// alone for longer expire. `LIVEWIRE_SNAPSHOT_LIFETIME`.
@@ -99,6 +103,7 @@ impl Default for LivewireConfig {
             max_models: 100,
             max_model_lookups: 1000,
             max_mounts: 1000,
+            max_download_kilobytes: 10 * 1024,
             snapshot_lifetime_minutes: None,
         }
     }
@@ -156,6 +161,10 @@ impl LivewireConfig {
             max_models: number("LIVEWIRE_MAX_MODELS", defaults.max_models),
             max_model_lookups: number("LIVEWIRE_MAX_MODEL_LOOKUPS", defaults.max_model_lookups),
             max_mounts: number("LIVEWIRE_MAX_MOUNTS", defaults.max_mounts),
+            max_download_kilobytes: number(
+                "LIVEWIRE_MAX_DOWNLOAD_KILOBYTES",
+                defaults.max_download_kilobytes,
+            ),
             snapshot_lifetime_minutes: env
                 .get::<u64>("LIVEWIRE_SNAPSHOT_LIFETIME")
                 .filter(|minutes| *minutes > 0),

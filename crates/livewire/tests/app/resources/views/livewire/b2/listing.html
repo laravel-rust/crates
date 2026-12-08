@@ -1,0 +1,6 @@
+<div>
+    <ul dusk="rows">
+        {% for row in rows.data %}<li wire:key="row-{{ row }}">Row {{ row }}</li>{% endfor %}
+    </ul>
+    {{ livewire_links(rows) }}
+</div>

@@ -1,0 +1,5 @@
+<div>
+    <p dusk="seen" style="position: fixed; top: 0; left: 0">Seen: {{ seen }}</p>
+    <div style="height: 4000px"></div>
+    <div x-intersect.once="$wire.reveal()" dusk="sentinel">The end of the list</div>
+</div>

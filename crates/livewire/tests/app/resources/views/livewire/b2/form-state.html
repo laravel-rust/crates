@@ -1,0 +1,13 @@
+<div>
+    <div x-data="{ title: $wire.$entangle('data.title'), slug: $wire.$entangle('data.meta.seo.slug', true) }">
+        <input type="text" x-model="title" dusk="title">
+        <input type="text" x-model="slug" dusk="slug">
+        <span dusk="alpine-title" x-text="title"></span>
+    </div>
+    <button type="button" x-on:click="$wire.$commit()" dusk="commit">Commit</button>
+    <button type="button" x-on:click="$wire.$set('data.meta.tags.1', 'z')" dusk="set-tag">Set a tag</button>
+    <button type="button" x-on:click="$wire.$set('data.extra.deep.key', 5)" dusk="set-new">Set a new key</button>
+    <button type="button" x-on:click="$wire.$set('data.title', 'Deferred', false)" dusk="set-deferred">Set later</button>
+    <p dusk="server">{{ data.title }}|{{ data.meta.seo.slug }}|{{ data.meta.tags|join(",") }}|{{ data.extra.deep.key if data.extra else "none" }}</p>
+    <p dusk="last">Last: {{ last }}</p>
+</div>

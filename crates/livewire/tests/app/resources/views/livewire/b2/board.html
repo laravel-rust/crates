@@ -1,0 +1,6 @@
+<div>
+    <button type="button" wire:click="refresh" dusk="refresh">Refresh</button>
+    <button type="button" wire:click="add('orders')" dusk="add">Add a widget</button>
+    <p dusk="refreshed">Refreshed: {{ refreshed }}</p>
+    <div dusk="widgets">{{ widgets|safe }}</div>
+</div>

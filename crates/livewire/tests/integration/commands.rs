@@ -4,22 +4,80 @@ use std::path::PathBuf;
 
 use laravel::Application;
 use laravel::testing::prelude::*;
-use laravel_livewire::LivewireServiceProvider;
+use laravel_livewire::{LivewireConfig, LivewireServiceProvider};
 
 /// An application in a directory of its own, with a crate root to declare modules in.
 fn fresh(name: &str) -> (Application, PathBuf) {
+    fresh_with(name, None)
+}
+
+/// The same, with components' views under `prefix`.
+fn fresh_with(name: &str, prefix: Option<&str>) -> (Application, PathBuf) {
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("livewire-make-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("src")).unwrap();
     std::fs::write(base.join("src/lib.rs"), "pub mod models;\n").unwrap();
+    let prefix = prefix.map(str::to_owned);
     let app = Application::configure()
         .for_testing(&base)
         .with_providers(|providers| {
             providers.add(LivewireServiceProvider::new());
         })
+        // In code, as an application sets an empty prefix: `.env` can't hold one.
+        .with_config(move |config, _| {
+            if let Some(prefix) = &prefix {
+                config
+                    .section_mut::<LivewireConfig>()
+                    .view_prefix
+                    .clone_from(prefix);
+            }
+        })
         .create();
     (app, base)
+}
+
+#[laravel::test]
+async fn make_livewire_puts_the_view_where_components_look_for_it() {
+    // Under the application's own prefix, as a component without a `render` method finds it...
+    let (app, base) = fresh_with("prefix", Some("components.live"));
+    app.command("make:livewire posts.create-post")
+        .await
+        .assert_successful()
+        .assert_error_output_contains(
+            "Created resources/views/components/live/posts/create-post.html",
+        );
+    let source = std::fs::read_to_string(base.join("src/livewire/posts/create_post.rs")).unwrap();
+    assert!(source.contains("view(\"components.live.posts.create-post\", ())"));
+    assert!(
+        base.join("resources/views/components/live/posts/create-post.html")
+            .exists()
+    );
+    assert!(!base.join("resources/views/livewire").exists());
+    // ...where a second run finds it, and leaves it.
+    app.command("make:livewire posts.create-post")
+        .await
+        .assert_failed();
+    let _ = std::fs::remove_dir_all(&base);
+
+    // Without a prefix, views are in `resources/views` itself.
+    let (app, base) = fresh_with("no-prefix", Some(""));
+    app.command("make:livewire counter")
+        .await
+        .assert_successful();
+    let source = std::fs::read_to_string(base.join("src/livewire/counter.rs")).unwrap();
+    assert!(source.contains("view(\"counter\", ())"));
+    assert!(base.join("resources/views/counter.html").exists());
+    let _ = std::fs::remove_dir_all(&base);
+
+    // A prefix that names a package's views is nowhere the command can write.
+    let (app, base) = fresh_with("namespace", Some("admin::livewire"));
+    app.command("make:livewire counter")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("LIVEWIRE_VIEW_PREFIX");
+    assert!(!base.join("src/livewire").exists());
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[laravel::test]

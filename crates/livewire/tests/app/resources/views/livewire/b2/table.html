@@ -1,0 +1,9 @@
+<div>
+    <input type="search" id="tableSearch" wire:model.live="tableSearch" dusk="search">
+    <p dusk="state">{{ tableSearch }}|{{ selectedTableRecords|join(",") }}|{{ "loaded" if isTableLoaded else "waiting" }}|{{ totalRows }}</p>
+    <button type="button" wire:click="mountAction('delete')" dusk="mount">Mount</button>
+    <button type="button" wire:click="forceRender" dusk="force">Render</button>
+    <button type="button" wire:click="$dispatch('record-saved', { recordKey: '8' })" dusk="dispatch">Dispatch</button>
+    <p dusk="renders">Renders: {{ renders }}</p>
+    {% if error("tableSearch") %}<p dusk="error" wire:key="error">{{ error("tableSearch") }}</p>{% endif %}
+</div>

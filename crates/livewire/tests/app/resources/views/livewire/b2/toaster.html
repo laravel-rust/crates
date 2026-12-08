@@ -1,0 +1,16 @@
+<div>
+    <script>
+        document.addEventListener('livewire:init', () => {
+            Livewire.hook('commit', ({ succeed }) => {
+                succeed(({ effects }) => {
+                    if (effects.partials) window.partials = effects.partials
+                })
+            })
+        })
+    </script>
+    <div x-data="{ message: '' }" x-on:toast.window="message = $event.detail.message">
+        <span dusk="toast" x-text="message"></span>
+    </div>
+    <button type="button" wire:click="save" dusk="save">Save</button>
+    <p dusk="saves">Saves: {{ saves }}</p>
+</div>

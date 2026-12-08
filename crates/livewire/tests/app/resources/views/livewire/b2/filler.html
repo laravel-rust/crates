@@ -1,0 +1,10 @@
+<div>
+    <input type="text" wire:model.fill="name" value="From the page" dusk="name">
+    <select wire:model.fill="plan" dusk="plan">
+        <option value="free">Free</option>
+        <option value="pro" selected>Pro</option>
+    </select>
+    <input type="text" wire:model.fill="kept" value="Not this" dusk="kept">
+    <button type="button" wire:click="save" dusk="save">Save</button>
+    <p dusk="saved">Saved: {{ saved }}</p>
+</div>

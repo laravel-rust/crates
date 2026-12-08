@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html>
+<head><title>{{ title }}</title></head>
+<body>
+    <aside>{{ sidebar|safe }}</aside>
+    <header>{{ livewire("p2.widget", kind="header") }}</header>
+    {{ slot }}
+</body>
+</html>
