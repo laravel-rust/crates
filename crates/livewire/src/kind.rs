@@ -210,9 +210,14 @@ impl std::fmt::Display for UnsavedModel {
 impl std::error::Error for UnsavedModel {}
 
 /// Whether a model's route key says that it isn't in the database: Laravel Rust models have no
-/// `exists`, so an empty key, or one of zeros, such as `0` or the nil UUID, stands for it.
+/// `exists`, so the key a new record has stands for it. That is an empty key, `0` for a number,
+/// the nil UUID or the nil ULID, as they are written. A key of another column, such as a branch
+/// code `000` or a slug `-`, names a record like any other.
 fn is_unsaved_key(key: &str) -> bool {
-    key.bytes().all(|byte| byte == b'0' || byte == b'-')
+    matches!(
+        key,
+        "" | "0" | "00000000-0000-0000-0000-000000000000" | "00000000000000000000000000"
+    )
 }
 
 fn unsaved<T: RouteModel>(index: Option<usize>) -> laravel::Error {
@@ -870,15 +875,27 @@ mod tests {
 
     #[test]
     fn a_key_of_nothing_or_zeros_is_a_model_that_isnt_saved() {
-        for key in ["", "0", "00000000-0000-0000-0000-000000000000"] {
+        for key in [
+            "",
+            "0",
+            "00000000-0000-0000-0000-000000000000",
+            "00000000000000000000000000",
+        ] {
             assert!(is_unsaved_key(key), "{key:?}");
         }
+        // A number is written `0` and nothing else; text keys of other columns are records.
         for key in [
             "1",
             "10",
             "01",
             "abc",
             "00000000-0000-0000-0000-000000000001",
+            "00",
+            "000",
+            "-",
+            "--",
+            "0-0",
+            "-0",
         ] {
             assert!(!is_unsaved_key(key), "{key:?}");
         }
