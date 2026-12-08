@@ -18,6 +18,7 @@
     clippy::wrong_self_convention
 )]
 
+mod auto_injected_assets;
 mod computed;
 mod events;
 mod file_downloads;
