@@ -189,7 +189,7 @@ pub(crate) fn mount<'a>(
         let frame = Frame::new(
             laravel::str::random(20),
             registration.name(),
-            ErrorBag::new(),
+            session_errors(scope),
         );
         frame.state().route_params = mounting.route_params.clone();
         frame
@@ -203,6 +203,19 @@ pub(crate) fn mount<'a>(
             ))
             .await
     })
+}
+
+/// The errors that a form elsewhere left in the session, for its default form, as a redirect
+/// back after failed validation flashes them: a component starts with them when it mounts, as
+/// Livewire's does, so its view shows them like the page's other views.
+fn session_errors(scope: &Scope) -> ErrorBag {
+    scope
+        .session()
+        .and_then(|session| session.get::<Value>("errors"))
+        .and_then(|mut forms| forms.get_mut("default").map(Value::take))
+        .and_then(|errors| serde_json::from_value::<IndexMap<String, Vec<String>>>(errors).ok())
+        .map(ErrorBag::from_map)
+        .unwrap_or_default()
 }
 
 async fn mount_in_frame(

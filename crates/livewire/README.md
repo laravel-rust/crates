@@ -877,6 +877,8 @@ Templates show the messages with `error("field")`, the field's first message, an
 </form>
 ```
 
+A component that mounts on a page where a form elsewhere sent the browser back after failed validation starts with that form's messages, so its view shows them as the page's other views do.
+
 A property with rules is also checked whenever the page changes it, so with `wire:model.blur` the email's message shows as soon as the field is left. Only that field's rules run then, and only its messages change. The rules see every public property, whether it has rules or not, so a rule that reads another field finds it: `confirmed` reads the `password_confirmation` property, also where [the browser calls it](#names-for-the-browser) `passwordConfirmation`, and a rule of your own reads what it likes with `field.get("username")`. A rule that names another field, such as `same(email)`, needs that field to have a `#[validate(..)]` too.
 
 The component has more for the error bag:

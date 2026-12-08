@@ -1355,7 +1355,6 @@ async fn submit_bar(Valid(_input): Valid<BarInput>) -> &'static str {
 /// A form that isn't Livewire's fails validation and goes back to a full-page component, whose
 /// view shows the errors the session brought.
 #[laravel::test(app = app)]
-#[ignore = "LW-5: a component's bag doesn't start from the session's errors"]
 async fn test_validation_errors_are_shared_when_redirecting_back_to_full_page_component(
     app: Application,
 ) {
