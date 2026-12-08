@@ -45,5 +45,9 @@ path = "tests/integration/main.rs"
 name = "browser"
 path = "tests/browser/main.rs"
 
+[[test]]
+name = "conformance"
+path = "tests/conformance/main.rs"
+
 [lints]
 workspace = true

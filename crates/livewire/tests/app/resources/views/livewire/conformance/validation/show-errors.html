@@ -1,0 +1,4 @@
+<div>
+    <h1>Errors test</h1>
+    {% for field, messages in errors|items %}{% for message in messages %}<li wire:key="error-{{ field }}-{{ loop.index0 }}">{{ message }}</li>{% endfor %}{% endfor %}
+</div>
