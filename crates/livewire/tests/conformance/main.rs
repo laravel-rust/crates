@@ -19,6 +19,7 @@
 )]
 
 mod auto_injected_assets;
+mod back_button_cache;
 mod computed;
 mod events;
 mod file_downloads;
