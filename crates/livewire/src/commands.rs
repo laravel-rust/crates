@@ -1,6 +1,5 @@
 //! `make:livewire`: a new component's struct, view and, optionally, test.
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use laravel::console::{Console, command};
@@ -211,25 +210,88 @@ pub(crate) fn test_stub(names: &Names) -> String {
     )
 }
 
+/// The module a line declares, as `mod posts;`, `pub mod posts;` and `pub(crate) mod posts;` do.
+fn declared_module(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let rest = match line.strip_prefix("pub") {
+        Some(rest) if rest.starts_with('(') => rest.split_once(')')?.1.trim_start(),
+        Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim_start(),
+        _ => line,
+    };
+    let name = rest.strip_prefix("mod ")?.strip_suffix(';')?.trim();
+    let named = !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_');
+    named.then_some(name)
+}
+
+/// `existing` with `module` declared, or `None` when it declares the module already. The new
+/// line goes among the file's first run of `mod` lines, before the first module with a greater
+/// name, where rustfmt would move it; a file without `mod` lines gets it at its end.
+fn with_declaration(existing: &str, module: &str, public: bool) -> Option<String> {
+    let lines: Vec<&str> = existing.lines().collect();
+    if lines
+        .iter()
+        .any(|line| declared_module(line) == Some(module))
+    {
+        return None;
+    }
+    let declaration = format!("{}mod {module};", if public { "pub " } else { "" });
+
+    // An attribute or a comment above a `mod` line belongs to it, and stays with it.
+    let attached = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("#[") || (line.starts_with("//") && !line.starts_with("//!"))
+    };
+    let position = lines
+        .iter()
+        .position(|line| declared_module(line).is_some())
+        .map(|first| {
+            let mut end = first + 1;
+            let mut before = None;
+            let mut index = first;
+            while index < lines.len() {
+                let line = lines[index];
+                if let Some(name) = declared_module(line) {
+                    if before.is_none() && name > module {
+                        before = Some(index);
+                    }
+                    end = index + 1;
+                } else if !attached(line) {
+                    break;
+                }
+                index += 1;
+            }
+            before.map_or(end, |mut index| {
+                while index > 0 && attached(lines[index - 1]) {
+                    index -= 1;
+                }
+                index
+            })
+        });
+
+    let mut result: Vec<&str> = lines;
+    match position {
+        Some(position) => result.insert(position, &declaration),
+        None => result.push(&declaration),
+    }
+    let newline = if existing.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut contents = result.join(newline);
+    contents.push_str(newline);
+    Some(contents)
+}
+
 /// Declares `module` in the module file `file`, creating it if needed.
 fn declare(file: &Path, module: &str, public: bool) -> std::io::Result<bool> {
     let existing = std::fs::read_to_string(file).unwrap_or_default();
-    let declared = existing.lines().any(|line| {
-        let line = line.trim();
-        line == format!("pub mod {module};") || line == format!("mod {module};")
-    });
-    if declared {
+    let Some(contents) = with_declaration(&existing, module, public) else {
         return Ok(false);
-    }
-    let mut contents = existing;
-    if !contents.is_empty() && !contents.ends_with('\n') {
-        contents.push('\n');
-    }
-    let _ = writeln!(
-        contents,
-        "{}mod {module};",
-        if public { "pub " } else { "" }
-    );
+    };
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -386,6 +448,80 @@ mod tests {
         ] {
             assert!(Names::parse(name).is_err(), "{name:?} was accepted");
         }
+    }
+
+    #[test]
+    fn modules_are_declared_where_rustfmt_keeps_them() {
+        // A new application's `src/lib.rs`: `livewire` goes between `listeners` and `models`.
+        let root = "mod app;\npub mod config;\npub mod listeners;\npub mod models;\n#[path = \"../database/seeders/mod.rs\"]\npub mod seeders;\npub mod testing;\n\npub use app::{configure, create};\n";
+        assert_eq!(
+            with_declaration(root, "livewire", true).unwrap(),
+            "mod app;\npub mod config;\npub mod listeners;\npub mod livewire;\npub mod models;\n#[path = \"../database/seeders/mod.rs\"]\npub mod seeders;\npub mod testing;\n\npub use app::{configure, create};\n"
+        );
+        // An attribute stays with the line it is on...
+        assert_eq!(
+            with_declaration(root, "routes", true).unwrap(),
+            "mod app;\npub mod config;\npub mod listeners;\npub mod models;\npub mod routes;\n#[path = \"../database/seeders/mod.rs\"]\npub mod seeders;\npub mod testing;\n\npub use app::{configure, create};\n"
+        );
+        // ...and the last module of the run goes after it, not at the end of the file.
+        assert_eq!(
+            with_declaration(root, "widgets", false).unwrap(),
+            "mod app;\npub mod config;\npub mod listeners;\npub mod models;\n#[path = \"../database/seeders/mod.rs\"]\npub mod seeders;\npub mod testing;\nmod widgets;\n\npub use app::{configure, create};\n"
+        );
+
+        // `src/livewire/mod.rs`, one component after another, in rustfmt's order: by name, as text.
+        let mut modules = String::new();
+        for module in [
+            "posts", "counter", "step_2", "step10", "step2", "zebra", "a",
+        ] {
+            modules = with_declaration(&modules, module, true).unwrap();
+        }
+        assert_eq!(
+            modules,
+            "pub mod a;\npub mod counter;\npub mod posts;\npub mod step10;\npub mod step2;\npub mod step_2;\npub mod zebra;\n"
+        );
+    }
+
+    #[test]
+    fn a_module_is_declared_once_however_it_is_written() {
+        for existing in [
+            "pub mod livewire;\n",
+            "mod livewire;\n",
+            "pub(crate) mod livewire;\n",
+            "    pub mod livewire;\n",
+        ] {
+            assert_eq!(
+                with_declaration(existing, "livewire", true),
+                None,
+                "{existing:?}"
+            );
+        }
+        // Other lines that only look like it don't count, and the line goes at the end of a
+        // file without `mod` lines.
+        let other =
+            "//! The crate.\n\nuse livewire::Thing;\n// mod livewire;\npublic mod livewire;\n";
+        assert_eq!(
+            with_declaration(other, "livewire", true).unwrap(),
+            format!("{other}pub mod livewire;\n")
+        );
+        assert_eq!(
+            with_declaration("", "livewire", true).unwrap(),
+            "pub mod livewire;\n"
+        );
+        // An attribute on the file's first module isn't taken from it, and a file keeps its
+        // line endings.
+        assert_eq!(
+            with_declaration("#[cfg(test)]\nmod testing;\n", "livewire", true).unwrap(),
+            "pub mod livewire;\n#[cfg(test)]\nmod testing;\n"
+        );
+        assert_eq!(
+            with_declaration("pub mod http;\r\npub mod models;\r\n", "livewire", true).unwrap(),
+            "pub mod http;\r\npub mod livewire;\r\npub mod models;\r\n"
+        );
+        assert_eq!(
+            with_declaration("pub mod models;", "livewire", true).unwrap(),
+            "pub mod livewire;\npub mod models;\n"
+        );
     }
 
     #[test]

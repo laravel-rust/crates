@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-livewire` are documented here.
 
+## 0.1.1
+
+Fixes from installing 0.1.0 from crates.io into a new application made from the official skeleton, following the README, and running its components over HTTP and in Google Chrome:
+
+- A full-page component's route parameter that doesn't fit its type is a `404`, as it is for Laravel Rust's own handlers. Before, `/tickets/abc` for a `number: u32` property answered `500` and logged an error, and a parameter of `mount` answered `400`. A parameter that a view or a test passes still fails as before.
+- `make:livewire` declares a new module where rustfmt keeps it, among the other `mod` lines in name order. Before, it added the line at the end of the file, so a new application's `cargo fmt --check` failed as soon as a component's module sorted before another's.
+- The README's `livewire("counter", start=5)` passed a parameter that its own counter doesn't take, so the counter started at 0. The examples pass `count`, and the README says that a parameter that names neither a parameter of `mount` nor a public field is ignored.
+- The README's `EditInvoice` and `DeleteProject` examples import the `User` they use, and name the application's own functions they call by their path, so they compile as printed in an application.
+- The README's testing table says that `get::<T>` gives an `Option`, and shows a `with_request` call.
+
 ## 0.1.0
 
 - Components: a struct that derives `Component`, whose public fields are its state, with an `impl` block marked `#[component]` for its `#[action]` methods, `#[on(..)]` listeners, `#[computed]` properties and lifecycle hooks (`boot`, `mount`, `hydrate`, `booted`, `updating`, `updated`, `updating_<property>`, `updated_<property>`, `rendering`, `render`, `rendered`, `dehydrate`, `authorize`, `exception` and `title`).

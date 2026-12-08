@@ -42,9 +42,10 @@ async fn make_livewire_writes_a_component_its_view_and_its_test() {
     let test = std::fs::read_to_string(base.join("tests/livewire_posts_create_post.rs")).unwrap();
     assert!(test.contains("use app::livewire::posts::create_post::CreatePost;"));
 
+    // The modules are declared where rustfmt keeps them: `livewire` before `models`.
     assert_eq!(
         std::fs::read_to_string(base.join("src/lib.rs")).unwrap(),
-        "pub mod models;\npub mod livewire;\n"
+        "pub mod livewire;\npub mod models;\n"
     );
     assert_eq!(
         std::fs::read_to_string(base.join("src/livewire/mod.rs")).unwrap(),
@@ -66,6 +67,23 @@ async fn make_livewire_writes_a_component_its_view_and_its_test() {
     assert_eq!(
         std::fs::read_to_string(base.join("src/livewire/mod.rs")).unwrap(),
         "pub mod posts;\n"
+    );
+
+    // ...and a component whose module sorts before the others is declared before them, so that
+    // `cargo fmt --check` has nothing to say about what the command wrote.
+    app.command("make:livewire counter")
+        .await
+        .assert_successful();
+    app.command("make:livewire Posts/ArchivePost")
+        .await
+        .assert_successful();
+    assert_eq!(
+        std::fs::read_to_string(base.join("src/livewire/mod.rs")).unwrap(),
+        "pub mod counter;\npub mod posts;\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(base.join("src/livewire/posts/mod.rs")).unwrap(),
+        "pub mod archive_post;\npub mod create_post;\npub mod edit_post;\n"
     );
 
     // Existing files stay unless --force says otherwise.

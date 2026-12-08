@@ -221,6 +221,16 @@ async fn mount_in_frame(
         }
         match component.set_property(property, value.clone()).await {
             Ok(()) | Err(InputError::Unknown(_)) => {}
+            // A full page's route parameter that doesn't fit its property is no page, as a
+            // parameter that doesn't parse is for the framework's own handlers.
+            Err(InputError::Invalid(_))
+                if mounting
+                    .route_params
+                    .iter()
+                    .any(|(param, _)| param == property) =>
+            {
+                return Err(laravel::abort(404));
+            }
             Err(InputError::Invalid(invalid)) => {
                 return Err(laravel::Error::msg(format!(
                     "the `{property}` passed to `{name}` doesn't fit the property: {invalid}"

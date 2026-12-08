@@ -170,6 +170,19 @@ fn argument_error(name: &str, error: &value::LenientError) -> laravel::Error {
     laravel::abort_with(400, format!("The `{name}` argument doesn't fit: {error}"))
 }
 
+/// Whether `value` is what the page's route has as the parameter `name` while a full-page
+/// component mounts. Such a parameter that doesn't fit its type is no page, a `404`, as a
+/// parameter that doesn't parse is for the framework's own handlers.
+fn is_route_parameter(name: &str, value: &Value) -> bool {
+    Frame::current().is_some_and(|frame| {
+        frame
+            .state()
+            .route_params
+            .iter()
+            .any(|(param, raw)| param == name && value.as_str() == Some(raw.as_str()))
+    })
+}
+
 /// Values that travel as JSON.
 pub trait PlainKind<T> {
     /// Whether the type is a model.
@@ -233,7 +246,14 @@ impl<T: Serialize + DeserializeOwned + Send + 'static> PlainKind<T> for Kind<T> 
         name: &str,
     ) -> BoxFuture<'static, laravel::Result<T>> {
         let value = args.get(position, name).cloned().unwrap_or(Value::Null);
-        let result = from_value(value).map_err(|error| argument_error(name, &error));
+        let from_route = matches!(args, Args::Named(_)) && is_route_parameter(name, &value);
+        let result = from_value(value).map_err(|error| {
+            if from_route {
+                laravel::abort(404)
+            } else {
+                argument_error(name, &error)
+            }
+        });
         Box::pin(std::future::ready(result))
     }
 }

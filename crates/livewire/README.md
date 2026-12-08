@@ -264,12 +264,12 @@ impl InvoiceList {
 ```html
 {{ livewire("posts.create-post") }}
 
-{{ livewire("counter", start=5) }}
+{{ livewire("counter", count=5) }}
 
-{{ livewire("counter", {"start": 10}) }}
+{{ livewire("counter", {"count": 10}) }}
 ```
 
-Parameters, as keyword arguments or as a map, go to the component's `mount` method by name, and set the public fields of the same name. `livewire()` works in the views of routes in the `web` group, where Livewire's middleware runs.
+Parameters, as keyword arguments or as a map, go to the component's `mount` method by name, and set the public fields of the same name, as `count` sets the counter's field here. A parameter that names neither is ignored. `livewire()` works in the views of routes in the `web` group, where Livewire's middleware runs.
 
 ### Full-page components
 
@@ -326,6 +326,8 @@ impl ShowTicket {
     }
 }
 ```
+
+A route parameter that doesn't fit its type is a `404`, as it is for Laravel Rust's own handlers: on a `/tickets/{number}` route, `/tickets/abc` is no page, whether `number` is a public field, as here, or a parameter of `mount`.
 
 ### Livewire's script and styles
 
@@ -423,23 +425,27 @@ impl Basket {}
 
 Private fields never leave the server, and the browser can't see or change them. They start from their `Default` on every request, so set them in the [`boot` hook](#lifecycle-hooks) when the component needs them.
 
-The browser can't change a `#[locked]` property. A request that tries gets a `419`, which livewire.js shows as an expired page. Your own code can still change it. A locked ID only says which record the component is about, though, not that the user may use it, so [`authorize`](#authorization) checks that on every request:
+The browser can't change a `#[locked]` property. A request that tries gets a `419`, which livewire.js shows as an expired page. Your own code can still change it. A locked ID only says which record the component is about, though, not that the user may use it, so [`authorize`](#authorization) checks that on every request, here with a function of the application's own, `billing::can_edit`:
 
 ```rust,no_run
-# use laravel::auth::Authenticatable;
-# #[derive(Clone)] pub struct User { pub id: i64 }
-# impl Authenticatable for User {
-#     type Id = i64;
-#     fn auth_id(&self) -> i64 { self.id }
-#     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
-#     fn remember_token(&self) -> Option<&str> { None }
+# mod models {
+#     use laravel::auth::Authenticatable;
+#     #[derive(Clone)] pub struct User { pub id: i64 }
+#     impl Authenticatable for User {
+#         type Id = i64;
+#         fn auth_id(&self) -> i64 { self.id }
+#         fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+#         fn remember_token(&self) -> Option<&str> { None }
+#     }
 # }
 # mod billing {
-#     pub async fn can_edit(_user: &crate::User, _invoice_id: i64) -> laravel::Result<bool> { Ok(true) }
+#     pub async fn can_edit(_user: &crate::models::User, _invoice_id: i64) -> laravel::Result<bool> { Ok(true) }
 # }
 # fn main() {}
 use laravel::http::Request;
 use laravel_livewire::prelude::*;
+
+use crate::models::User;
 
 #[derive(Default, Component)]
 pub struct EditInvoice {
@@ -452,7 +458,7 @@ pub struct EditInvoice {
 impl EditInvoice {
     async fn authorize(&self, request: &Request) -> laravel::Result<bool> {
         match request.user::<User>().await? {
-            Some(user) => billing::can_edit(&user, self.invoice_id).await,
+            Some(user) => crate::billing::can_edit(&user, self.invoice_id).await,
             None => Ok(false),
         }
     }
@@ -938,21 +944,27 @@ impl ChecklistItem {
 
 ### Redirects and flash messages
 
+An action can send the browser to another page, and leave a message for it. Here `projects::can_delete` is a function of the application's own:
+
 ```rust,no_run
-# use laravel::auth::Authenticatable;
-# #[derive(Clone)] pub struct User { pub id: i64 }
-# impl Authenticatable for User {
-#     type Id = i64;
-#     fn auth_id(&self) -> i64 { self.id }
-#     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
-#     fn remember_token(&self) -> Option<&str> { None }
+# mod models {
+#     use laravel::auth::Authenticatable;
+#     #[derive(Clone)] pub struct User { pub id: i64 }
+#     impl Authenticatable for User {
+#         type Id = i64;
+#         fn auth_id(&self) -> i64 { self.id }
+#         fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+#         fn remember_token(&self) -> Option<&str> { None }
+#     }
 # }
 # mod projects {
-#     pub async fn can_delete(_user: &crate::User, _project_id: i64) -> laravel::Result<bool> { Ok(true) }
+#     pub async fn can_delete(_user: &crate::models::User, _project_id: i64) -> laravel::Result<bool> { Ok(true) }
 # }
 # fn main() {}
 use laravel::http::Request;
 use laravel_livewire::prelude::*;
+
+use crate::models::User;
 
 #[derive(Default, Component)]
 pub struct DeleteProject {
@@ -964,7 +976,7 @@ pub struct DeleteProject {
 impl DeleteProject {
     async fn authorize(&self, request: &Request) -> laravel::Result<bool> {
         match request.user::<User>().await? {
-            Some(user) => projects::can_delete(&user, self.project_id).await,
+            Some(user) => crate::projects::can_delete(&user, self.project_id).await,
             None => Ok(false),
         }
     }
@@ -1318,13 +1330,13 @@ The test route that mounts components only exists while `APP_ENV` is `testing`, 
 
 | Method | What it does |
 | --- | --- |
-| `Livewire::test::<C>(&app)` | Mounts `C` once awaited. Before that, `.with("name", value)` passes a parameter, `.acting_as(&user)` logs a user in for every request, and `.with_request(\|request\| ..)` changes every request, such as to add a header |
+| `Livewire::test::<C>(&app)` | Mounts `C` once awaited. Before that, `.with("name", value)` passes a parameter, `.acting_as(&user)` logs a user in for every request, and `.with_request(\|request\| request.header("accept-language", "nl"))` changes every request, here to add a header |
 | `set("path", value)` | Changes a property, or a path inside one, as `wire:model` does |
 | `toggle("path")` | Flips a `bool`, as `$toggle` does |
 | `call("action", params)` | Calls an action: `()` for no parameters, a value for one, a tuple or a list for more |
 | `dispatch("event", params)` | Sends an event to the component's listeners: a map of parameters by name, or `()` |
 | `refresh()` | Sends a request without changes, as `$refresh` does |
-| `get::<T>("path")` | A property's value |
+| `get::<T>("path")` | A property's value, as an `Option<T>`: `None` when the path isn't there, or its value doesn't fit `T` |
 | `html()`, `id()`, `errors()`, `effects()`, `response()` | The component's HTML, ID and error bag, and the last response with its effects |
 | `assert_set`, `assert_not_set`, `assert_count` | Check a property, or the length of a list |
 | `assert_see`, `assert_dont_see`, `assert_see_html`, `assert_dont_see_html` | Check the HTML, as text or as markup |
@@ -1352,7 +1364,7 @@ The test route that mounts components only exists while `APP_ENV` is `testing`, 
 | `render()` returning `view('livewire.counter')` | No `render` method, or one that returns a `View` |
 | `#[Layout('layouts.admin')]`, `#[Title('Orders')]` | `#[component(layout = "layouts.admin", title = "Orders")]`, or a `title` method |
 | `Route::get('/orders', ShowOrders::class)` | `route.get("/orders", laravel_livewire::page::<ShowOrders>)` |
-| `<livewire:counter :start="5" />`, `@livewire('counter', ['start' => 5])` | `{{ livewire("counter", start=5) }}` |
+| `<livewire:counter :count="5" />`, `@livewire('counter', ['count' => 5])` | `{{ livewire("counter", count=5) }}` |
 | `wire:key` and `:key` on a child | `wire:key` on the element, `key=..` in `livewire()` |
 | `@livewireStyles`, `@livewireScripts` | `{{ livewire_styles() }}`, `{{ livewire_scripts() }}` |
 | `#[Validate('required\|min:3')]` | `#[validate(required, min_length(3))]` |

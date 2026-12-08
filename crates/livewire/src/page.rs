@@ -32,7 +32,9 @@ use crate::registry::{Registration, Registry};
 ///
 /// # Errors
 ///
-/// Fails as mounting and rendering the component and its layout fail.
+/// Fails with a `404` when a route parameter doesn't fit the type of its property or of its
+/// `mount` parameter, as a parameter that doesn't parse does for the framework's own handlers,
+/// and as mounting and rendering the component and its layout fail.
 pub async fn page<C: Component>(request: Request) -> laravel::Result<Response> {
     let registration = Registry::get().of::<C>().ok_or_else(|| {
         laravel::Error::msg(format!(

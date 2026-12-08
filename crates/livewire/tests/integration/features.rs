@@ -47,6 +47,63 @@ async fn a_page_component_renders_in_its_layout_with_its_snapshot(app: Applicati
         .assert_see_html("[wire\\:loading][wire\\:loading]");
 }
 
+/// The tests' application, with a page whose route parameter goes to the counter's `mount`.
+fn with_a_start() -> Application {
+    crate::support::configure()
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/counter/from/{start}", laravel_livewire::page::<Counter>);
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = with_a_start)]
+async fn a_route_parameter_that_doesnt_fit_its_type_is_no_page(app: Application) {
+    // A public property of the parameter's name...
+    app.get("/profile/7").await.assert_ok();
+    for path in [
+        "/profile/abc",
+        "/profile/7.5",
+        "/profile/99999999999999999999",
+    ] {
+        app.get(path).await.assert_not_found();
+    }
+
+    // ...and a parameter of `mount`.
+    app.get("/counter/from/7")
+        .await
+        .assert_ok()
+        .assert_see("Count: 7");
+    for path in ["/counter/from/abc", "/counter/from/7.5"] {
+        app.get(path).await.assert_not_found();
+    }
+
+    // What a view or a test passes is the application's own to get right: there, a parameter
+    // that doesn't fit is still an error, not a missing page.
+    Livewire::test::<Profile>(&app)
+        .with("user_id", "abc")
+        .await
+        .assert_status(500);
+    Livewire::test::<Counter>(&app)
+        .with("start", "abc")
+        .await
+        .assert_status(400);
+}
+
+#[laravel::test(app = create)]
+async fn a_parameter_that_names_nothing_is_ignored(app: Application) {
+    // Neither a parameter of `mount` nor a public field, as `start` isn't for the README's own
+    // counter: the component mounts without it.
+    Livewire::test::<Profile>(&app)
+        .with("user_id", 7)
+        .with("nickname", "Tay")
+        .await
+        .assert_ok()
+        .assert_set("user_id", 7)
+        .assert_set("first", "Taylor");
+}
+
 #[laravel::test(app = create)]
 async fn livewire_js_is_served(app: Application) {
     let response = app.get("/vendor/livewire/livewire.js").await;

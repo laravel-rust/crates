@@ -482,6 +482,8 @@ async fn full_page_components_take_route_parameters_and_titles(app: Application)
         .assert_see("<title>Ticket #42</title>")
         .assert_see_html("<body class=\"support\">")
         .assert_see("Ticket 42");
+    // "A route parameter that doesn't fit its type ... is a `404`".
+    app.get("/tickets/forty-two").await.assert_not_found();
 }
 
 #[laravel::test(app = create)]

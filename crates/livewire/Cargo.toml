@@ -1,6 +1,6 @@
 [package]
 name = "laravel-livewire"
-version = "0.1.0"
+version = "0.1.1"
 description = "Livewire for Laravel Rust: full-stack components whose state lives on the server, kept in step with the browser by the official livewire.js"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "livewire", "components", "frontend"]
