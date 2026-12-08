@@ -24,8 +24,14 @@ pub(crate) type Children = IndexMap<String, (String, String)>;
 /// signs.
 pub(crate) type Mounts = IndexMap<String, String>;
 
+/// The most children a parent no longer renders whose mount parameters its snapshot still
+/// remembers: those it stopped rendering last, since a snapshot lists its mounts in the order of
+/// the last render, then of leaving it.
+const MAX_CARRIED_MOUNTS: usize = 100;
+
 /// What a parent's last render left: the children the browser still has, which the browser may
 /// change, and the digests of the parameters its children were mounted with, which it can't.
+/// The digests include those of children the parent has stopped rendering.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Previous {
     pub children: Children,
@@ -179,6 +185,12 @@ pub(crate) fn mount<'a>(
     scope: &'a Arc<Scope>,
 ) -> BoxFuture<'a, laravel::Result<Mounted>> {
     Box::pin(async move {
+        let max = LivewireConfig::current().max_mounts;
+        if scope.count_mount() > max {
+            return Err(laravel::Error::msg(format!(
+                "the request mounts more than {max} components: does a template render components without end?"
+            )));
+        }
         let mut component = registration.create();
         let frame = Frame::new(
             laravel::str::random(20),
@@ -389,9 +401,10 @@ fn mount_text(name: &str, props: &Map<String, Value>) -> String {
 /// Puts each child where its marker is: a child the parent's last render left in the browser
 /// stays there as an empty element with its ID, and a new one is mounted.
 ///
-/// A child that the parent mounted before, but that the browser no longer has, mounts again only
-/// with the parameters it first had: the browser may drop a child from the snapshot's
-/// `children`, which it doesn't sign, and parameters can come from state the browser changes.
+/// A child that the parent mounted before, but that the browser no longer has or that the parent
+/// stopped rendering for a while, mounts again only with the parameters it first had: the
+/// browser may drop a child from the snapshot's `children`, which it doesn't sign, and
+/// parameters can come from state the browser changes.
 pub(crate) fn resolve_children<'a>(
     mut html: String,
     pending: Vec<PendingChild>,
@@ -446,7 +459,7 @@ pub(crate) fn resolve_children<'a>(
                         return Err(refused(
                             419,
                             format!(
-                                "the child under the key `{raw}` would mount again with other parameters"
+                                "the child under the key `{raw}` would mount again with other parameters: a key keeps the parameters it first mounted with, so give the child a key that changes with them"
                             ),
                         ));
                     }
@@ -479,6 +492,16 @@ pub(crate) fn resolve_children<'a>(
             };
             html = html.replacen(&child.marker, &replacement, 1);
         }
+        // A child this render left out keeps the parameters it mounted with, so that showing it
+        // again mounts it with the same ones, whatever the browser changed meanwhile...
+        let carried: Vec<(String, String)> = previous
+            .mounts
+            .iter()
+            .filter(|(key, _)| !mounts.contains_key(*key))
+            .take(MAX_CARRIED_MOUNTS)
+            .map(|(key, digest)| (key.clone(), digest.clone()))
+            .collect();
+        mounts.extend(carried);
         Ok((html, children, mounts))
     })
 }
@@ -903,6 +926,12 @@ async fn apply_updates(
     for (path, value) in updates {
         let segments =
             value::segments(&path).ok_or_else(|| refused(400, "a property path is malformed"))?;
+        if segments.contains(&value::MODEL_MARKER) {
+            return Err(refused(
+                419,
+                "the browser can't name a model as the server keeps it",
+            ));
+        }
         let root = segments[0].to_owned();
         let property = registration.property(&root).ok_or_else(|| {
             refused(
@@ -970,6 +999,7 @@ async fn apply_updates(
         }
 
         let tree_depth = value::depth(&tree);
+        let before = tree.clone();
         let mut candidate = tree;
         if let Err(error) =
             value::set_path(&mut candidate, &segments[1..], value.clone(), &tombstone)
@@ -986,6 +1016,12 @@ async fn apply_updates(
             continue;
         }
         let compacted = value::compact(&candidate, &tombstone);
+        if value::makes_marker(&before, &compacted) {
+            return Err(refused(
+                419,
+                format!("`{path}` would make a model the server never kept"),
+            ));
+        }
         if value::depth(&compacted) > MAX_INPUT_DEPTH.max(tree_depth) {
             return Err(refused(
                 400,
@@ -1010,49 +1046,44 @@ async fn apply_updates(
         }
     }
 
-    for (path, root, key, value) in applied {
-        let result = component
-            .hook(Hook::Updated {
-                path: &path,
-                value: &value,
-            })
-            .await;
+    for (index, (path, root, key, value)) in applied.iter().enumerate() {
+        let result = component.hook(Hook::Updated { path, value }).await;
         guard(component, frame, result).await?;
         let result = component
             .hook(Hook::UpdatedProperty {
-                property: &root,
-                value: &value,
+                property: root,
+                value,
                 key: key.as_deref(),
             })
             .await;
         guard(component, frame, result).await?;
-        if registration
-            .property(&root)
-            .is_some_and(|property| property.validated)
+        // A property's rules run once in a request, after the last change to the property, for
+        // every path of it that the request changed: however often the page changes a
+        // property, its rules, which may ask the database, don't run more often...
+        let last_of_its_property = !applied[index + 1..]
+            .iter()
+            .any(|(_, later, _, _)| later == root);
+        if last_of_its_property
+            && registration
+                .property(root)
+                .is_some_and(|property| property.validated)
         {
-            let result = validate_only(component, frame, &root, &path).await;
+            let fields: Vec<&str> = applied
+                .iter()
+                .filter(|(_, changed, _, _)| changed == root)
+                .map(|(path, _, _, _)| path.as_str())
+                .collect();
+            let result = only(frame, &fields, component.validate_property(root).await);
             guard(component, frame, result).await?;
         }
     }
     Ok(())
 }
 
-/// `validate_only` for a component whose type the caller doesn't know: the rules of the
-/// property `root`, with the messages for `field` kept.
-async fn validate_only(
-    component: &dyn AnyComponent,
-    frame: &Frame,
-    root: &str,
-    field: &str,
-) -> laravel::Result<()> {
-    let result = component.validate_property(root).await;
-    only(frame, field, result)
-}
-
-/// The error bag after checking one field: the field's new messages, the other fields' old ones.
+/// The error bag after checking some fields: their new messages, the other fields' old ones.
 pub(crate) fn only(
     frame: &Frame,
-    field: &str,
+    fields: &[&str],
     result: Result<(), ValidationError>,
 ) -> laravel::Result<()> {
     let found = match result {
@@ -1061,10 +1092,12 @@ pub(crate) fn only(
         Err(ValidationError::Failed(error)) => return Err(error),
     };
     let mut errors = frame.state().errors.clone();
-    errors.forget_within(field);
+    for field in fields {
+        errors.forget_within(field);
+    }
     let mut failed = false;
     for (key, messages) in found.iter() {
-        if within(field, key) {
+        if fields.iter().any(|field| within(field, key)) {
             failed = true;
             for message in messages {
                 errors.add(key, message.clone());

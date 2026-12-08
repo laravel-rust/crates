@@ -20,6 +20,7 @@ use crate::config::LivewireConfig;
 use crate::errors::refused;
 use crate::frame::{Frame, Scope};
 use crate::value::{self, from_value};
+use crate::wireable::Wireable;
 
 /// A type that stays on the server and travels as its route key: every `#[model]`.
 pub trait WireModel: RouteModel + RouteParam + Serialize {}
@@ -60,14 +61,65 @@ fn model_tuple<T: RouteModel>(key: Option<Value>, keys: Option<Vec<Value>>) -> V
     Value::Array(vec![Value::Null, Value::Object(meta)])
 }
 
+/// Counts one more model that an update request reads, whether the database or this request's
+/// memory answers.
+///
+/// # Errors
+///
+/// Fails with a `413` past `LIVEWIRE_MAX_MODEL_LOOKUPS` models in one update request.
+fn count_lookup(scope: Option<&std::sync::Arc<Scope>>) -> laravel::Result<()> {
+    let Some(scope) = scope.filter(|scope| scope.update) else {
+        return Ok(());
+    };
+    let max = LivewireConfig::current().max_model_lookups;
+    if scope.count_lookup() > max {
+        return Err(refused(
+            413,
+            format!("the request reads more than {max} models"),
+        ));
+    }
+    Ok(())
+}
+
+/// A key as the request's memory of models names it: the same for `7` and `"7"`.
+fn key_text(key: &Value) -> String {
+    match key {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn parse_key<T: RouteModel>(key: Value) -> laravel::Result<T::Key> {
+    from_value(key).map_err(|_| refused(404, "the model's key doesn't fit its type"))
+}
+
+/// The model a property or an argument names by its key. A request reads a model once, until a
+/// component's own code runs, which may change it.
 async fn find<T: RouteModel>(key: Value) -> laravel::Result<Option<T>> {
-    let key: T::Key =
-        from_value(key).map_err(|_| refused(404, "the model's key doesn't fit its type"))?;
-    T::find(key).await
+    let scope = Scope::current();
+    count_lookup(scope.as_ref())?;
+    let text = key_text(&key);
+    if let Some(found) = scope.as_ref().and_then(|scope| scope.model::<T>(&text)) {
+        return Ok(found);
+    }
+    let model = T::find(parse_key::<T>(key)?).await?;
+    if let Some(scope) = &scope {
+        scope.remember_model(text, model.clone());
+    }
+    Ok(model)
 }
 
 pub(crate) async fn find_or_404<T: RouteModel>(key: Value) -> laravel::Result<T> {
     find::<T>(key).await?.ok_or_else(|| laravel::abort(404))
+}
+
+/// The model with `key` as the database has it now, for a read that a component's own code asks
+/// for, such as [`ModelKey::load`](crate::ModelKey::load).
+pub(crate) async fn find_now_or_404<T: RouteModel>(key: Value) -> laravel::Result<T> {
+    count_lookup(Scope::current().as_ref())?;
+    T::find(parse_key::<T>(key)?)
+        .await?
+        .ok_or_else(|| laravel::abort(404))
 }
 
 /// The page request, when `value` is what its route has as the parameter `name` while a
@@ -94,6 +146,7 @@ async fn find_named<T: RouteModel>(
     route: Option<std::sync::Arc<laravel::http::Request>>,
 ) -> laravel::Result<T> {
     if let Some(request) = route {
+        count_lookup(Scope::current().as_ref())?;
         return request.model::<T>(&name).await;
     }
     find_or_404::<T>(key_of(value, &name)?).await
@@ -476,15 +529,70 @@ impl<T: WireModel> ModelListKind<Vec<T>> for &&&Kind<Vec<T>> {
     }
 }
 
-/// What a type checks to where a model may not go, when it isn't a model.
+/// How a type that isn't a model, an optional model or a list of models travels. Unlike
+/// [`PlainKind`], this asks nothing of the type, so that a type which can't travel is told so,
+/// whatever else it lacks.
+pub trait TravelsPlain<T> {
+    /// As JSON, so the type must be [`Wireable`].
+    fn travels(&self) -> TravelsAsJson<T> {
+        TravelsAsJson(PhantomData)
+    }
+}
+
+impl<T> TravelsPlain<T> for Kind<T> {}
+
+/// How a model, an optional model and a list of models travel.
+pub trait TravelsModel {
+    /// By route key.
+    fn travels(&self) -> TravelsByKey {
+        TravelsByKey
+    }
+}
+
+impl<T: WireModel> TravelsModel for &Kind<T> {}
+
+impl<T: WireModel> TravelsModel for &&Kind<Option<T>> {}
+
+impl<T: WireModel> TravelsModel for &&&Kind<Vec<T>> {}
+
+/// How a model, an optional model and a list of models travel: by route key, whatever the model
+/// holds.
+#[derive(Debug)]
+pub struct TravelsByKey;
+
+impl TravelsByKey {
+    /// Passes: a key is all that travels.
+    pub const fn wireable(self) {}
+}
+
+/// How every other type travels: as JSON, with all it serializes, which the browser sends back.
+pub struct TravelsAsJson<T: ?Sized>(PhantomData<fn() -> T>);
+
+impl<T: ?Sized> std::fmt::Debug for TravelsAsJson<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TravelsAsJson")
+    }
+}
+
+impl<T: ?Sized> TravelsAsJson<T> {
+    /// Fails to compile unless the type is [`Wireable`]: the macros call this for every property
+    /// and for every argument of `mount`, an action or a listener.
+    pub const fn wireable(self)
+    where
+        T: Wireable,
+    {
+    }
+}
+
+/// What a type that isn't a model answers `#[derive(Wireable)]`.
 #[derive(Debug)]
 pub struct NotAModel;
 
-/// What a model checks to where a model may not go, such as inside an `Option<Vec<..>>` or a
-/// map. `#[derive(Component)]` expects a [`NotAModel`] there, so the field fails to compile: keep
-/// such a model as a [`ModelKey`](crate::ModelKey), or as a property of its own.
+/// What a model answers `#[derive(Wireable)]`, which expects a [`NotAModel`], so deriving
+/// `Wireable` for a model fails to compile: a model travels as its route key, as a property of
+/// its own or as a [`ModelKey`](crate::ModelKey).
 #[derive(Debug)]
-pub struct UseModelKeyForAModelInsideAnotherType;
+pub struct AModelIsNeverWireable;
 
 /// The type whose model check a call picks, as [`Kind`] does.
 #[derive(Debug)]
@@ -517,9 +625,9 @@ impl<T: ?Sized> ModelCheckPlain for ModelProbe<T> {}
 /// The check of a model.
 pub trait ModelCheckModel {
     /// Fails, as a type the derive doesn't expect.
-    fn livewire_model_check(&self) -> UseModelKeyForAModelInsideAnotherType {
-        UseModelKeyForAModelInsideAnotherType
+    fn livewire_model_check(&self) -> AModelIsNeverWireable {
+        AModelIsNeverWireable
     }
 }
 
-impl<T: WireModel> ModelCheckModel for &ModelProbe<T> {}
+impl<T: RouteModel> ModelCheckModel for &ModelProbe<T> {}

@@ -67,6 +67,14 @@ pub struct LivewireConfig {
     /// argument. `LIVEWIRE_MAX_MODELS`.
     pub max_models: usize,
 
+    /// The most models one update request may read by their keys, for its components' model
+    /// properties and for the arguments of its calls. `LIVEWIRE_MAX_MODEL_LOOKUPS`.
+    pub max_model_lookups: usize,
+
+    /// The most components one request may mount, counting the children of children.
+    /// `LIVEWIRE_MAX_MOUNTS`.
+    pub max_mounts: usize,
+
     /// How many minutes a snapshot stays usable after the server made it, or `None` for the
     /// session's lifetime, `SESSION_LIFETIME`. Every response makes a new one, so only pages left
     /// alone for longer expire. `LIVEWIRE_SNAPSHOT_LIFETIME`.
@@ -89,6 +97,8 @@ impl Default for LivewireConfig {
             max_updates: 250,
             max_calls: 50,
             max_models: 100,
+            max_model_lookups: 1000,
+            max_mounts: 1000,
             snapshot_lifetime_minutes: None,
         }
     }
@@ -144,6 +154,8 @@ impl LivewireConfig {
             max_updates: number("LIVEWIRE_MAX_UPDATES", defaults.max_updates),
             max_calls: number("LIVEWIRE_MAX_CALLS", defaults.max_calls),
             max_models: number("LIVEWIRE_MAX_MODELS", defaults.max_models),
+            max_model_lookups: number("LIVEWIRE_MAX_MODEL_LOOKUPS", defaults.max_model_lookups),
+            max_mounts: number("LIVEWIRE_MAX_MOUNTS", defaults.max_mounts),
             snapshot_lifetime_minutes: env
                 .get::<u64>("LIVEWIRE_SNAPSHOT_LIFETIME")
                 .filter(|minutes| *minutes > 0),

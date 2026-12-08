@@ -73,6 +73,8 @@ This is a community port of [Livewire](https://livewire.laravel.com) 3, the PHP 
 - For components that hold [models](#models): one of Laravel Rust's database features, `database-postgres`, `database-mysql` or `database-sqlite`, as your application already has if it uses a database
 - Some examples also use `serde`, with its `derive` feature, and `serde_json`. A new Laravel Rust application depends on both
 
+[Persistent middleware](#persistent-middleware) uses two parts of Laravel Rust that the framework keeps for its own crates: the application's route table, and running a middleware group around a handler. They are tested with Laravel Rust 0.2.0, so a later 0.2 release of the framework may need a new release of this crate before the two work together.
+
 ## Installation
 
 Add the crate to your application:
@@ -135,6 +137,8 @@ LIVEWIRE_RELEASE_TOKEN=2026-12-07
 | `LIVEWIRE_MAX_UPDATES` | `250` | The most property changes one component may receive in one request |
 | `LIVEWIRE_MAX_CALLS` | `50` | The most actions and events one component may receive in one request |
 | `LIVEWIRE_MAX_MODELS` | `100` | The most route keys a list of models may take from the browser, as an action's argument |
+| `LIVEWIRE_MAX_MODEL_LOOKUPS` | `1000` | The most models one update request may read by their keys, for its components' [model properties](#models) and its actions' model arguments |
+| `LIVEWIRE_MAX_MOUNTS` | `1000` | The most components one request may mount, counting the children of children |
 | `LIVEWIRE_SNAPSHOT_LIFETIME` | `SESSION_LIFETIME` | How many minutes a component's state stays usable after the server sent it. Every response sends a new one, so only pages left alone for longer expire |
 
 ### Changing the configuration in code
@@ -341,7 +345,7 @@ The script loads `/vendor/livewire/livewire.min.js`, or the unminified `livewire
 
 ### Properties
 
-A component's public fields are its properties. They go to the browser with every response and come back with the next request, so their types implement serde's `Serialize` and `Deserialize`: numbers, strings, `bool`, `Option`, `Vec`, maps, your own structs and enums, `serde_json::Value`, `laravel::numeric::Decimal` and the dates of `laravel::time`:
+A component's public fields are its properties. They go to the browser with every response and come back with the next request, so their types implement serde's `Serialize` and `Deserialize`, and [`Wireable`], which says that a type may travel as it is: numbers, strings, `bool`, `Option`, `Vec`, maps, `serde_json::Value`, `laravel::numeric::Decimal`, `Uuid` and the dates of `laravel::time` are. Derive it for your own structs and enums:
 
 ```rust,no_run
 use laravel::numeric::Decimal;
@@ -349,13 +353,13 @@ use laravel::time::civil::Date;
 use laravel_livewire::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, Wireable)]
 pub struct Address {
     pub street: String,
     pub city: String,
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize, Wireable)]
 #[serde(rename_all = "lowercase")]
 pub enum Plan {
     #[default]
@@ -376,6 +380,31 @@ pub struct EditCustomer {
 
 #[component]
 impl EditCustomer {}
+```
+
+`#[derive(Wireable)]` needs every field to be `Wireable`, as serde's derives need every field to be `Serialize`. A [model](#models) never is, so a type that holds one doesn't compile as a property: a model is a property of its own, or a [`ModelKey`] inside another type. For a field whose type comes from another crate and holds no model, say so with `#[wireable(unchecked)]`, on the field of your struct or on the component's property. Its type is then taken as it is, unless it names a model:
+
+```rust,no_run
+# mod money { #[derive(Clone, Default, serde::Serialize, serde::Deserialize)] pub struct Money(pub i64); }
+use laravel_livewire::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Default, Serialize, Deserialize, Wireable)]
+pub struct Line {
+    pub product: String,
+    #[wireable(unchecked)]
+    pub price: money::Money,
+}
+
+#[derive(Default, Component)]
+pub struct Basket {
+    pub lines: Vec<Line>,
+    #[wireable(unchecked)]
+    pub total: money::Money,
+}
+
+#[component]
+impl Basket {}
 ```
 
 `wire:model` binds a form field to a property, or to a path inside one:
@@ -683,11 +712,11 @@ Templates show the messages with `error("field")`, the field's first message, an
 </form>
 ```
 
-A property with rules is also checked whenever the page changes it, so with `wire:model.blur` the email's message shows as soon as the field is left. Only that field's messages change then.
+A property with rules is also checked whenever the page changes it, so with `wire:model.blur` the email's message shows as soon as the field is left. Only that field's rules run then, and only its messages change. The rules see every public property, whether it has rules or not, so a rule that reads another field finds it: `confirmed` reads the `password_confirmation` property, and a rule of your own reads what it likes with `field.get("username")`. A rule that names another field, such as `same(email)`, needs that field to have a `#[validate(..)]` too.
 
 The component has more for the error bag:
 
-- `self.validate_only("email").await?` checks one field's rules, and keeps the other fields' messages
+- `self.validate_only("email").await?` checks one field's rules, which see every property, and keeps the other fields' messages
 - `self.add_error("email", "That address is taken.")` adds a message
 - `invalid!(email => "That address is taken.")`, from `laravel::validation`, returns a validation error from a method, as `validate` does
 - `self.reset_validation()` empties the bag, and `self.reset_error("email")` forgets one field
@@ -700,7 +729,7 @@ use laravel::validation::Validate;
 use laravel_livewire::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Default, Serialize, Deserialize, Validate)]
+#[derive(Clone, Default, Serialize, Deserialize, Validate, Wireable)]
 pub struct ArticleForm {
     #[validate(required, max_length(120))]
     pub title: String,
@@ -830,9 +859,11 @@ A component's view can render other components. In a loop, give each child a `ke
 </div>
 ```
 
-A child mounts once, with the parameters it is given then. When the parent renders again, the children it had keep their state and their HTML, and children with new keys mount. Two children of one parent can't have the same key, and a key is at most 255 bytes.
+A child mounts once, with the parameters it is given then. When the parent renders again, the children it had keep their state and their HTML, and children with new keys mount. Two children of one parent can't have the same key, and a key is at most 255 bytes. Components nest at most 64 levels deep, and one request mounts at most `LIVEWIRE_MAX_MOUNTS` of them.
 
-A child the browser lost, such as one that Alpine took out of the page, mounts again when the parent renders, but only with the parameters it had the first time: the page could otherwise change the parent's state to mount it with others. Parameters can still come from state the page changes, as a new key's do, so a child checks them in its own `authorize`.
+A key stands for the parameters its child first mounted with. A child that comes back, because the parent hid it for a while or because the browser lost it, mounts again under its key only with those parameters, and a request that would give it others gets a `419`: the page could otherwise change the parent's state while the child is away, and bring it back with what it likes. So put what changes into the key, as `key=item.id` does above. A panel that edits one of several posts is `livewire("edit-post", key="post-" ~ post_id, post=post_id)`, not a fixed `key="editor"`. A parent remembers the parameters of the last hundred children it stopped rendering.
+
+A child with a new key mounts with whatever the parent's state gives it, and the page can change that state. So a child's `mount` may run with parameters the browser chose, and its `authorize` only runs after it, on what `mount` loaded: keep `mount` free of side effects, and check the parameters in the child's own `authorize`.
 
 A child talks to its parent with events, or calls its actions with `$parent`:
 
@@ -841,7 +872,7 @@ A child talks to its parent with events, or calls its actions with `$parent`:
 use laravel_livewire::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, Wireable)]
 pub struct ChecklistEntry {
     pub id: i64,
     pub label: String,
@@ -1030,19 +1061,47 @@ pub fn routes(route: &mut Router) {
 
 The route's `{project}` parameter gives `mount` the record through the route's binding, as a handler's `Bound<Project>` gets it: with [`scope_bindings`](https://laravel.com/rust/docs/routing) and custom keys such as `{project:slug}`. In a view, `livewire("project-budget", project=project.id)` gives it by key.
 
-An action's model parameter is whatever record's key the page sends, so check that the user may see it, in the action as `compare` does, or in [`authorize`](#authorization). A model is a type that implements `RouteModel`, `RouteParam` and `Serialize`, as a `#[model]` struct does. Properties can be the model, an `Option` of it or a `Vec` of it. The records of a `Vec` are read one by one, and those that are gone are left out, so keep such lists short; an action's `Vec` parameter takes at most `LIVEWIRE_MAX_MODELS` keys. Templates see the model's fields, which never reach the browser unless the template shows them.
+An action's model parameter is whatever record's key the page sends, so check that the user may see it, in the action as `compare` does, or in [`authorize`](#authorization). A model is a type that implements `RouteModel`, `RouteParam` and `Serialize`, as a `#[model]` struct does. Properties can be the model, an `Option` of it or a `Vec` of it. The records of a `Vec` are read one by one, and those that are gone are left out, so keep such lists short; an action's `Vec` parameter takes at most `LIVEWIRE_MAX_MODELS` keys. One update request reads at most `LIVEWIRE_MAX_MODEL_LOOKUPS` models by their keys, for its components' properties, its calls' arguments and the `ModelKey`s it loads, and gets a `413` when it asks for more. A model that a request's properties and arguments name again is read once, until a component's own code runs, such as a hook or an action, which may change the record. Templates see the model's fields, which never reach the browser unless the template shows them.
 
 #### Models inside your own types
 
-A model inside another type, such as a form object of yours, would travel as JSON, with every field it serializes, and the browser could change it. Keep it as a [`ModelKey`]: the browser gets the key, which it can't change, and [`load`](https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ModelKey.html#method.load) reads the record again when you need it:
+A model inside another type, such as a form object of yours, would travel as JSON, with every field it serializes, and the browser could send back another record's key or fields that no record has. So no model is [`Wireable`], and a struct, an enum or a type alias that holds one doesn't compile as a property, or as a parameter of `mount`, an action or a listener:
+
+```rust,compile_fail,E0277
+# #[laravel::model::model] #[derive(serde::Deserialize)] pub struct Ticket { pub id: i64, pub subject: String }
+use laravel_livewire::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Default, Serialize, Deserialize, Wireable)]
+pub struct ReplyForm {
+    pub ticket: Option<Ticket>, // `Ticket` can't travel in a component's state
+    pub body: String,
+}
+```
+
+Keep it as a [`ModelKey`] there: the browser gets the key, which it can't change, and [`load`](https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ModelKey.html#method.load) reads the record again when you need it:
 
 ```rust,no_run
-# #[laravel::model::model] pub struct Ticket { pub id: i64, pub subject: String }
+# mod models {
+#     use laravel::auth::Authenticatable;
+#     #[derive(Clone)] pub struct User { pub team_id: i64 }
+#     impl Authenticatable for User {
+#         type Id = u64;
+#         fn auth_id(&self) -> u64 { 1 }
+#         fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+#         fn remember_token(&self) -> Option<&str> { None }
+#     }
+#     #[laravel::model::model] pub struct Ticket { pub id: i64, pub team_id: i64, pub subject: String }
+# }
+# fn main() {}
+use laravel::http::Request;
 use laravel_livewire::ModelKey;
 use laravel_livewire::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+use crate::models::{Ticket, User};
+
+#[derive(Clone, Default, Serialize, Deserialize, Wireable)]
 pub struct ReplyForm {
     pub ticket: Option<ModelKey<Ticket>>,
     pub body: String,
@@ -1057,6 +1116,13 @@ pub struct ReplyToTicket {
 impl ReplyToTicket {
     fn mount(&mut self, ticket: Ticket) {
         self.form.ticket = Some(ModelKey::new(&ticket));
+    }
+
+    async fn authorize(&mut self, request: &Request) -> laravel::Result<bool> {
+        let (Some(user), Some(ticket)) = (request.user::<User>().await?, &mut self.form.ticket) else {
+            return Ok(false);
+        };
+        Ok(ticket.load().await?.team_id == user.team_id)
     }
 
     #[action]
@@ -1074,7 +1140,7 @@ impl ReplyToTicket {
 }
 ```
 
-The page can't change, replace or remove a `ModelKey`, or anything that holds one, such as a list item. `#[derive(Component)]` refuses a model where it can't keep it by its key, such as in an `Option<Vec<..>>`, a map or a tuple, with an error that names `UseModelKeyForAModelInsideAnotherType`. It can't see inside your own types, so never derive `Deserialize` on a model that component state holds: without it, a struct that holds the model can't be a property either.
+The page can't change, replace or remove a `ModelKey`, or anything that holds one, such as a list item, and it can't make one where there was none. A `ModelKey` keeps the record it loaded for the rest of the request, so `send` doesn't read the ticket a second time.
 
 ### Authorization
 
@@ -1148,7 +1214,9 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
-An update of a component on a route with `admins_only` then passes it again, with the page's method and path. It runs the middleware given to the provider, with that one's settings, and it doesn't see the page's route parameters, so per-route checks belong in `authorize`. When the middleware answers instead of passing the request on, such as with a redirect to the login page, that answer goes back to the page.
+An update of a component on a route with `admins_only` then passes it again, with the page's method and path. The update runs the middleware given to the provider, not the copy on the route, so persistent middleware is a type without fields, such as a `#[middleware]` function or a unit struct: its copies can't differ. Given one with settings, such as `RequireRole("admin")`, the provider panics when the application starts. The middleware doesn't see the page's route parameters either, so what depends on a route's own settings or parameters belongs in `authorize`.
+
+A middleware has passed when it lets the request through and doesn't answer with an error on the way back. Otherwise its own answer, such as a redirect to the login page, goes back to the page.
 
 ### Errors
 
@@ -1195,10 +1263,12 @@ The page sends a component's state back with every request, and anyone can chang
 - The state belongs to the session that rendered it, and expires after `LIVEWIRE_SNAPSHOT_LIFETIME`. After a logout or a login, which give the session a new CSRF token, a page's old state is refused. With the `cookie` session driver, a copy of an old session cookie still works until the cookie expires.
 - [Persistent middleware](#persistent-middleware) of the page's route runs again on every update, and the [`authorize` hook](#authorization) checks the component's own rules, before anything else runs.
 - The page can call `#[action]` methods and the `#[on(..)]` listeners, and nothing else: not hooks, `render`, computed properties or other methods.
-- The page can change public properties that aren't `#[locked]` and aren't models, and nothing else: no [`ModelKey`] either, at any depth.
+- The page can change public properties that aren't `#[locked]` and aren't models, and nothing else: no [`ModelKey`] either, at any depth, and it can't make one.
+- A model never travels with its fields. What isn't a model travels as it is and must be [`Wireable`], which no model is and no type that holds one: such a property, or such a parameter of `mount`, an action or a listener, doesn't compile.
 - Values and parameters are read with serde into the types you declared. Values nest at most 32 levels deep.
-- The update endpoint is in the `web` group, so it checks the session's CSRF token. Its body, and the number of components, changes, calls and model keys in it, are limited, and each component may come once. Nothing limits how often a browser sends updates: add `Throttle` [to the endpoint](#changing-the-configuration-in-code).
-- A redirect goes to a path or an `http` or `https` URL only, and components nest at most 64 levels deep.
+- The update endpoint is in the `web` group, so it checks the session's CSRF token. Its body, the number of components, changes, calls and model keys in it, and the models it reads in all are limited, and each component may come once. Nothing limits how often a browser sends updates: add `Throttle` [to the endpoint](#changing-the-configuration-in-code).
+- A redirect goes to a path or an `http` or `https` URL only. Components nest at most 64 levels deep, and one request mounts at most `LIVEWIRE_MAX_MOUNTS` of them.
+- A child component mounts again under its key only with the parameters it first had. A child with a new key mounts with what the parent's state gives it, before its own `authorize` runs: see [nested components](#nested-components).
 - State from a deployment with another `APP_URL` or `APP_KEY`, such as staging, or from another release, is refused. State that names another host than the request's is refused too, but a client chooses its own `Host` header, so give each deployment its own `APP_URL` or key.
 
 Component state can't keep a single-use rule on its own: the page can send the same state again, in another request, as often as it likes until it expires. A redeemed coupon or a one-time payment needs a record in the database that the action checks and changes in one step.
@@ -1208,8 +1278,9 @@ Component state can't keep a single-use rule on its own: the page can send the s
 | `400` | The request or a component's state is malformed, a component comes twice, a value nests too deeply, an action's parameter doesn't fit its type, or a component redirects to a URL that isn't a path or an http(s) URL |
 | `403` | `authorize` returned `false`, or a persistent middleware refused with it |
 | `404` | The page calls something that isn't an action, sends an event the component doesn't listen to, changes a property that doesn't exist, or sends state that names another host |
-| `413` | The request is larger than the limits allow |
-| `419` | The state was changed, expired, belongs to another session, release or deployment, names no component, or would mount a child again with other parameters; the page changes a locked property or a model; the page's route is gone; or the CSRF token is missing |
+| `413` | The request is larger than the limits allow, or reads more models than `LIVEWIRE_MAX_MODEL_LOOKUPS` |
+| `419` | The state was changed, expired, belongs to another session, release or deployment, names no component, or would mount a child again with other parameters; the page changes a locked property or a model, or makes one; the page's route is gone; or the CSRF token is missing |
+| `500` | Components nest more than 64 levels deep, or the request mounts more than `LIVEWIRE_MAX_MOUNTS` of them |
 
 ### The JavaScript
 
@@ -1297,6 +1368,7 @@ The test route that mounts components only exists while `APP_ENV` is `testing`, 
 | `session()->flash('status', '..')` | `self.flash("status", "..")` |
 | Models as properties | The same, by route key |
 | A model inside a `Form` object or an array | [`ModelKey<T>`](#models-inside-your-own-types) |
+| A class of your own as a property, with `Wireable` | A struct or an enum with `#[derive(Serialize, Deserialize, Wireable)]` |
 | `Livewire::test(Counter::class)` | `Livewire::test::<Counter>(&app).await` |
 | `->set()`, `->call()`, `->assertSet()`, `->assertSee()`, `->assertHasErrors()`, `->assertDispatched()`, `->assertRedirect()` | `.set()`, `.call()`, `.assert_set()`, `.assert_see()`, `.assert_has_errors()`, `.assert_dispatched()`, `.assert_redirect()` |
 | `Livewire::actingAs($user)` | `.acting_as(&user)` before awaiting `Livewire::test` |
@@ -1314,8 +1386,10 @@ Some things work differently:
 - `mount` gets its parameters by name, and a `&Request`. Services come from `laravel::resolve`, not from `mount`'s parameters.
 - Event names are fixed: `#[On('post-updated.{post.id}')]` and `getListeners()` have no counterpart.
 - The state's signature is not PHP Livewire's, so pages of a PHP application can't talk to a Rust one. The state also belongs to its session and expires, which PHP's doesn't.
-- `authorize` runs before `boot` and `hydrate` on a request from the page. Persistent middleware runs the provider's copy of the middleware, without the page's route parameters.
-- The derive refuses a model inside a type it can see, such as an array, and a model inside a type of your own needs `ModelKey`, where PHP keeps any model by its key.
+- `authorize` runs before `boot` and `hydrate` on a request from the page. Persistent middleware is a type without fields, and runs without the page's route parameters, where PHP runs the route's own middleware with its parameters.
+- A model inside another type needs `ModelKey`, where PHP keeps any model by its key. A type that holds a model as it is doesn't compile.
+- A child that its parent hid for a while mounts again under its key only with the parameters it first had, where PHP mounts it with the new ones: put what changes into the key.
+- Within one request, a model that several properties or arguments name is read once, until a component's own code runs.
 
 Not carried over yet: file uploads, pagination, `#[Url]`, lazy components, `wire:poll`, streaming, `#[Reactive]` and `#[Modelable]`, `Form` classes beyond structs with rules, and Blade's `@script`, `@assets` and `@persist`.
 
@@ -1344,5 +1418,6 @@ MIT. See [LICENSE.md](LICENSE.md). livewire.js, in `dist/`, is Livewire's, under
 
 [`Attempt`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Attempt.html
 [`ModelKey`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ModelKey.html
+[`Wireable`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/trait.Wireable.html
 [`Dispatch`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.Dispatch.html
 [`ErrorBag`]: https://docs.rs/laravel-livewire/latest/laravel_livewire/struct.ErrorBag.html

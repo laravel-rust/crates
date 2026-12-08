@@ -51,6 +51,38 @@ pub(crate) fn contains_model(value: &Value) -> bool {
     }
 }
 
+/// Every model marker in `value`, as JSON text, as often as it is there.
+pub(crate) fn markers(value: &Value) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![value];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Object(entries) if entries.contains_key(MODEL_MARKER) => {
+                found.push(value.to_string());
+            }
+            Value::Object(entries) => stack.extend(entries.values()),
+            Value::Array(items) => stack.extend(items),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Whether `after` holds a model marker that `before` doesn't: an update may drop a marker with
+/// what holds it, or move one as a list closes up, but never make one.
+pub(crate) fn makes_marker(before: &Value, after: &Value) -> bool {
+    let mut known = markers(before);
+    markers(after).into_iter().any(|marker| {
+        match known.iter().position(|candidate| *candidate == marker) {
+            Some(index) => {
+                known.swap_remove(index);
+                false
+            }
+            None => true,
+        }
+    })
+}
+
 /// Whether an update at `path` (the segments after the property's name) of the property `tree`
 /// reaches into a model, or replaces something that holds one.
 pub(crate) fn touches_model(tree: &Value, path: &[&str]) -> bool {
@@ -825,6 +857,33 @@ mod tests {
     enum Status {
         Draft,
         Published,
+    }
+
+    #[test]
+    fn an_update_may_drop_or_move_a_model_marker_but_not_make_one() {
+        let marker = |key: &str| json!({ MODEL_MARKER: "note", "key": key });
+        let before = json!({ "notes": [marker("1"), marker("2")], "other": { "key": "3" } });
+
+        // Dropped with what holds it, or moved as the list closes up...
+        assert!(!makes_marker(
+            &before,
+            &json!({ "notes": [marker("2")], "other": {} })
+        ));
+        assert!(!makes_marker(&before, &before));
+        // ...but never a new one, another key, or one more of the same.
+        let made = json!({ "notes": [marker("1"), marker("2")], "other": marker("3") });
+        assert!(makes_marker(&before, &made));
+        assert!(makes_marker(&before, &json!({ "notes": [marker("9")] })));
+        assert!(makes_marker(
+            &before,
+            &json!({ "notes": [marker("1"), marker("1")] })
+        ));
+        // Half a marker counts: its other half may come with the next update.
+        assert!(makes_marker(
+            &json!({}),
+            &json!({ "a": { MODEL_MARKER: "note" } })
+        ));
+        assert_eq!(markers(&before).len(), 2);
     }
 
     #[test]

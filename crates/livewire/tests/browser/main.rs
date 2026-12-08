@@ -6,6 +6,7 @@ mod support;
 
 mod capture;
 mod review;
+mod round2;
 
 use laravel::Application;
 use laravel_dusk::prelude::*;

@@ -44,7 +44,8 @@ impl PropertyInfo {
 /// snapshot, comes back with each request, and the browser may change it unless it is
 /// `#[locked]`. A property whose type is a model (a type with `#[model]`, or any type that
 /// implements both `RouteModel` and `RouteParam`), an `Option` of one or a `Vec` of them, travels
-/// as its route key only, and is found again on every request.
+/// as its route key only, and is found again on every request. Every other property travels as
+/// it is, so its type is [`Wireable`](crate::Wireable), which no model is.
 pub trait Properties: Default + Send + Sync + 'static {
     /// The public properties.
     fn properties() -> &'static [PropertyInfo];
@@ -89,8 +90,9 @@ pub trait Properties: Default + Send + Sync + 'static {
     /// Checks the properties' `#[validate(..)]` rules.
     fn validate_properties(&self) -> BoxFuture<'_, Result<(), ValidationError>>;
 
-    /// Checks the `#[validate(..)]` rules of the property `name` alone, or every property's when
-    /// its rules name other fields, as `same(..)` and `required_with(..)` do.
+    /// Checks the `#[validate(..)]` rules of the property `name` alone. The rules see every
+    /// property's value, so `same(..)`, `required_with(..)` and custom rules that read another
+    /// field find it.
     fn validate_property(&self, name: &str) -> BoxFuture<'_, Result<(), ValidationError>>;
 }
 
@@ -516,13 +518,13 @@ pub trait Component: Properties {
     }
 
     /// Checks the rules of one field, such as `form.email`, keeping the other fields' errors.
-    /// Only the rules of the field's property run, unless they name other fields.
+    /// Only the rules of the field's property run, and they see every property's value.
     #[track_caller]
     fn validate_only<'a>(&'a self, field: &'a str) -> BoxFuture<'a, laravel::Result<()>> {
         let frame = Frame::expect("validate_only()");
         let property = field.split('.').next().unwrap_or(field);
         Box::pin(async move {
-            crate::lifecycle::only(&frame, field, self.validate_property(property).await)
+            crate::lifecycle::only(&frame, &[field], self.validate_property(property).await)
         })
     }
 

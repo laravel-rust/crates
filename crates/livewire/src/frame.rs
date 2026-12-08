@@ -2,7 +2,7 @@
 //! (the frame). Both live in task-locals, so a component's methods reach them through `self`
 //! without taking them as arguments.
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -65,6 +65,13 @@ struct ScopeState {
     seen: HashSet<String>,
     /// The pages whose persistent middleware this request already passed.
     passed: HashSet<String>,
+    /// How many components this request mounted.
+    mounted: usize,
+    /// How many models this request read by their keys, for properties and arguments.
+    lookups: usize,
+    /// The models Livewire read for properties and arguments, by type and key, since a
+    /// component's own code last ran: a `None` is a key that no record has.
+    models: HashMap<(TypeId, String), Arc<dyn Any + Send + Sync>>,
 }
 
 /// The deepest that components may nest in one render, counting from the component or page
@@ -244,6 +251,46 @@ impl Scope {
         }
         state.depth += 1;
         Ok(Nesting(Arc::clone(self), state.depth))
+    }
+
+    /// Counts one more component that this request mounts, and returns how many that makes.
+    pub(crate) fn count_mount(&self) -> usize {
+        let mut state = lock(&self.state);
+        state.mounted += 1;
+        state.mounted
+    }
+
+    /// Counts one more model that this request reads by its key, and returns how many that makes.
+    pub(crate) fn count_lookup(&self) -> usize {
+        let mut state = lock(&self.state);
+        state.lookups += 1;
+        state.lookups
+    }
+
+    /// The model of type `T` with `key` as this request read it, if it did since a component's
+    /// code last ran: `Some(None)` when no record has the key.
+    pub(crate) fn model<T: Clone + Send + Sync + 'static>(&self, key: &str) -> Option<Option<T>> {
+        lock(&self.state)
+            .models
+            .get(&(TypeId::of::<T>(), key.to_owned()))
+            .and_then(|found| found.downcast_ref::<Option<T>>())
+            .cloned()
+    }
+
+    /// Remembers what reading the model of type `T` with `key` found.
+    pub(crate) fn remember_model<T: Clone + Send + Sync + 'static>(
+        &self,
+        key: String,
+        model: Option<T>,
+    ) {
+        lock(&self.state)
+            .models
+            .insert((TypeId::of::<T>(), key), Arc::new(model));
+    }
+
+    /// Forgets the models this request read: a component's code ran, and may have changed them.
+    pub(crate) fn forget_models(&self) {
+        lock(&self.state).models.clear();
     }
 
     /// Records that this request updates the component `id`, and whether it already did.

@@ -200,6 +200,9 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
             .iter()
             .find(|method| name_of(&method.sig.ident) == name)
     };
+    // Held while the component's own code runs: when it ends, Livewire forgets the models the
+    // request read, since the code may have changed them...
+    let ran = quote!(let _ran = #lw::__private::component_code(););
     let mount_params: Vec<String> = match hook("mount") {
         Some(mount) => parameters(&mount.sig)?
             .into_iter()
@@ -216,7 +219,7 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
                 quote!((&&&&#lw::__private::Kind::<#ty>::new()).read_arg(args, #position, #name).await?),
             )
         })?;
-        hook_arms.push(quote!(#lw::Hook::Mount(args) => { let _ = &args; #call; }));
+        hook_arms.push(quote!(#lw::Hook::Mount(args) => { #ran let _ = &args; #call; }));
     }
     for (hook_name, variant) in [
         ("boot", quote!(Boot)),
@@ -227,25 +230,26 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
     ] {
         if let Some(method) = hook(hook_name) {
             let call = invoke(method, fixed(hook_name, &[]))?;
-            hook_arms.push(quote!(#lw::Hook::#variant => { #call; }));
+            hook_arms.push(quote!(#lw::Hook::#variant => { #ran #call; }));
         }
     }
     for (hook_name, variant) in [("updating", quote!(Updating)), ("updated", quote!(Updated))] {
         if let Some(method) = hook(hook_name) {
             let call = invoke(method, fixed(hook_name, &[quote!(path), quote!(value)]))?;
             hook_arms.push(
-                quote!(#lw::Hook::#variant { path, value } => { let _ = (&path, &value); #call; }),
+                quote!(#lw::Hook::#variant { path, value } => { #ran let _ = (&path, &value); #call; }),
             );
         }
     }
     if let Some(method) = hook("rendered") {
         let call = invoke(method, fixed("rendered", &[quote!(html)]))?;
-        hook_arms.push(quote!(#lw::Hook::Rendered(html) => { let _ = &html; #call; }));
+        hook_arms.push(quote!(#lw::Hook::Rendered(html) => { #ran let _ = &html; #call; }));
     }
     if let Some(method) = hook("authorize") {
         let call = invoke(method, fixed("authorize", &[quote!(attempt)]))?;
         hook_arms.push(quote! {
             #lw::Hook::Authorize(attempt) => {
+                #ran
                 let _ = &attempt;
                 let allowed = #call;
                 return ::core::result::Result::Ok(#lw::HookOutcome::Allowed(#lw::__private::allowed(allowed)));
@@ -256,6 +260,7 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
         let call = invoke(method, fixed("exception", &[quote!(error)]))?;
         hook_arms.push(quote! {
             #lw::Hook::Exception(error) => {
+                #ran
                 let _ = &error;
                 let handled = #call;
                 return ::core::result::Result::Ok(#lw::HookOutcome::Handled(#lw::__private::handled(handled)));
@@ -266,6 +271,7 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
         let call = invoke(method, fixed("title", &[]))?;
         hook_arms.push(quote! {
             #lw::Hook::Title => {
+                #ran
                 let title = #call;
                 return ::core::result::Result::Ok(#lw::HookOutcome::Title(#lw::__private::title(title)));
             }
@@ -284,7 +290,7 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
                 let call = invoke(method, fixed(&hook_name, &[quote!(value), quote!(key)]))?;
                 // A hook for a field that doesn't exist fails to compile here...
                 let check = quote_spanned!(method.sig.ident.span()=> let _ = |component: &Self| { let _ = &component.#field; };);
-                Ok(quote!(#property => { #check #call; }))
+                Ok(quote!(#property => { #ran #check #call; }))
             })
             .collect::<syn::Result<Vec<_>>>()?;
         if !arms.is_empty() {
@@ -307,9 +313,24 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
             let call = invoke(method, |position, parameter, ty| {
                 Ok(quote!((&&&&#lw::__private::Kind::<#ty>::new()).read_arg(&args, #position, #parameter).await?))
             })?;
-            Ok(quote!(#name => { let value = #call; #lw::__private::returned(value) }))
+            Ok(quote!(#name => { #ran let value = #call; #lw::__private::returned(value) }))
         })
         .collect::<syn::Result<Vec<_>>>()?;
+
+    // What the browser sends as an argument travels as a model's key or as it is, and then it
+    // has to be `Wireable`, as a property has to be. So does what `mount` is given: a template
+    // may pass on what the page changed in the parent...
+    let mut argument_checks = Vec::new();
+    for method in callables.iter().chain(hook("mount")) {
+        for (_, ty) in parameters(&method.sig)? {
+            if is_request(&ty) {
+                continue;
+            }
+            argument_checks.push(quote_spanned! {ty.span()=>
+                (&&&&#lw::__private::Kind::<#ty>::new()).travels().wireable();
+            });
+        }
+    }
 
     let computed_entries = computed
         .iter()
@@ -333,6 +354,7 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
             }
             Ok(quote! {
                 {
+                    #ran
                     #request
                     let value = #call;
                     data.insert(::std::string::String::from(#name), #lw::__private::to_template(&value)?);
@@ -344,7 +366,7 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
     let render = match hook("render") {
         Some(method) => {
             let call = invoke(method, fixed("render", &[]))?;
-            quote!(::core::result::Result::Ok(#lw::__private::rendered_view(#call)))
+            quote!({ #ran ::core::result::Result::Ok(#lw::__private::rendered_view(#call)) })
         }
         None => quote!(::core::result::Result::Ok(::core::option::Option::None)),
     };
@@ -361,7 +383,16 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
 
         const _: () = {
             #[allow(unused_imports)]
-            use #lw::__private::{ModelKind as _, ModelListKind as _, OptionalModelKind as _, PlainKind as _};
+            use #lw::__private::{
+                ModelKind as _, ModelListKind as _, OptionalModelKind as _, PlainKind as _,
+                TravelsModel as _, TravelsPlain as _,
+            };
+
+            // First, so that an argument which can't travel says so before anything else...
+            #[allow(dead_code)]
+            fn __livewire_arguments_travel() {
+                #(#argument_checks)*
+            }
 
             #[automatically_derived]
             impl #lw::Component for #self_ty {
@@ -429,6 +460,7 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
                     ::std::boxed::Box::pin(async move { #render })
                 }
             }
+
         };
 
         #lw::__private::inventory::submit! {

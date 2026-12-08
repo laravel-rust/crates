@@ -46,9 +46,15 @@ impl LivewireServiceProvider {
     /// the component does anything. `Authenticate`, `RequireVerifiedEmail` and
     /// `RedirectIfAuthenticated` are persistent already. Call it more than once to add more.
     ///
-    /// The update runs the middleware given here, not the route's own copy, so it suits
-    /// middleware without per-route settings. It sees the page's method, path and headers, but
-    /// not the page's route parameters.
+    /// The update runs the middleware given here, not the route's own copy, so it takes a
+    /// middleware type without fields, such as a `#[middleware]` function or a unit struct: its
+    /// copies can't differ. It sees the page's method, path and headers, but not the page's route
+    /// parameters. Check what depends on the route in the component's `authorize` hook.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a middleware type with fields, such as `RequireRole("admin")`: the route's
+    /// copy could be set up differently from the one given here.
     #[must_use]
     pub fn persistent_middleware(self, middleware: impl IntoMiddleware) -> Self {
         self.persistent

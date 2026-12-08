@@ -4,9 +4,9 @@
 [![Documentation](https://docs.rs/laravel-livewire-macros/badge.svg)](https://docs.rs/laravel-livewire-macros)
 [![CI](https://github.com/laravel-rust/crates/actions/workflows/ci.yml/badge.svg)](https://github.com/laravel-rust/crates/actions/workflows/ci.yml)
 
-The procedural macros of [laravel-livewire](https://crates.io/crates/laravel-livewire), Livewire for Laravel Rust: `#[derive(Component)]`, which reads a component's fields, and `#[component]`, which reads its methods.
+The procedural macros of [laravel-livewire](https://crates.io/crates/laravel-livewire), Livewire for Laravel Rust: `#[derive(Component)]`, which reads a component's fields, `#[component]`, which reads its methods, and `#[derive(Wireable)]`, for a struct or an enum of your own in a component's state.
 
-Don't depend on this crate yourself. `laravel-livewire` re-exports both macros, and the code they write calls into it:
+Don't depend on this crate yourself. `laravel-livewire` re-exports the macros, and the code they write calls into it:
 
 ```rust,ignore
 use laravel_livewire::prelude::*;

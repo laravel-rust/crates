@@ -22,6 +22,7 @@ mod registry;
 mod snapshot;
 mod testing;
 mod value;
+mod wireable;
 
 use std::pin::Pin;
 
@@ -40,14 +41,15 @@ pub use crate::page::page;
 pub use crate::provider::LivewireServiceProvider;
 pub use crate::registry::Registration;
 pub use crate::testing::{Livewire, PendingTest, Testable};
-pub use laravel_livewire_macros::{Component, component};
+pub use crate::wireable::Wireable;
+pub use laravel_livewire_macros::{Component, Wireable, component};
 
 /// A boxed future that can move between threads, as the traits' methods return.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// What a component's module needs: `use laravel_livewire::prelude::*;`.
 pub mod prelude {
-    pub use crate::{Attempt, Component, component};
+    pub use crate::{Attempt, Component, Wireable, component};
 }
 
 /// What the macros' code calls. Not public API.
@@ -63,12 +65,49 @@ pub mod __private {
 
     pub use crate::BoxFuture;
     pub use crate::kind::{
-        Kind, ModelCheckModel, ModelCheckPlain, ModelKind, ModelListKind, ModelProbe, NotAModel,
-        OptionalModelKind, PlainKind, UseModelKeyForAModelInsideAnotherType,
+        AModelIsNeverWireable, Kind, ModelCheckModel, ModelCheckPlain, ModelKind, ModelListKind,
+        ModelProbe, NotAModel, OptionalModelKind, PlainKind, TravelsAsJson, TravelsByKey,
+        TravelsModel, TravelsPlain,
     };
     pub use crate::registry::{Registration, component_name};
+    pub use crate::wireable::{Sealed, wireable};
 
+    use crate::Properties;
     use crate::frame::{Frame, Scope};
+
+    /// Held while a component's own code runs: a hook, an action, a listener, `render` or a
+    /// computed property. Dropping it makes the request forget the models it read for properties
+    /// and arguments, because the code may have changed them.
+    #[derive(Debug)]
+    #[must_use = "the request forgets its models when this is dropped"]
+    pub struct ComponentCode(());
+
+    impl Drop for ComponentCode {
+        fn drop(&mut self) {
+            if let Some(scope) = Scope::current() {
+                scope.forget_models();
+            }
+        }
+    }
+
+    /// Marks a run of a component's own code.
+    pub const fn component_code() -> ComponentCode {
+        ComponentCode(())
+    }
+
+    /// Checks `rules` against every property of the component, as the template sees them, so
+    /// that a rule which reads another field finds it, whether that field has rules or not.
+    pub fn validate<P: Properties>(
+        properties: &P,
+        rules: laravel::validation::Rules,
+    ) -> BoxFuture<'_, Result<(), laravel::validation::ValidationError>> {
+        Box::pin(async move {
+            let input = properties
+                .template_properties()
+                .map_err(laravel::validation::ValidationError::Failed)?;
+            rules.validate(&input).await
+        })
+    }
 
     /// A JSON map, as properties are dehydrated into.
     pub type Map = serde_json::Map<String, Value>;

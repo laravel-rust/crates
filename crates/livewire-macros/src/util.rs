@@ -1,7 +1,8 @@
 //! Helpers shared by the two macros.
 
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{quote, quote_spanned};
+use syn::spanned::Spanned;
 use syn::{FnArg, GenericArgument, PathArguments, ReturnType, Signature, Type};
 
 /// The path the generated code reaches the runtime through.
@@ -13,6 +14,107 @@ pub(crate) fn krate() -> TokenStream {
 pub(crate) fn name_of(ident: &syn::Ident) -> String {
     let name = ident.to_string();
     name.strip_prefix("r#").map_or(name.clone(), str::to_owned)
+}
+
+/// Whether a field has `#[wireable(unchecked)]`: its type holds no model, though it isn't
+/// `Wireable`, such as a type from another crate.
+pub(crate) fn unchecked(attrs: &[syn::Attribute]) -> syn::Result<bool> {
+    let mut found = false;
+    for attribute in attrs
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("wireable"))
+    {
+        if !matches!(attribute.meta, syn::Meta::List(_)) {
+            return Err(syn::Error::new_spanned(
+                attribute,
+                "write `#[wireable(unchecked)]`",
+            ));
+        }
+        attribute.parse_nested_meta(|meta| {
+            if meta.path.is_ident("unchecked") {
+                found = true;
+                Ok(())
+            } else {
+                Err(meta.error("write `#[wireable(unchecked)]`"))
+            }
+        })?;
+    }
+    Ok(found)
+}
+
+/// Statements that fail to compile when `ty`, if `itself` is set, or a type it is written with
+/// is a model: for a `#[wireable(unchecked)]` field, which vouches for a type from another
+/// crate, not for a model that the field's own type names. A `ModelKey<T>` keeps its model by
+/// its key, so its `T` isn't looked into.
+pub(crate) fn model_probes(ty: &Type, itself: bool) -> Vec<TokenStream> {
+    fn collect(ty: &Type, itself: bool, probes: &mut Vec<TokenStream>) {
+        let lw = krate();
+        if itself {
+            probes.push(quote_spanned! {ty.span()=>
+                let _: #lw::__private::NotAModel =
+                    (&&#lw::__private::ModelProbe::<#ty>::new()).livewire_model_check();
+            });
+        }
+        for inner in inner_types(ty) {
+            collect(inner, true, probes);
+        }
+    }
+    let mut probes = Vec::new();
+    collect(ty, itself, &mut probes);
+    probes
+}
+
+/// `T` of `Option<T>` and `Vec<T>`, where a component's property may hold a model.
+pub(crate) fn option_or_vec_inner(ty: &Type) -> Option<&Type> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    let segment = path.path.segments.last()?;
+    if segment.ident != "Option" && segment.ident != "Vec" {
+        return None;
+    }
+    match &segment.arguments {
+        PathArguments::AngleBracketed(arguments) if arguments.args.len() == 1 => {
+            match arguments.args.first()? {
+                GenericArgument::Type(inner) => Some(inner),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The types `ty` is written with, one level down: generic arguments, tuple items, array items
+/// and references' targets.
+fn inner_types(ty: &Type) -> Vec<&Type> {
+    match ty {
+        Type::Path(path) => {
+            let Some(segment) = path.path.segments.last() else {
+                return Vec::new();
+            };
+            if segment.ident == "ModelKey" {
+                return Vec::new();
+            }
+            match &segment.arguments {
+                PathArguments::AngleBracketed(arguments) => arguments
+                    .args
+                    .iter()
+                    .filter_map(|argument| match argument {
+                        GenericArgument::Type(inner) => Some(inner),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            }
+        }
+        Type::Tuple(tuple) => tuple.elems.iter().collect(),
+        Type::Array(array) => vec![&array.elem],
+        Type::Slice(slice) => vec![&slice.elem],
+        Type::Reference(reference) => vec![&reference.elem],
+        Type::Paren(paren) => vec![&paren.elem],
+        Type::Group(group) => vec![&group.elem],
+        _ => Vec::new(),
+    }
 }
 
 /// Whether a type is `&Request` (any path that ends in `Request`), the parameter that receives

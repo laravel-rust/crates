@@ -3,18 +3,17 @@
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
-use syn::{
-    Attribute, Data, DataStruct, DeriveInput, Fields, GenericArgument, Ident, Meta, PathArguments,
-    Type, Visibility,
-};
+use syn::{Attribute, Data, DataStruct, DeriveInput, Fields, Ident, Meta, Type, Visibility};
 
-use crate::util::{krate, name_of};
+use crate::util::{krate, model_probes, name_of, option_or_vec_inner, unchecked};
 
 struct Property<'a> {
     ident: &'a Ident,
     name: String,
     ty: &'a Type,
     locked: bool,
+    /// `#[wireable(unchecked)]`: the type holds no model, though it isn't `Wireable`.
+    unchecked: bool,
     rules: Vec<&'a Attribute>,
 }
 
@@ -36,11 +35,13 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         ));
     };
     if let Some(attribute) = input.attrs.iter().find(|attribute| {
-        attribute.path().is_ident("locked") || attribute.path().is_ident("validate")
+        attribute.path().is_ident("locked")
+            || attribute.path().is_ident("validate")
+            || attribute.path().is_ident("wireable")
     }) {
         return Err(syn::Error::new_spanned(
             attribute,
-            "put `#[locked]` and `#[validate(..)]` on the fields they protect",
+            "put `#[locked]`, `#[validate(..)]` and `#[wireable(unchecked)]` on the fields they are about",
         ));
     }
 
@@ -64,11 +65,19 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                 "write `#[locked]` without arguments",
             ));
         }
+        let unchecked_attribute = field
+            .attrs
+            .iter()
+            .find(|attribute| attribute.path().is_ident("wireable"));
+        let unchecked = unchecked(&field.attrs)?;
         if !matches!(field.vis, Visibility::Public(_)) {
-            if let Some(attribute) = locked.or_else(|| rules.first().copied()) {
+            if let Some(attribute) = locked
+                .or_else(|| rules.first().copied())
+                .or(unchecked_attribute)
+            {
                 return Err(syn::Error::new_spanned(
                     attribute,
-                    "only `pub` fields are public properties: a private field never reaches the browser, so it needs no `#[locked]` or `#[validate]`",
+                    "only `pub` fields are public properties: a private field never reaches the browser, so it needs no `#[locked]`, `#[validate]` or `#[wireable]`",
                 ));
             }
             continue;
@@ -78,6 +87,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             name: name_of(ident),
             ty: &field.ty,
             locked: locked.is_some(),
+            unchecked,
             rules,
         });
     }
@@ -141,15 +151,34 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         }
     });
     let validate = validation(name, &properties);
-    let model_checks: Vec<TokenStream> = properties
-        .iter()
-        .flat_map(|property| model_checks(property.ty))
-        .collect();
+    // A model travels as its key. Everything else travels as it is, so it has to be `Wireable`,
+    // which no model is, wherever in the type it sits...
+    let travel_checks = properties.iter().map(|property| {
+        let ty = property.ty;
+        if property.unchecked {
+            // Taken as it is, but not with a model that the type itself names: the property may
+            // be a model, an `Option` of one or a `Vec` of them, and holds none anywhere else...
+            let probes = model_probes(option_or_vec_inner(ty).unwrap_or(ty), false);
+            return quote!(#(#probes)*);
+        }
+        quote_spanned! {ty.span()=>
+            (&&&&#lw::__private::Kind::<#ty>::new()).travels().wireable();
+        }
+    });
 
     Ok(quote! {
         const _: () = {
             #[allow(unused_imports)]
-            use #lw::__private::{ModelKind as _, ModelListKind as _, OptionalModelKind as _, PlainKind as _};
+            use #lw::__private::{
+                ModelCheckModel as _, ModelCheckPlain as _, ModelKind as _, ModelListKind as _,
+                OptionalModelKind as _, PlainKind as _, TravelsModel as _, TravelsPlain as _,
+            };
+
+            // First, so that a property which can't travel says so before anything else...
+            #[allow(dead_code, clippy::let_underscore_untyped)]
+            fn __livewire_properties_travel() {
+                #(#travel_checks)*
+            }
 
             #[automatically_derived]
             impl #lw::Properties for #name {
@@ -220,95 +249,14 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                 #validate
             }
 
-            // A model may be a property, `Option` of one or `Vec` of them, which travel as keys.
-            // Anywhere else it would travel whole, so these checks fail to compile for it...
-            #[allow(dead_code, clippy::let_underscore_untyped)]
-            fn __livewire_model_positions() {
-                #[allow(unused_imports)]
-                use #lw::__private::{ModelCheckModel as _, ModelCheckPlain as _};
-                #(#model_checks)*
-            }
         };
     })
 }
 
-/// The checks that no model sits where the derive can't keep it by its key: anywhere in `ty`
-/// but `ty` itself, `Option<T>` or `Vec<T>`, or inside a `ModelKey<T>`.
-fn model_checks(ty: &Type) -> Vec<TokenStream> {
-    let mut checks = Vec::new();
-    match supported_inner(ty) {
-        Some(inner) => nested_checks(inner, &mut checks),
-        None => nested_checks(ty, &mut checks),
-    }
-    checks
-}
-
-/// `T` of `Option<T>` and `Vec<T>`, where a model may also go.
-fn supported_inner(ty: &Type) -> Option<&Type> {
-    let Type::Path(path) = ty else {
-        return None;
-    };
-    let segment = path.path.segments.last()?;
-    if segment.ident != "Option" && segment.ident != "Vec" {
-        return None;
-    }
-    match &segment.arguments {
-        PathArguments::AngleBracketed(arguments) if arguments.args.len() == 1 => {
-            match arguments.args.first()? {
-                GenericArgument::Type(inner) => Some(inner),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-/// Checks every type inside `ty`, but not `ty` itself, which may be a model.
-fn nested_checks(ty: &Type, checks: &mut Vec<TokenStream>) {
-    for inner in inner_types(ty) {
-        let lw = krate();
-        checks.push(quote_spanned! {inner.span()=>
-            let _: #lw::__private::NotAModel = (&&#lw::__private::ModelProbe::<#inner>::new()).livewire_model_check();
-        });
-        nested_checks(inner, checks);
-    }
-}
-
-/// The types `ty` is made of, one level down: generic arguments, tuple items, array items and
-/// references' targets. A `ModelKey<T>` keeps its model by its key, so its `T` isn't looked into.
-fn inner_types(ty: &Type) -> Vec<&Type> {
-    match ty {
-        Type::Path(path) => {
-            let Some(segment) = path.path.segments.last() else {
-                return Vec::new();
-            };
-            if segment.ident == "ModelKey" {
-                return Vec::new();
-            }
-            match &segment.arguments {
-                PathArguments::AngleBracketed(arguments) => arguments
-                    .args
-                    .iter()
-                    .filter_map(|argument| match argument {
-                        GenericArgument::Type(inner) => Some(inner),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            }
-        }
-        Type::Tuple(tuple) => tuple.elems.iter().collect(),
-        Type::Array(array) => vec![&array.elem],
-        Type::Slice(slice) => vec![&slice.elem],
-        Type::Reference(reference) => vec![&reference.elem],
-        Type::Paren(paren) => vec![&paren.elem],
-        Type::Group(group) => vec![&group.elem],
-        _ => Vec::new(),
-    }
-}
-
-/// `validate_properties`: the `#[validate(..)]` fields copied into a struct of their own, which
-/// derives Laravel Rust's `Validate` with the same rules.
+/// `validate_properties` and `validate_property`: the `#[validate(..)]` fields copied into
+/// structs of their own, which derive Laravel Rust's `Validate` for the same rules. The rules
+/// check every property's value, so a rule that reads another field finds it, whether that
+/// field has rules or not.
 fn validation(name: &Ident, properties: &[Property<'_>]) -> TokenStream {
     let lw = krate();
     let validated: Vec<&Property<'_>> = properties
@@ -338,12 +286,10 @@ fn validation(name: &Ident, properties: &[Property<'_>]) -> TokenStream {
         let rules = &property.rules;
         quote!(#(#rules)* #ident: #ty,)
     });
-    let clones = validated.iter().map(|property| {
-        let ident = property.ident;
-        quote!(#ident: ::core::clone::Clone::clone(&self.#ident),)
-    });
 
-    // A property's own rules, alone, unless they name another field...
+    // A property's own rules, alone, unless they name another field, which the rules' struct
+    // then has to have: such a property is checked with the others' rules, and the caller
+    // keeps its messages...
     let single = validated.iter().map(|property| {
         let (ident, ty, property_name) = (property.ident, property.ty, &property.name);
         if property.rules.iter().any(|rules| names_other_fields(rules)) {
@@ -359,8 +305,10 @@ fn validation(name: &Ident, properties: &[Property<'_>]) -> TokenStream {
                     #(#rules)* #ident: #ty,
                 }
 
-                let rules = #single_struct { #ident: ::core::clone::Clone::clone(&self.#ident) };
-                ::std::boxed::Box::pin(async move { ::laravel::validation::Validate::validate(&rules).await })
+                #lw::__private::validate(
+                    self,
+                    <#single_struct as ::laravel::validation::Validate>::declared_rules(),
+                )
             }
         }
     });
@@ -375,9 +323,10 @@ fn validation(name: &Ident, properties: &[Property<'_>]) -> TokenStream {
                 #(#fields)*
             }
 
-            let rules = #rules_struct { #(#clones)* };
-
-            ::std::boxed::Box::pin(async move { ::laravel::validation::Validate::validate(&rules).await })
+            #lw::__private::validate(
+                self,
+                <#rules_struct as ::laravel::validation::Validate>::declared_rules(),
+            )
         }
 
         fn validate_property(
@@ -392,15 +341,14 @@ fn validation(name: &Ident, properties: &[Property<'_>]) -> TokenStream {
     }
 }
 
-/// The rules that read another field of the input, so that a property with them is checked
-/// with the others.
+/// The rules that name another field of the input, so that a property with them is checked
+/// with the others' rules.
 const CROSS_FIELD_RULES: &[&str] = &[
     "accepted_if",
     "after",
     "after_or_equal",
     "before",
     "before_or_equal",
-    "confirmed",
     "date_equals",
     "declined_if",
     "different",
@@ -432,7 +380,7 @@ const CROSS_FIELD_RULES: &[&str] = &[
     "same",
 ];
 
-/// Whether a `#[validate(..)]` attribute uses a rule that reads another field.
+/// Whether a `#[validate(..)]` attribute uses a rule that names another field.
 fn names_other_fields(attribute: &Attribute) -> bool {
     fn any_rule(tokens: TokenStream) -> bool {
         tokens.into_iter().any(|token| match token {

@@ -45,7 +45,21 @@ impl fmt::Debug for PersistentMiddleware {
 }
 
 impl PersistentMiddleware {
-    pub(crate) fn add(&mut self, middleware: impl IntoMiddleware) {
+    /// Adds a middleware type without fields.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the middleware has fields: an update would run the copy given here with its
+    /// settings, not the copy on the page's route with its own.
+    pub(crate) fn add<M: IntoMiddleware>(&mut self, middleware: M) {
+        assert!(
+            std::mem::size_of::<M>() == 0,
+            "`{}` can't be persistent middleware, because it has fields: an update runs the copy \
+             given to `persistent_middleware`, which may be set up differently from the copy on \
+             the page's route. Use a middleware type without fields, or check what depends on \
+             the route in the component's `authorize` hook.",
+            std::any::type_name::<M>()
+        );
         self.entries.push(middleware.into_group());
     }
 
@@ -156,11 +170,13 @@ pub(crate) async fn pass(origin: &Origin, scope: &Arc<Scope>) -> laravel::Result
         .oneshot(probe)
         .await
         .unwrap_or_else(|never| match never {});
-    if response
+    // The middleware let the request through to the end, and didn't turn the end's answer into
+    // a refusal on the way back...
+    let reached_the_end = response
         .extensions()
         .get::<Passed>()
-        .is_some_and(|passed| passed.0 == token)
-    {
+        .is_some_and(|passed| passed.0 == token);
+    if reached_the_end && response.status().is_success() {
         scope.mark_passed(page);
         return Ok(());
     }

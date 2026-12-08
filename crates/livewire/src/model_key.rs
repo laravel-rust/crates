@@ -8,17 +8,16 @@ use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::kind::{WireModel, find_or_404};
+use crate::kind::{WireModel, find_now_or_404};
 use crate::value::MODEL_MARKER;
 
 /// A model kept by its route key, for a model inside a type of your own, such as a form object.
 ///
 /// A component's own model properties, `T`, `Option<T>` and `Vec<T>`, travel as their keys. A
 /// model inside another type would travel as JSON with every field it serializes, and the
-/// browser could change it, so the derive refuses models inside the standard types it can see,
-/// such as `Option<Vec<T>>` or a map. Inside a struct of your own, keep the model as a
-/// `ModelKey<T>`: the browser gets the key, which it can't change, and the model is read again
-/// when you ask for it.
+/// browser could change it, so no model is [`Wireable`](crate::Wireable), and a type that holds
+/// one doesn't compile as a property. Keep the model as a `ModelKey<T>` there: the browser gets
+/// the key, which it can't change, and the model is read again when you ask for it.
 ///
 /// ```no_run
 /// # use laravel::model::model;
@@ -27,7 +26,7 @@ use crate::value::MODEL_MARKER;
 /// use laravel_livewire::prelude::*;
 /// use serde::{Deserialize, Serialize};
 ///
-/// #[derive(Clone, Default, Serialize, Deserialize)]
+/// #[derive(Clone, Default, Serialize, Deserialize, Wireable)]
 /// pub struct ReplyForm {
 ///     pub note: Option<ModelKey<Note>>,
 ///     pub body: String,
@@ -54,23 +53,6 @@ use crate::value::MODEL_MARKER;
 ///         Ok(format!("Replied to {title}"))
 ///     }
 /// }
-/// ```
-///
-/// A model inside a standard type that the derive can see, such as `Option<Vec<T>>`, fails to
-/// compile:
-///
-/// ```compile_fail,E0308
-/// # use laravel::model::model;
-/// # #[model] pub struct Note { pub id: i64, pub title: String }
-/// use laravel_livewire::prelude::*;
-///
-/// #[derive(Default, Component)]
-/// pub struct Pinned {
-///     pub notes: Option<Vec<Note>>,
-/// }
-///
-/// #[component]
-/// impl Pinned {}
 /// ```
 pub struct ModelKey<T> {
     key: String,
@@ -109,7 +91,7 @@ impl<T: WireModel> ModelKey<T> {
     /// Fails with a `404` when no record has the key any more, and as the lookup fails.
     pub async fn load(&mut self) -> laravel::Result<&T> {
         if self.model.is_none() {
-            self.model = Some(find_or_404::<T>(Value::String(self.key.clone())).await?);
+            self.model = Some(find_now_or_404::<T>(Value::String(self.key.clone())).await?);
         }
         Ok(self.model.as_ref().expect("the model was just loaded"))
     }

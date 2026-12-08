@@ -80,13 +80,13 @@ impl ShowTicket {
 
 // "Properties"...
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, Wireable)]
 pub struct Address {
     pub street: String,
     pub city: String,
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize, Wireable)]
 #[serde(rename_all = "lowercase")]
 pub enum Plan {
     #[default]
@@ -264,7 +264,7 @@ impl ContactUs {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, laravel::validation::Validate)]
+#[derive(Clone, Default, Serialize, Deserialize, laravel::validation::Validate, Wireable)]
 pub struct ArticleForm {
     #[validate(required, max_length(120))]
     pub title: String,
@@ -329,7 +329,7 @@ impl CommentCounter {
 
 // "Nested components"...
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, Wireable)]
 pub struct ChecklistEntry {
     pub id: i64,
     pub label: String,

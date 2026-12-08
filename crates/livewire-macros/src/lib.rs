@@ -1,15 +1,17 @@
 //! Procedural macros for [laravel-livewire](https://crates.io/crates/laravel-livewire).
 //!
 //! Use them through `laravel-livewire`, which re-exports them: `#[derive(Component)]` on a
-//! component's struct declares its public properties, and `#[component]` on its `impl` block
-//! declares its actions, listeners, computed properties and lifecycle hooks. The
-//! `laravel-livewire` documentation describes both.
+//! component's struct declares its public properties, `#[component]` on its `impl` block
+//! declares its actions, listeners, computed properties and lifecycle hooks, and
+//! `#[derive(Wireable)]` lets a struct or an enum of your own travel in a component's state.
+//! The `laravel-livewire` documentation describes them.
 
 use proc_macro::TokenStream;
 
 mod component;
 mod derive;
 mod util;
+mod wireable;
 
 /// Declares a struct as the state of a Livewire component.
 ///
@@ -17,11 +19,32 @@ mod util;
 /// snapshot and the browser may update it, unless it is `#[locked]`. Fields that aren't `pub`
 /// are private: they never leave the server and start from `Default` on every request.
 /// `#[validate(..)]` takes Laravel Rust's validation rules. The struct must implement `Default`.
-#[proc_macro_derive(Component, attributes(locked, validate))]
+///
+/// A property is a model (which travels as its route key), an `Option` or a `Vec` of one, or a
+/// type that is `Wireable`. `#[wireable(unchecked)]` takes a property's type as it is, for a
+/// type from another crate that holds no model.
+#[proc_macro_derive(Component, attributes(locked, validate, wireable))]
 pub fn derive_component(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
 
     derive::expand(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Lets a struct or an enum travel in a component's state: as a public property, inside one,
+/// or as an argument of `mount`, an action or a listener.
+///
+/// Every field's type must be `Wireable` too, as serde's derives need every field to be
+/// `Serialize`. A model never is, so the derive fails for a type that holds one: keep it as a
+/// `ModelKey` there. `#[wireable(unchecked)]` on a field takes its type as it is, for a type
+/// from another crate that holds no model. A field with `#[serde(skip)]` doesn't travel, so it
+/// isn't checked.
+#[proc_macro_derive(Wireable, attributes(wireable))]
+pub fn derive_wireable(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+
+    wireable::expand(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

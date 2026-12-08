@@ -228,7 +228,7 @@ impl Profile {
 }
 
 /// One to-do of a list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Wireable)]
 pub struct Todo {
     pub id: i64,
     pub title: String,
@@ -407,7 +407,7 @@ impl ShowPost {
 }
 
 /// A choice, stored by its serde name.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Wireable)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     #[default]
@@ -416,7 +416,7 @@ pub enum Status {
 }
 
 /// A form object: a struct inside a component, with its own rules.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Validate)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Validate, Wireable)]
 pub struct PostForm {
     #[validate(required, max_length(20))]
     pub title: String,

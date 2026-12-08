@@ -277,15 +277,18 @@ async fn f1_snapshots_expire(app: Application) {
 // recognised as a model: it travels whole, secrets included, and the browser can rewrite it.
 
 #[model]
+#[derive(Deserialize)]
 pub struct Note {
     pub id: i64,
     pub title: String,
     pub secret: String,
 }
 
-/// A form object holds its model by key: a model inside another type, such as
-/// `Option<Vec<Note>>`, fails to compile (see `ModelKey`'s documentation).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// A form object holds its model by key. The review's own shape, `note: Option<Note>`, no
+/// longer compiles, with or without `Deserialize` on the model: `Note` isn't `Wireable`, so
+/// neither is a struct, an enum or an alias that holds one (see the `compile_fail` examples in
+/// the documentation of `Wireable` and `ModelKey`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Wireable)]
 pub struct NoteForm {
     pub note: Option<ModelKey<Note>>,
     pub comment: String,
@@ -339,6 +342,12 @@ async fn f2_models_nested_in_other_types_leak_and_are_writable(
     let snapshot = editor.snapshot().unwrap().to_owned();
     let leaked = snapshot.contains("my-api-token");
 
+    // The review's own steps: another record's ID, then a forged field...
+    editor.set("form.note.id", theirs.id).await;
+    let renamed = editor.response().unwrap().status().as_u16();
+    editor.set("form.note.secret", "forged").await;
+    let forged_field = editor.response().unwrap().status().as_u16();
+    // ...and what the key's own shape invites.
     editor.set("form.note.key", theirs.id).await;
     let rewritten = editor.response().unwrap().status().as_u16();
     editor
@@ -362,14 +371,18 @@ async fn f2_models_nested_in_other_types_leak_and_are_writable(
 
     assert!(
         !leaked
+            && renamed == 419
+            && forged_field == 419
             && rewritten == 419
             && replaced == 419
             && forged == 419
             && dropped == 419
-            && returned["id"] == json!(mine.id),
+            && returned["id"] == json!(mine.id)
+            && returned["secret"] == json!("my-api-token"),
         "F2: a model inside a struct field travels whole or is writable: snapshot holds the \
-         secret = {leaked}; setting form.note.key = {} answered {rewritten}, replacing form.note \
-         {replaced}, a forged key {forged}, dropping it {dropped}; the action sees {returned}",
+         secret = {leaked}; setting form.note.id = {} answered {renamed}, form.note.secret \
+         {forged_field}, form.note.key {rewritten}, replacing form.note {replaced}, a forged key \
+         {forged}, dropping it {dropped}; the action sees {returned}",
         theirs.id
     );
     Ok(())
