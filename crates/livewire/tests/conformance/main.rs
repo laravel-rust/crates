@@ -22,6 +22,7 @@ mod auto_injected_assets;
 mod computed;
 mod events;
 mod file_downloads;
+mod lifecycle_hooks;
 mod morph;
 mod page_components;
 mod pagination;
