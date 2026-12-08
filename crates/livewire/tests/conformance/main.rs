@@ -23,6 +23,7 @@ mod computed;
 mod events;
 mod file_downloads;
 mod lifecycle_hooks;
+mod models;
 mod morph;
 mod page_components;
 mod pagination;
