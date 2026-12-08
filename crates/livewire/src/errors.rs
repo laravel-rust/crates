@@ -85,10 +85,10 @@ impl ErrorBag {
         self.0.retain(|key, _| !matches(field, key));
     }
 
-    /// Removes the messages of a field and of everything inside it, such as `form` and
-    /// `form.email`.
-    pub(crate) fn forget_within(&mut self, field: &str) {
-        self.0.retain(|key, _| !within(field, key));
+    /// Removes the messages of the fields that `names` picks, such as those `within` a field:
+    /// `form` and `form.email`.
+    pub(crate) fn forget_where(&mut self, names: impl Fn(&str) -> bool) {
+        self.0.retain(|key, _| !names(key));
     }
 
     /// Only the messages of fields whose first segment passes `keep`.
@@ -148,6 +148,22 @@ fn matches(field: &str, key: &str) -> bool {
             .all(|(pattern, segment)| *pattern == "*" || pattern == segment)
 }
 
+/// Whether `key` is what `field` names or a path inside it, where a `*` in `field` matches any
+/// one segment: `items.*.name` names `items.1.name` and `items.1.name.first`. For the field that
+/// code gives `validate_only`; a path from the browser is matched with [`within`].
+pub(crate) fn within_pattern(field: &str, key: &str) -> bool {
+    if !field.split('.').any(|segment| segment == "*") {
+        return within(field, key);
+    }
+    let pattern: Vec<&str> = field.split('.').collect();
+    let segments: Vec<&str> = key.split('.').collect();
+    segments.len() >= pattern.len()
+        && pattern
+            .iter()
+            .zip(&segments)
+            .all(|(pattern, segment)| *pattern == "*" || pattern == segment)
+}
+
 /// Whether `key` is `field` or a path inside it.
 pub(crate) fn within(field: &str, key: &str) -> bool {
     key == field
@@ -194,8 +210,42 @@ mod tests {
             ["form.email", "form.name", "formula"]
         );
 
-        errors.forget_within("form");
+        errors.forget_where(|key| within("form", key));
         assert_eq!(errors.fields().collect::<Vec<_>>(), ["formula"]);
+    }
+
+    #[test]
+    fn a_star_in_a_field_to_check_matches_one_segment() {
+        assert!(within_pattern("items.*.baz", "items.1.baz"));
+        assert!(within_pattern("items.*.baz", "items.1.baz.first"));
+        assert!(within_pattern(
+            "sections.*.lines.0.product",
+            "sections.1.lines.0.product"
+        ));
+        assert!(!within_pattern(
+            "sections.*.lines.0.product",
+            "sections.1.lines.1.product"
+        ));
+        assert!(!within_pattern("items.*.baz", "items.baz"));
+        assert!(!within_pattern("items.*.baz", "items.1.foo"));
+        // Without a star, as `within`; and a star inside a segment is text.
+        assert!(within_pattern("form", "form.email"));
+        assert!(!within_pattern("form", "formula"));
+        assert!(!within_pattern("items.a*", "items.ab"));
+
+        let mut errors = ErrorBag::new();
+        errors.add("items.0.baz", "a");
+        errors.add("items.1.baz", "b");
+        errors.add("items.1.foo", "c");
+        errors.add("items.*", "d");
+        errors.forget_where(|key| within_pattern("items.*.baz", key));
+        assert_eq!(
+            errors.fields().collect::<Vec<_>>(),
+            ["items.1.foo", "items.*"]
+        );
+        // Where the browser names a key `*`, it is that key.
+        errors.forget_where(|key| within("items.*", key));
+        assert_eq!(errors.fields().collect::<Vec<_>>(), ["items.1.foo"]);
     }
 
     #[test]

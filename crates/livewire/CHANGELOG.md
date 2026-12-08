@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-livewire` are documented here.
 
+## Unreleased
+
+Fixed, where PHP Livewire 3.8.13's own unit tests found the crate doing otherwise:
+
+- `validate_only` with a `*` in the field, as in `validate_only("items.*.name")`, checks the field of every item, reports their messages and clears the old ones of the items that pass, as Livewire's `validateOnly` does. Before, it reported nothing and kept the old messages.
+
 ## 0.2.0
 
 - Names for the browser: `#[livewire(rename_all = "camelCase")]` on a component's struct and `#[component(rename_all = "camelCase")]` on its `impl` spell the properties, actions, listeners' methods, computed properties and events' named parameters as JavaScript written for PHP's Livewire calls them, and `#[livewire(name = "..")]` and `#[action(name = "..")]` name one. Templates, `wire:model`, `$wire`, the error bag and `Livewire::test` use these names, and the names in Rust don't reach a component from the page. In Rust, the methods that take a name take either, `Attempt::updates_property` and `Attempt::calls_action` included, so a name for the browser that is the Rust name of another property, or of another method the browser runs, doesn't compile. `confirmed` finds a `password_confirmation` field that the browser calls `passwordConfirmation`.

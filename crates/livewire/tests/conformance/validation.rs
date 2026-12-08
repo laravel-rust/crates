@@ -627,7 +627,6 @@ async fn test_validate_component_properties_with_custom_attribute_property(app: 
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-1: validate_only with a * path checks nothing"]
 async fn test_can_validate_only_a_specific_field_with_custom_attributes_property(app: Application) {
     let mut component = Livewire::test::<LabeledBarItems>(&app).await;
     component
@@ -776,7 +775,6 @@ async fn test_can_validate_only_a_specific_field_with_deeply_nested_array(app: A
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-1: validate_only with a * path checks nothing"]
 async fn test_old_deeply_nested_wildcard_validation_only_is_cleared_if_new_validation_passes(
     app: Application,
 ) {
@@ -793,7 +791,6 @@ async fn test_old_deeply_nested_wildcard_validation_only_is_cleared_if_new_valid
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-1: validate_only with a * path checks nothing"]
 async fn test_old_deeply_nested_wildcard_validation_only_is_cleared_if_new_validation_fails(
     app: Application,
 ) {
@@ -828,7 +825,6 @@ async fn test_old_deeply_nested_specific_validation_only_is_cleared_if_new_valid
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-1: validate_only with a * path checks nothing"]
 async fn test_old_deeply_nested_specific_validation_only_is_cleared_if_new_validation_fails(
     app: Application,
 ) {
@@ -1318,7 +1314,6 @@ impl Sections {
 }
 
 #[laravel::test(app = app)]
-#[ignore = "LW-1: validate_only with a * path checks nothing"]
 async fn test_validate_only_with_a_wildcard_field_only_validates_the_targeted_keys_in_each_item(
     app: Application,
 ) {

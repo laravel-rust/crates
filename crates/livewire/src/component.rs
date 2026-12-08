@@ -1019,7 +1019,8 @@ pub trait Component: Properties {
     }
 
     /// Checks the rules of one field, such as `form.email`, keeping the other fields' errors.
-    /// Only the rules of the field's property run, and they see every property's value.
+    /// Only the rules of the field's property run, and they see every property's value. A `*`
+    /// stands for any one segment, so `items.*.name` checks the name of every item.
     #[track_caller]
     fn validate_only<'a>(&'a self, field: &'a str) -> BoxFuture<'a, laravel::Result<()>> {
         let frame = Frame::expect("validate_only()");
@@ -1027,7 +1028,7 @@ pub trait Component: Properties {
         Box::pin(async move {
             let field: &str = &field;
             let property = field.split('.').next().unwrap_or(field);
-            crate::lifecycle::only(&frame, &[field], self.validate_property(property).await)
+            crate::lifecycle::only_matching(&frame, field, self.validate_property(property).await)
         })
     }
 

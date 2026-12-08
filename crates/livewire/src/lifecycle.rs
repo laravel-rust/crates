@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::BoxFuture;
 use crate::component::{Args, Attempt, Hook, HookOutcome, InputError};
 use crate::config::LivewireConfig;
-use crate::errors::{ErrorBag, refused, within};
+use crate::errors::{ErrorBag, refused, within, within_pattern};
 use crate::frame::{Frame, LEVELS_PER_TASK, PendingChild, Scope};
 use crate::html::{root_tag, with_root_attributes};
 use crate::registry::{AnyComponent, Registration, Registry};
@@ -1255,9 +1255,29 @@ async fn apply_updates(
 }
 
 /// The error bag after checking some fields: their new messages, the other fields' old ones.
+/// The fields are paths the browser changed, so a `*` in them is a key like any other.
 pub(crate) fn only(
     frame: &Frame,
     fields: &[&str],
+    result: Result<(), ValidationError>,
+) -> laravel::Result<()> {
+    checked(frame, fields, within, result)
+}
+
+/// [`only`] for the field that code gave `validate_only`, where a `*` matches any one segment,
+/// as in `items.*.name`.
+pub(crate) fn only_matching(
+    frame: &Frame,
+    field: &str,
+    result: Result<(), ValidationError>,
+) -> laravel::Result<()> {
+    checked(frame, &[field], within_pattern, result)
+}
+
+fn checked(
+    frame: &Frame,
+    fields: &[&str],
+    names: fn(&str, &str) -> bool,
     result: Result<(), ValidationError>,
 ) -> laravel::Result<()> {
     let found = match result {
@@ -1267,11 +1287,11 @@ pub(crate) fn only(
     };
     let mut errors = frame.state().errors.clone();
     for field in fields {
-        errors.forget_within(field);
+        errors.forget_where(|key| names(field, key));
     }
     let mut failed = false;
     for (key, messages) in found.iter() {
-        if fields.iter().any(|field| within(field, key)) {
+        if fields.iter().any(|field| names(field, key)) {
             failed = true;
             for message in messages {
                 errors.add(key, message.clone());
