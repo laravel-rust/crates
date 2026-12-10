@@ -1,0 +1,63 @@
+name: Pages
+
+# Publishes Observe's site to GitHub Pages: the landing page, and the
+# documentation and guide built from crates/observe. It runs when the site or
+# the markdown it is built from changes on main.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - "crates/observe/README.md"
+      - "crates/observe/Cargo.toml"
+      - "crates/observe/docs/**"
+      - "crates/observe/art/**"
+      - "crates/observe/resources/dashboard/fonts/**"
+      - "crates/observe/resources/dashboard/favicon.svg"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Build the site
+        working-directory: website
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/_site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

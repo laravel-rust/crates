@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- The picture shown when someone shares a page of the site. To make it
+     again: npm run build, copy this file into _site/observe/, open it at
+     1200x630 in a browser and save a screenshot as src/assets/social.png. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="assets/site.css">
+  <style>
+    html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; color-scheme: light; }
+    body {
+      --paper: #f2f7f5; --ink: #12231f; --ink-2: #4a5954; --ink-3: #626d69; --rule: #dae2de; --grid: #e3e9e6; --shade: rgb(18 35 31 / 16%);
+      position: relative; background: var(--paper); color: var(--ink);
+    }
+    .grid {
+      position: absolute; inset: auto 0 0 0; height: 150px;
+      border-top: 1px solid var(--rule);
+      background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+      background-size: 12px 12px;
+    }
+    .text { position: absolute; left: 72px; top: 64px; width: 560px; }
+    .brand { display: flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 600; letter-spacing: -0.01em; }
+    .brand small { font-size: 22px; font-weight: 400; color: var(--ink-3); letter-spacing: 0; }
+    h1 { margin: 44px 0 0; text-wrap: balance; font-size: 64px; font-weight: 600; font-stretch: 88%; line-height: 1.02; letter-spacing: -0.025em; }
+    .cmd {
+      position: absolute; left: 72px; bottom: 52px; padding: 14px 20px; background: #fff;
+      border: 1px solid #b7c0bc; border-radius: 8px; font: 22px var(--mono);
+    }
+    .shot {
+      position: absolute; left: 680px; top: 64px; width: 720px; border-radius: 10px; border: 1px solid var(--rule);
+      box-shadow: 0 1px 2px var(--shade), 0 24px 48px -24px var(--shade);
+    }
+  </style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="text">
+    <div class="brand"><img src="assets/favicon.svg" width="40" height="40" alt=""><span>Observe <small>for Laravel Rust</small></span></div>
+    <h1>See what your Laravel Rust application is doing.</h1>
+  </div>
+  <div class="cmd">cargo add laravel-observe</div>
+  <img class="shot" src="assets/art/overview.png" alt="">
+</body>
+</html>

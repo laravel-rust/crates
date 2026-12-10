@@ -1,0 +1,193 @@
+  <main id="content">
+    <section class="hero wrap">
+      <h1>See what your Laravel Rust application is doing.</h1>
+      <p class="lead">Every request, job, command and scheduled task, with the queries, outgoing calls, errors and log lines inside them. There's nothing to instrument, and nothing leaves your servers.</p>
+      <div class="actions">
+        <div class="command"><code>cargo add laravel-observe</code><button class="copy" type="button" aria-label="Copy the command">Copy</button></div>
+        <a class="button" href="guide/index.html">Read the guide</a>
+      </div>
+      <p class="meta">Version {{version}}, for Laravel Rust 0.2. Free and MIT licensed. A community package, not affiliated with Laravel.</p>
+    </section>
+
+    <section class="tape" aria-labelledby="tape-title">
+      <h2 id="tape-title" class="visually-hidden">Try the tape</h2>
+      <div class="tape-inner">
+        <div class="tape-head">
+          <p class="tape-summary">{{tape:summary}}</p>
+          <div class="windows" role="group" aria-label="Window">
+            <button type="button" data-window="1" aria-pressed="false">15 min</button>
+            <button type="button" data-window="4" aria-pressed="true">1 h</button>
+            <button type="button" data-window="24" aria-pressed="false">6 h</button>
+            <button type="button" data-window="96" aria-pressed="false">24 h</button>
+          </div>
+        </div>
+        <div class="tape-plot" id="tape-plot" tabindex="0" role="group" aria-label="The tape, a sample day. The window runs from 23:00 to now." aria-describedby="tape-help">
+          <svg aria-hidden="true" focusable="false"></svg>
+          <div class="tip" hidden></div>
+        </div>
+        <ul class="legend" id="tape-legend">{{tape:legend}}</ul>
+      </div>
+    </section>
+
+    <div class="wrap reading">
+      <p class="sentence" id="tape-sentence" aria-live="polite">{{tape:sentence}}</p>
+      <p class="detail" id="tape-detail">{{tape:detail}}</p>
+      <dl class="figures">
+        <div><dt>Requests</dt><dd id="figure-requests">{{tape:requests}}</dd></div>
+        <div><dt>Server errors</dt><dd id="figure-errors">{{tape:errors}}</dd></div>
+        <div><dt>Median response</dt><dd id="figure-median">{{tape:median}}</dd></div>
+        <div><dt>95th percentile</dt><dd id="figure-p95">{{tape:p95}}</dd></div>
+      </dl>
+      <p class="sample-note" id="tape-help">Sample data: a made-up day at a small shop whose payment gateway had a bad half hour after lunch. Drag across the tape to read any stretch of the day, or focus the tape and use the arrow keys. Shift and an arrow change the window's length.</p>
+      <details class="numbers">
+        <summary>The sample day, hour by hour</summary>
+        <div class="table">
+          <table>
+            <thead><tr><th scope="col">Hour</th><th scope="col">Requests</th><th scope="col">Client errors</th><th scope="col">Server errors</th><th scope="col">95th percentile</th></tr></thead>
+            <tbody>{{tape:rows}}</tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+
+    <section class="section wrap" aria-labelledby="dashboard">
+      <h2 id="dashboard">Served by your application, at /observe</h2>
+      <p class="intro">The dashboard has a page for each kind of work your application does, two pages that point at what to fix, and three for looking into things. Every page reads the same window, and every row leads one level down: a route to its own page, an execution to its waterfall, an error to the executions it happened in.</p>
+      <figure class="shot shot-crop">
+        <picture>
+          <source srcset="guide/images/overview-dark.png" media="(prefers-color-scheme: dark)" width="1440" height="1000">
+          <img src="assets/art/overview.png" alt="Observe's overview page: a sentence about the last hour, the headline figures, charts of requests and response time, the slowest and busiest routes, where request time goes, what stands out, and the open errors." width="1440" height="1454">
+        </picture>
+        <figcaption>The overview of a small shop built on Laravel Rust. It follows new activity every few seconds, has a light and a dark theme, and offers every chart as a table.</figcaption>
+      </figure>
+    </section>
+
+    <section class="section wrap" aria-labelledby="install">
+      <h2 id="install">Three steps, and nothing to instrument</h2>
+      <p class="intro">Laravel already opens a span for every request, command, job and scheduled task, and inside them for every statement, outgoing request, cache call and email. Observe listens to those spans, so your handlers stay as they are.</p>
+      <ol class="steps">
+        <li>
+          <div>
+            <h3>Add the crate</h3>
+            <p>One dependency. Queue workers and the scheduler record their work too, as long as they run the same application.</p>
+          </div>
+          <pre data-lang="shell">cargo add laravel-observe</pre>
+        </li>
+        <li>
+          <div>
+            <h3>Register the provider</h3>
+            <p>In <code>src/app.rs</code>. Every setting has a default, and the ones you can change live in <code>.env</code>.</p>
+          </div>
+          <pre data-lang="rust">use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+use laravel_observe::ObserveServiceProvider;
+
+pub fn configure() -&gt; ApplicationBuilder {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(ObserveServiceProvider);
+        })
+}</pre>
+        </li>
+        <li>
+          <div>
+            <h3>Migrate, restart, open /observe</h3>
+            <p>Locally the dashboard is open. Everywhere else it stays closed until you set a token or a rule of your own, such as "signed-in administrators".</p>
+          </div>
+          <pre data-lang="shell">laravel migrate</pre>
+        </li>
+      </ol>
+      <p class="requirements">Needs Rust 1.99 or later, Laravel Rust 0.2 and a database. It has been run under real traffic on SQLite, PostgreSQL 16, MySQL 8.0 and MariaDB 10.11.</p>
+    </section>
+
+    <section class="section wrap" aria-labelledby="findings">
+      <h2 id="findings">It points at what to fix</h2>
+      <p class="intro">Two pages don't stop at listing what happened. They name the statements and the functions worth your time, and say why.</p>
+
+      <div class="finding">
+        <div>
+          <h3>Slow queries, and the index each one needs</h3>
+          <p>Statements that are slow, that take a fifth or more of all database time, or that one request or job runs again and again, usually once for every row of a list. For each, Observe reads your tables' indexes and says whether one serves it. When none does, it writes the index to add, as SQL and as a line for a migration.</p>
+          <p class="caveat">Take a suggestion as a lead, not a verdict: Observe can't see how many rows a table holds. Check it with <code>EXPLAIN</code> before you add an index to a large table.</p>
+        </div>
+        <figure class="shot"><img src="guide/images/slow-queries.png" alt="The Slow queries page: four statements stand out, two slow and two repeated, and an index on visits (customer, visited_at) would help, given as a migration line and as SQL."></figure>
+      </div>
+
+      <div class="finding">
+        <div>
+          <h3>Slow functions, and threads held up</h3>
+          <p>Your own functions that are slow, and handlers whose own code takes the time once their queries and calls are set aside. Observe also times every stretch your code keeps an async thread without giving it back, so a PDF rendered on a request's thread, inside a span of yours, shows up by name.</p>
+        </div>
+        <figure class="shot"><img src="guide/images/slow-functions.png" alt="The Slow functions page, listing functions that are slow or that block the runtime, with where each one is opened in the code."></figure>
+      </div>
+
+      <div class="finding">
+        <div>
+          <h3>Errors that open again</h3>
+          <p>Errors are grouped by type and by the place in your code they come from, whatever their message says. Mark one resolved once it's fixed; if it comes back, it opens again by itself. Ignore the ones you don't mean to fix.</p>
+        </div>
+        <figure class="shot"><img src="guide/images/errors.png" alt="The Errors page, with errors grouped by type and place, how often and how recently each happened, and their states."></figure>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="traces">
+      <h2 id="traces">One execution, start to finish</h2>
+      <p class="intro">Open any request, job or command as a waterfall of everything it did, with its log lines on the same clock. A job stays on the trace of whatever dispatched it, even when it runs later in another process.</p>
+      <figure class="shot"><img src="assets/art/trace.png" alt="One request as a waterfall: GET /invoice/{order} took 240 ms, and render_invoice_pdf is flagged for blocking a thread for 91 ms without yielding."></figure>
+    </section>
+
+    <section class="section wrap" aria-labelledby="yours">
+      <h2 id="yours">Your database, your servers</h2>
+      <p class="intro">What Observe records goes into your application's own database, and your application serves the dashboard. Its scripts, styles and fonts are inside the crate, so it loads nothing from other hosts, and there's no account to make.</p>
+      <div class="ledger">
+        <div>
+          <h3>What it keeps</h3>
+          <ul>
+            <li><strong>Requests:</strong> method, path, route, status and duration</li>
+            <li><strong>Statements:</strong> their text, with every value replaced by <code>?</code></li>
+            <li><strong>Outgoing calls:</strong> method and address, with query string values redacted</li>
+            <li><strong>Emails:</strong> that one was sent, by which mailer, to how many people</li>
+            <li><strong>Your log lines</strong> and the fields of spans you open yourself</li>
+          </ul>
+        </div>
+        <div>
+          <h3>What it never keeps</h3>
+          <ul>
+            <li>Request headers, cookies, query strings and bodies</li>
+            <li>The values bound to your statements</li>
+            <li>Outgoing request headers and bodies</li>
+            <li>Email addresses, subjects and bodies</li>
+            <li>Context values you add as hidden</li>
+          </ul>
+        </div>
+      </div>
+      <p class="requirements">Paths, cache keys, your context values, your span fields and your log messages are stored as written, so keep secrets out of them. If the database is away, you lose charts, not requests: recording never touches the database while a request is being answered.</p>
+    </section>
+
+    <section class="section wrap" aria-labelledby="coming-from">
+      <h2 id="coming-from">Coming from Telescope, Pulse or Nightwatch</h2>
+      <p class="intro">Observe isn't a port of one PHP package. It covers ground that Laravel for PHP splits between three tools, and keeps everything in your own database.</p>
+      <div class="table">
+        <table>
+          <thead><tr><th scope="col">In Laravel for PHP</th><th scope="col">In Observe</th></tr></thead>
+          <tbody>
+            <tr><td>Telescope's request, command, job and schedule watchers</td><td>The Requests, Commands, Jobs and Scheduled tasks pages, and each execution's waterfall</td></tr>
+            <tr><td>Telescope's query, cache, mail and HTTP client watchers</td><td>The Queries, Cache, Mail and Outgoing requests pages</td></tr>
+            <tr><td>Pulse's slow requests, queries, jobs and outgoing requests</td><td>The Slow queries and Slow functions pages, with every operation counted, not only the slow ones</td></tr>
+            <tr><td>Nightwatch's timeline of one request, job or command</td><td>The Traces page, and each execution's waterfall</td></tr>
+            <tr><td>Nightwatch's exceptions and issue tracking</td><td>The Errors page, with the states open, resolved and ignored</td></tr>
+            <tr><td>The <code>viewTelescope</code> and <code>viewPulse</code> gates</td><td><code>ObserveConfig::allow</code>, or <code>OBSERVE_TOKEN</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="requirements">The whole comparison, and what isn't there yet, is in <a href="docs.html#coming-from-telescope-pulse-or-nightwatch">the documentation</a>.</p>
+    </section>
+
+    <section class="closing wrap" aria-labelledby="try">
+      <h2 id="try" class="section-title">Try it on your own application</h2>
+      <div class="actions">
+        <div class="command"><code>cargo add laravel-observe</code><button class="copy" type="button" aria-label="Copy the command">Copy</button></div>
+        <a class="button" href="docs.html#installation">Installation</a>
+      </div>
+    </section>
+  </main>
