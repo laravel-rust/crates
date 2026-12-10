@@ -352,6 +352,7 @@ await writeFile(
 <html lang="en">
 <meta charset="utf-8">
 <title>Observe for Laravel Rust</title>
+<link rel="icon" href="observe/assets/favicon.svg" type="image/svg+xml">
 <meta http-equiv="refresh" content="0; url=observe/">
 <link rel="canonical" href="${SITE_URL}/observe/">
 <p><a href="observe/">Observe for Laravel Rust</a></p>
@@ -365,6 +366,7 @@ await writeFile(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Not found: Observe for Laravel Rust</title>
+<link rel="icon" href="${SITE_URL}/observe/assets/favicon.svg" type="image/svg+xml">
 <style>body{font:17px/1.5 system-ui,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.5rem;color:#12231f;background:#f2f7f5}a{color:#a63d02}</style>
 <h1>There's no page at this address</h1>
 <p>It may have moved. <a href="${SITE_URL}/observe/">Observe's home page</a> links to everything else.</p>
