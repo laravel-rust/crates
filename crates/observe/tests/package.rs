@@ -630,6 +630,28 @@ async fn before_the_tables_exist_the_dashboard_says_what_to_do() -> laravel::Res
 }
 
 #[laravel::test(app = create)]
+async fn a_dashboard_that_asks_for_everything_at_once_is_answered_everything(
+    app: Application,
+) -> laravel::Result<()> {
+    // A page of the dashboard asks for its tape, its figures and the navigation together.
+    // The first of these looks whether the tables are there; the others arrive while it is
+    // looking, and used to be told that the tables are missing.
+    let (meta, tape, overview, requests, logs) = tokio::join!(
+        app.get("/observe/api/meta"),
+        app.get("/observe/api/tape"),
+        app.get("/observe/api/overview"),
+        app.get("/observe/api/operations?kind=request"),
+        app.get("/observe/api/logs"),
+    );
+
+    for response in [meta, tape, overview, requests, logs] {
+        response.assert_ok();
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
 async fn old_data_is_cleared_and_old_figures_are_folded_into_hours(
     app: Application,
 ) -> laravel::Result<()> {

@@ -102,14 +102,13 @@ impl Observe {
             return true;
         }
 
+        if self
+            .looked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|at| at.elapsed() < RECHECK)
         {
-            let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
-
-            if looked.is_some_and(|at| at.elapsed() < RECHECK) {
-                return false;
-            }
-
-            *looked = Some(Instant::now());
+            return false;
         }
 
         let found = match laravel::db::default_connection() {
@@ -124,6 +123,11 @@ impl Observe {
         if found {
             self.tables.store(true, Ordering::Relaxed);
         } else {
+            // Only a look that found nothing holds off the next one. A request that arrives
+            // while another is still looking looks for itself, instead of being told that
+            // the tables are missing: a dashboard asks for several things at once when it
+            // opens, and the first of them used to be the only one that was answered.
+            *self.looked.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
             self.warn("laravel-observe is not recording: its tables are missing or older than this version of the package. Run your application's `migrate` command to create them.");
         }
 

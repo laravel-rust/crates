@@ -36,6 +36,8 @@ verify = false
 
 [dev-dependencies]
 laravel-rust = { workspace = true, features = ["database-sqlite"] }
+# For a test that sends several requests at once.
+tokio = { version = "1", default-features = false, features = ["macros"] }
 
 [lints]
 workspace = true
