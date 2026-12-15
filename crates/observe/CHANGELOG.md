@@ -2,6 +2,21 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.3.1
+
+Corrections from installing 0.3.0 in a new application by its README.
+
+### Fixed
+
+- The README said that in the `local` environment the dashboard is open to everyone. That holds only until you set a rule with `allow`: a rule is asked in every environment, `local` too. The README, the guide and the documentation of `allow` now say so, and the README's example sets its rule outside `local` only, which keeps the dashboard open on your own machine. Nothing changed in who is let in.
+- `OBSERVE_KEEP_DAYS=0` and `OBSERVE_HISTORY_DAYS=0` were read as one day without saying so. The README says it now, and `GET /observe/api/meta` reports the days that apply.
+- The README counted six migrations. There are nine, since 0.2.
+- The guide said that signing in with the token is remembered in your session. It is remembered in the browser for thirty days, and changing the token signs everyone out.
+
+### Upgrading
+
+Nothing to migrate. Upgrade the crate and restart.
+
 ## 0.3.0
 
 Finding things: a search bar on every list, in the Kibana Query Language, and one execution as a waterfall, a graph or a sequence.

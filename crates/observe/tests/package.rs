@@ -445,6 +445,59 @@ async fn the_dashboard_is_closed_outside_local_unless_someone_is_let_in() -> lar
 }
 
 #[laravel::test]
+async fn in_local_the_dashboard_is_open_to_everyone_until_a_rule_is_set() -> laravel::Result<()> {
+    // Laravel refreshes a database only in the `testing` environment, so these applications
+    // have none: who may open the dashboard is decided before anything is read.
+    let local = || {
+        Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_providers(|providers| {
+                providers.add(ObserveServiceProvider);
+            })
+            .with_env("APP_ENV", "local")
+    };
+
+    let open = local().create();
+    open.get("/observe").await.assert_ok();
+    assert_ne!(open.get("/observe/api/meta").await.status(), 403);
+
+    // A rule decides in every environment, `local` included.
+    let ruled = local()
+        .with_config(|config, _env| {
+            config
+                .section_mut::<ObserveConfig>()
+                .allow(|request| async move { Ok(request.header("x-team") == Some("platform")) });
+        })
+        .create();
+    ruled
+        .get("/observe")
+        .await
+        .assert_status(403)
+        .assert_see("have access to this dashboard")
+        .assert_dont_see("OBSERVE_TOKEN");
+    ruled.get("/observe/api/meta").await.assert_status(403);
+    ruled
+        .get("/observe")
+        .header("X-Team", "platform")
+        .await
+        .assert_ok();
+
+    // Set only outside `local`, as the README does, a rule leaves the local dashboard open.
+    let spared = local()
+        .with_config(|config, _env| {
+            if !config.app.env.is_local() {
+                config
+                    .section_mut::<ObserveConfig>()
+                    .allow(|_request| async { Ok(false) });
+            }
+        })
+        .create();
+    spared.get("/observe").await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_token_opens_the_dashboard() -> laravel::Result<()> {
     let app = configure()
         .with_env("OBSERVE_TOKEN", "a-long-enough-token")

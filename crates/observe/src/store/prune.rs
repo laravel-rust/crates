@@ -262,8 +262,8 @@ async fn forget_operations(application: &str, created_before: Timestamp) -> lara
 pub(crate) async fn prune(observe: &Observe) -> laravel::Result<Pruned> {
     let application = observe.application();
     let now = now_micros() / 1_000_000;
-    let kept = seconds(now - i64::from(observe.config.keep_days.max(1)) * 86_400);
-    let history = now - i64::from(observe.config.history_days.max(1)) * 86_400;
+    let kept = seconds(now - i64::from(observe.config.kept_days()) * 86_400);
+    let history = now - i64::from(observe.config.history_kept_days()) * 86_400;
 
     let entries = delete_older("observe_entries", "started_at", application, kept).await?;
     delete_older("observe_entry_details", "started_at", application, kept).await?;

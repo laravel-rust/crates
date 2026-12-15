@@ -77,9 +77,11 @@ pub struct ObserveConfig {
     /// How often what was recorded is written to the database, in seconds.
     /// `OBSERVE_FLUSH_SECONDS`, 5 by default.
     pub flush_seconds: u64,
-    /// How many days single executions and log lines are kept. `OBSERVE_KEEP_DAYS`, 7 by default.
+    /// How many days single executions and log lines are kept, one at least: `0` is read
+    /// as `1`. `OBSERVE_KEEP_DAYS`, 7 by default.
     pub keep_days: u32,
-    /// How many days the figures behind the charts are kept. `OBSERVE_HISTORY_DAYS`, 90 by default.
+    /// How many days the figures behind the charts are kept, one at least: `0` is read as
+    /// `1`. `OBSERVE_HISTORY_DAYS`, 90 by default.
     pub history_days: u32,
     /// Whether log lines are recorded. `OBSERVE_LOGS`, on by default.
     pub record_logs: bool,
@@ -218,6 +220,8 @@ impl ObserveConfig {
     ///
     /// Without this, the dashboard is open in the `local` environment and closed everywhere
     /// else, except to visitors who signed in with the access token (`OBSERVE_TOKEN`).
+    /// With it, the rule is asked in every environment, `local` too: set it only outside
+    /// `local` to keep the dashboard open to everyone on your own machine.
     /// The closure gets the request and answers whether it may see the dashboard:
     ///
     /// ```no_run
@@ -246,6 +250,17 @@ impl ObserveConfig {
 
     pub(crate) fn gate(&self) -> Option<&Gate> {
         self.gate.as_ref()
+    }
+
+    /// How many days single executions and log lines are kept: a day at least, so a setting
+    /// of `0` keeps them for one.
+    pub(crate) fn kept_days(&self) -> u32 {
+        self.keep_days.max(1)
+    }
+
+    /// How many days the figures are kept: a day at least.
+    pub(crate) fn history_kept_days(&self) -> u32 {
+        self.history_days.max(1)
     }
 
     /// The dashboard's path without a trailing slash.
@@ -336,6 +351,17 @@ mod tests {
     #[test]
     fn the_defaults_are_valid() {
         assert_eq!(ObserveConfig::default().validate(), Ok(()));
+    }
+
+    #[test]
+    fn data_is_kept_for_a_day_at_least() {
+        let mut config = ObserveConfig::default();
+        assert_eq!((config.kept_days(), config.history_kept_days()), (7, 90));
+
+        config.keep_days = 0;
+        config.history_days = 0;
+        assert_eq!(config.validate(), Ok(()));
+        assert_eq!((config.kept_days(), config.history_kept_days()), (1, 1));
     }
 
     #[test]

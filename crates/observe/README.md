@@ -104,7 +104,7 @@ Restart your application and open `/observe`. In the `local` environment the das
 The provider does five things:
 
 - adds a logging layer that turns the spans Laravel already opens into what the dashboard shows
-- adds six migrations, for tables whose names all start with `observe_`
+- adds its migrations, for tables whose names all start with `observe_`
 - serves the dashboard and its JSON under `/observe`
 - writes what was recorded every few seconds, and once more as the process stops
 - clears out old data once an hour, and adds the `observe:prune` command to do it by hand
@@ -149,8 +149,8 @@ OBSERVE_IGNORE_COMMANDS=
 | `OBSERVE_SLOW_FUNCTION_MS` | A function of yours whose 95th percentile is at least this long, or a handler whose own code takes this long on average, is listed as slow on the Slow functions page | `100` |
 | `OBSERVE_BLOCKING_MS` | A stretch at least this long on a thread, without giving the thread back, counts as holding it up. `0` switches the measurement off | `50` |
 | `OBSERVE_FLUSH_SECONDS` | How often what was recorded is written to the database | `5` |
-| `OBSERVE_KEEP_DAYS` | How many days single executions and log lines are kept | `7` |
-| `OBSERVE_HISTORY_DAYS` | How many days the figures behind the charts are kept | `90` |
+| `OBSERVE_KEEP_DAYS` | How many days single executions and log lines are kept. A day at least: `0` is read as `1` | `7` |
+| `OBSERVE_HISTORY_DAYS` | How many days the figures behind the charts are kept. A day at least: `0` is read as `1` | `90` |
 | `OBSERVE_LOGS` | Whether log lines are recorded | `true` |
 | `OBSERVE_IGNORE_PATHS` | Requests whose path starts with one of these are not recorded. Separate them with commas. The dashboard's own path is always ignored | none |
 | `OBSERVE_IGNORE_COMMANDS` | Console commands that are not recorded, separated by commas. A trailing `*` matches every command that starts with the text before it. They are added to the defaults | `migrate*`, `db:*`, `observe:*`, `make:*`, `key:generate` |
@@ -159,7 +159,7 @@ A setting that cannot work, such as a sample rate of `3` or a token of five char
 
 ### Who may open the dashboard
 
-In the `local` environment, everyone. Elsewhere, nobody, until you choose one of two ways in.
+In the `local` environment, everyone, until you set a rule of your own. Elsewhere, nobody, until you choose one of two ways in.
 
 The first is a token. Set `OBSERVE_TOKEN` to a long random value, and the dashboard asks for it once per browser:
 
@@ -182,14 +182,18 @@ pub fn configure() -> ApplicationBuilder {
             providers.add(ObserveServiceProvider);
         })
         .with_config(|config, _| {
-            config.section_mut::<ObserveConfig>().allow(|request| async move {
-                Ok(request.user::<User>().await?.is_some_and(|user| user.is_admin))
-            });
+            if !config.app.env.is_local() {
+                config.section_mut::<ObserveConfig>().allow(|request| async move {
+                    Ok(request.user::<User>().await?.is_some_and(|user| user.is_admin))
+                });
+            }
         })
 }
 ```
 
 The dashboard's routes are in the `web` group, so the session, and with it the signed-in user, is there for your rule to read. A visitor who is turned away gets a `403`.
+
+A rule is asked in every environment, `local` too. That is why the example sets it only outside `local`: without the `if`, the dashboard on your own machine opens for your administrators and for nobody else.
 
 Both ways can be set at once: a visitor who signed in with the token is let in without asking your rule.
 

@@ -1,8 +1,9 @@
 //! Who may open the dashboard.
 //!
-//! In the `local` environment everyone may. Elsewhere the dashboard is closed, unless the
-//! application said who may open it with [`ObserveConfig::allow`](crate::ObserveConfig::allow),
-//! or the visitor signed in with the access token.
+//! An application that set no rule of its own is open to everyone in the `local` environment
+//! and closed everywhere else. A rule set with
+//! [`ObserveConfig::allow`](crate::ObserveConfig::allow) decides in every environment, `local`
+//! included. A visitor who signed in with the access token is let in whatever the rule says.
 
 use laravel::container::Inject;
 use laravel::cookie::Cookie;

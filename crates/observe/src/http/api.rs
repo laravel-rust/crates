@@ -304,8 +304,8 @@ pub async fn meta(observe: Inject<Observe>, request: Request) -> laravel::Result
         "now": now(),
         "kinds": kinds,
         "since": first.map(|second| second * 1_000),
-        "keep_days": observe.config.keep_days,
-        "history_days": observe.config.history_days,
+        "keep_days": observe.config.kept_days(),
+        "history_days": observe.config.history_kept_days(),
     })))
 }
 
