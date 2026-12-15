@@ -76,3 +76,78 @@ pub fn store_url() -> String {
         None => database_url("observe-store"),
     }
 }
+
+/// A name no other test, and no earlier run of the tests, records under.
+#[allow(dead_code)]
+pub fn service(of: &str) -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    format!(
+        "{of} {}-{}-{}",
+        std::process::id(),
+        laravel::time::Timestamp::now().as_millisecond(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    )
+}
+
+/// Create Observe's tables in a store the way a deployment does: from an application of its
+/// own, with no test around it. Laravel runs a test in a transaction, and MySQL ends a
+/// transaction when a table is created.
+#[allow(dead_code)]
+pub async fn migrate_store(url: &str) {
+    use laravel::testing::prelude::*;
+
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(laravel_observe::ObserveServiceProvider);
+        })
+        .with_env("DB_CONNECTION", connection())
+        .with_env("DATABASE_URL", database_url("observe-app"))
+        .with_env("OBSERVE_DATABASE_URL", url)
+        .create();
+    let migrated = app.command("observe:migrate").await;
+
+    migrated.assert_successful();
+
+    // On a database server an earlier run of the tests has made the tables already.
+    if connection() == "sqlite" {
+        migrated
+            .assert_error_output_contains(
+                "Migrating `2026_12_06_100001_create_observe_operations_table`",
+            )
+            .assert_error_output_contains("migrations ran on the `observe` connection");
+    }
+}
+
+/// Take everything some services recorded out of a store again: nothing that is written
+/// to a store runs in a test's transaction, so nothing is rolled back.
+#[allow(dead_code)]
+pub async fn forget(app: &laravel::Application, services: &[&str]) -> laravel::Result<()> {
+    use laravel::db::{self, col};
+
+    let services: Vec<String> = services.iter().map(|name| (*name).to_owned()).collect();
+
+    app.scope(async || {
+        for table in [
+            "observe_operations",
+            "observe_rollups",
+            "observe_entries",
+            "observe_entry_details",
+            "observe_logs",
+            "observe_errors",
+            "observe_edges",
+            "observe_instances",
+            "observe_instance_rollups",
+        ] {
+            db::connection("observe")?
+                .table(table)
+                .filter(col("application").is_in(services.clone()))
+                .delete()
+                .await?;
+        }
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+}

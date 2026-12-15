@@ -6,6 +6,7 @@ use laravel::container::{Container, Inject, Registrar};
 use laravel::db::DatabaseManager;
 use laravel::event::Event;
 use laravel::foundation::ServiceProvider;
+use laravel::http::client::Client;
 use laravel::schedule::events::ScheduledTaskFinished;
 use laravel::time::ToSpan;
 use tracing::level_filters::LevelFilter;
@@ -17,7 +18,10 @@ use tracing_subscriber::{Layer, Registry};
 use crate::ObserveConfig;
 use crate::config::OWN_CONNECTION;
 use crate::record::buffer::Recorder;
-use crate::record::layer::{ENDED_TARGET, IDENTIFY_TARGET, INTERNAL_TARGET, ObserveLayer};
+use crate::record::layer::{
+    CONTINUE_TARGET, ENDED_TARGET, IDENTIFY_TARGET, INTERNAL_TARGET, ObserveLayer, TIE_TARGET,
+};
+use crate::record::trace;
 use crate::store::Observe;
 use crate::store::prune;
 use crate::store::write::flush;
@@ -90,6 +94,8 @@ where
                     | "laravel::queue"
                     | "laravel::view"
                     | IDENTIFY_TARGET
+                    | CONTINUE_TARGET
+                    | TIE_TARGET
                     | ENDED_TARGET
             )
     })
@@ -152,6 +158,7 @@ impl ServiceProvider for ObserveServiceProvider {
         let recorder = Arc::new(Recorder::new(config.settings()));
         let seconds = i64::try_from(config.flush_seconds).unwrap_or(5);
         let records = config.records();
+        let propagate = config.propagate;
 
         if config.serves() {
             crate::http::register(app, &config);
@@ -167,6 +174,18 @@ impl ServiceProvider for ObserveServiceProvider {
 
         app.logging()
             .layer(layer(recorder, lines, inner_lines, true));
+
+        // A trace crosses to another service with the requests Laravel's HTTP client
+        // makes, and comes in with the requests that arrive. The client is Laravel's own
+        // with nothing changed but this: an application that registers a client of its
+        // own replaces it, and adds `laravel_observe::propagate` to that one.
+        if propagate.sends() {
+            app.instance(Client::new().before_sending(trace::propagate));
+        }
+
+        if propagate.continues() {
+            app.middleware().prepend(trace::continue_trace);
+        }
 
         // Laravel's scheduler says that a task has finished to the application's listeners,
         // and not in its log. The recorder hears it from here, from inside the task: without

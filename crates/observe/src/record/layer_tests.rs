@@ -36,6 +36,8 @@ fn record_with(settings: Settings, work: impl FnOnce()) -> (Batch, usize) {
                     | "laravel::queue"
                     | "laravel::view"
                     | IDENTIFY_TARGET
+                    | CONTINUE_TARGET
+                    | TIE_TARGET
                     | ENDED_TARGET
             )
     });
@@ -430,6 +432,93 @@ fn work_started_by_an_execution_stays_on_its_trace() {
     assert!(request.spans.is_empty());
     assert_eq!(figures(&batch, Kind::Background, "background").count, 1);
     assert_eq!(figures(&batch, Kind::Query, "INSERT audit").count, 1);
+}
+
+#[test]
+fn a_request_that_arrives_with_a_trace_continues_it() {
+    const TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const CALLER: &str = "01JEXAMPLE0000000000000000";
+    let continued = |trace: &str, parent: &str| {
+        debug!(target: CONTINUE_TARGET, trace = %trace, parent = parent, "Trace continued");
+    };
+
+    let batch = record(|| {
+        // Called by another service that records: the trace, and under the execution that
+        // made the call. What the request starts afterwards is on that trace too.
+        let span = request("GET", "/orders/9");
+        let background = span.in_scope(|| {
+            continued(TRACE, CALLER);
+            // Whoever says it again is not heard: a request has one caller.
+            continued(&"f".repeat(32), "01JSOMEONE0000000000000000");
+            query("select * from \"orders\" where \"id\" = ?", "SELECT orders");
+
+            info_span!(target: "laravel::task", "background")
+        });
+        answered(&span, 200, 4.0);
+        drop(background);
+        drop(span);
+
+        // Called by something that only names the trace.
+        let span = request("GET", "/orders/10");
+        span.in_scope(|| continued(TRACE, ""));
+        answered(&span, 200, 4.0);
+        drop(span);
+
+        // A request of its own starts a trace of its own.
+        let span = request("GET", "/orders/11");
+        answered(&span, 200, 4.0);
+        drop(span);
+
+        // Only a request is continued: a job under a marker is left on its trace.
+        let job = info_span!(target: "laravel::queue", "job", id = "j1", job = "Sync", connection = "database", queue = "default", attempt = 1u32, otel.name = "Sync", otel.status_code = Empty);
+        job.in_scope(|| {
+            continued(TRACE, CALLER);
+            debug!(target: "laravel::queue", outcome = %"succeeded", duration_ms = 4u64, "Job processed");
+        });
+    });
+
+    assert_eq!(batch.entries.len(), 5);
+    let by = |path: &str| {
+        batch
+            .entries
+            .iter()
+            .find(|entry| entry.path.as_deref() == Some(path))
+            .unwrap_or_else(|| panic!("no request for {path}"))
+    };
+
+    let called = by("/orders/9");
+    assert_eq!(called.trace_id, TRACE);
+    assert_eq!(called.parent_uid.as_deref(), Some(CALLER));
+    assert_eq!(
+        called.spans.len(),
+        1,
+        "the marker is no log line and no span"
+    );
+    assert!(called.logs.is_empty());
+
+    let background = batch
+        .entries
+        .iter()
+        .find(|entry| entry.operation.kind == Kind::Background)
+        .expect("the background task");
+    assert_eq!(background.trace_id, TRACE);
+    assert_eq!(background.parent_uid.as_deref(), Some(called.uid.as_str()));
+
+    let named = by("/orders/10");
+    assert_eq!(named.trace_id, TRACE);
+    assert_eq!(named.parent_uid, None);
+
+    let own = by("/orders/11");
+    assert_ne!(own.trace_id, TRACE);
+    assert_eq!(own.parent_uid, None);
+
+    let job = batch
+        .entries
+        .iter()
+        .find(|entry| entry.operation.kind == Kind::Job)
+        .expect("the job");
+    assert_ne!(job.trace_id, TRACE);
+    assert_eq!(job.parent_uid, None);
 }
 
 #[test]

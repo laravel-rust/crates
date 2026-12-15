@@ -1,7 +1,6 @@
 //! What has been recorded and not yet written to the database.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use super::model::{Edge, Entry, ErrorRecord, Figures, Kind, LogLine, Operation, Outcome};
@@ -131,8 +130,6 @@ pub(crate) struct Recorder {
     /// Executions that have ended and wait for a span under them to close.
     pub(crate) lingering: super::layer::Lingering,
     pending: Mutex<Batch>,
-    /// Counts ordinary executions, to keep an even share of them.
-    seen: AtomicU64,
     /// The processor time and memory of the process, between one write and the next.
     meter: Mutex<Meter>,
 }
@@ -148,7 +145,6 @@ impl Recorder {
             settings,
             lingering: super::layer::Lingering::default(),
             pending: Mutex::new(Batch::default()),
-            seen: AtomicU64::new(0),
             meter: Mutex::new(Meter::default()),
         }
     }
@@ -177,36 +173,16 @@ impl Recorder {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Whether an execution is kept on its own, beyond its figures.
+    /// Whether an execution is kept on its own, beyond its figures: every failed and every
+    /// slow one, and of the ordinary ones the share that is asked for.
     fn keeps(&self, entry: &Entry) -> bool {
         if entry.failed || !entry.errors.is_empty() || entry.duration >= self.settings.slow {
             return true;
         }
 
-        let rate = self.settings.sample_rate;
-
-        if rate >= 1.0 {
-            return true;
-        }
-
-        if rate <= 0.0 {
-            return false;
-        }
-
-        // Keep the executions on which the running total of the rate crosses a whole
-        // number: an even share, without a random number generator.
-        let seen = self.seen.fetch_add(1, Ordering::Relaxed);
-        #[expect(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss
-        )]
-        let (before, after) = (
-            (seen as f64 * rate) as u64,
-            ((seen + 1) as f64 * rate) as u64,
-        );
-
-        after > before
+        // By the trace, so that a request, the jobs it dispatched and the requests it made
+        // to other services are kept together or not at all.
+        super::trace::kept(&entry.trace_id, self.settings.sample_rate)
     }
 
     /// Record a finished execution: its figures, the figures of what it did, its errors, and
@@ -499,8 +475,15 @@ pub(crate) mod tests {
             ..settings()
         });
 
-        for _ in 0..100 {
-            recorder.record_entry(entry("GET /", 4_000, false), HashMap::new());
+        // A hundred traces spread evenly over all there can be: a quarter is twenty-five.
+        for index in 0..100_u64 {
+            recorder.record_entry(
+                Entry {
+                    trace_id: format!("{}{:014x}", "0".repeat(18), (index << 56) / 100),
+                    ..entry("GET /", 4_000, false)
+                },
+                HashMap::new(),
+            );
         }
 
         // Failed and slow ones are kept whatever the share.

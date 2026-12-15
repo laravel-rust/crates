@@ -30,6 +30,10 @@ pub enum Error {
     #[error("the mode `{0}` isn't one of `standalone`, `record` and `dashboard`")]
     InvalidMode(String),
 
+    /// `OBSERVE_PROPAGATE` is none of its values.
+    #[error("`OBSERVE_PROPAGATE` is `{0}`: it must be `true`, `false` or `outgoing`")]
+    InvalidPropagate(String),
+
     /// Both `OBSERVE_DATABASE_URL` and `OBSERVE_DB_CONNECTION` are set.
     #[error(
         "`OBSERVE_DATABASE_URL` and `OBSERVE_DB_CONNECTION` both say where the data is kept: set one of them"

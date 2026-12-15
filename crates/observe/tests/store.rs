@@ -3,8 +3,6 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col, values};
 use laravel::foundation::ApplicationBuilder;
@@ -31,16 +29,8 @@ async fn hello(Params(name): Params<String>) -> laravel::Result<String> {
     Ok(format!("Hello {name}, visitor {}", visits + 1))
 }
 
-/// A name no other test, and no earlier run of the tests, records under.
 fn service(of: &str) -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-    format!(
-        "{of} {}-{}-{}",
-        std::process::id(),
-        Timestamp::now().as_millisecond(),
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    )
+    common::service(of)
 }
 
 /// A database beside the application's, for Observe alone.
@@ -48,31 +38,8 @@ fn store_url() -> String {
     common::store_url()
 }
 
-/// Create Observe's tables in a store the way a deployment does: from an application of its
-/// own, with no test around it. Laravel runs a test in a transaction, and MySQL ends a
-/// transaction when a table is created.
 async fn migrate_store(url: &str) {
-    let app = Application::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_providers(|providers| {
-            providers.add(ObserveServiceProvider);
-        })
-        .with_env("DB_CONNECTION", common::connection())
-        .with_env("DATABASE_URL", common::database_url("observe-app"))
-        .with_env("OBSERVE_DATABASE_URL", url)
-        .create();
-    let migrated = app.command("observe:migrate").await;
-
-    migrated.assert_successful();
-
-    // On a database server an earlier run of the tests has made the tables already.
-    if common::connection() == "sqlite" {
-        migrated
-            .assert_error_output_contains(
-                "Migrating `2026_12_06_100001_create_observe_operations_table`",
-            )
-            .assert_error_output_contains("migrations ran on the `observe` connection");
-    }
+    common::migrate_store(url).await;
 }
 
 fn application(name: &str) -> ApplicationBuilder {
@@ -511,29 +478,7 @@ async fn one_dashboard_shows_every_service_that_records_into_the_store() -> lara
     assert_eq!(pings(&body_of(&widened, &of(&billing)).await), 1);
 
     // Leave the store as it was found: nothing here ran in a transaction to roll back.
-    dashboard
-        .scope(async || {
-            for table in [
-                "observe_operations",
-                "observe_rollups",
-                "observe_entries",
-                "observe_entry_details",
-                "observe_logs",
-                "observe_errors",
-                "observe_edges",
-                "observe_instances",
-                "observe_instance_rollups",
-            ] {
-                db::connection("observe")?
-                    .table(table)
-                    .filter(col("application").is_in([orders.as_str(), billing.as_str()]))
-                    .delete()
-                    .await?;
-            }
-
-            Ok::<_, laravel::Error>(())
-        })
-        .await?;
+    common::forget(&dashboard, &[orders.as_str(), billing.as_str()]).await?;
 
     Ok(())
 }
@@ -660,28 +605,7 @@ async fn a_search_finds_what_ran_in_a_pod_a_namespace_or_a_cluster() -> laravel:
     assert_eq!(services["rows"][0]["instances"], 3);
     assert_eq!(services["rows"][0]["requests"]["count"], 7);
 
-    dashboard
-        .scope(async || {
-            for table in [
-                "observe_operations",
-                "observe_rollups",
-                "observe_entries",
-                "observe_entry_details",
-                "observe_logs",
-                "observe_edges",
-                "observe_instances",
-                "observe_instance_rollups",
-            ] {
-                db::connection("observe")?
-                    .table(table)
-                    .filter(col("application").eq(orders.as_str()))
-                    .delete()
-                    .await?;
-            }
-
-            Ok::<_, laravel::Error>(())
-        })
-        .await?;
+    common::forget(&dashboard, &[orders.as_str()]).await?;
 
     Ok(())
 }

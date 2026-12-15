@@ -65,6 +65,64 @@ impl fmt::Display for Mode {
     }
 }
 
+/// Whether a trace goes from one service to the next. `OBSERVE_PROPAGATE`.
+///
+/// A request this application makes to another service can take its trace along, and a
+/// request that arrives with a trace can continue it. Together they put the work of several
+/// services on one trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Propagate {
+    /// Send the trace along, and continue the one a request arrives with. `true`, the
+    /// default.
+    #[default]
+    Both,
+    /// Send the trace along, and start a new one for every request that arrives: for an
+    /// application that strangers can call. `outgoing`.
+    Outgoing,
+    /// Neither. `false`.
+    Off,
+}
+
+impl Propagate {
+    /// The setting as it is written in the environment.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Both => "true",
+            Self::Outgoing => "outgoing",
+            Self::Off => "false",
+        }
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "on" | "yes" => Some(Self::Both),
+            "outgoing" => Some(Self::Outgoing),
+            "false" | "0" | "off" | "no" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    /// Whether the trace goes along with the requests this application makes.
+    #[must_use]
+    pub fn sends(self) -> bool {
+        self != Self::Off
+    }
+
+    /// Whether a request that arrives with a trace continues it.
+    #[must_use]
+    pub fn continues(self) -> bool {
+        self == Self::Both
+    }
+}
+
+impl fmt::Display for Propagate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// The name of the database connection Observe makes for `OBSERVE_DATABASE_URL`.
 pub(crate) const OWN_CONNECTION: &str = "observe";
 
@@ -179,6 +237,10 @@ pub struct ObserveConfig {
     /// The machine this process runs on. `OBSERVE_NODE`, or `k8s.node.name` of
     /// `OTEL_RESOURCE_ATTRIBUTES`.
     pub node: Option<String>,
+    /// Whether a trace goes along with the HTTP requests this application makes, and
+    /// whether a request that arrives with a trace continues it. `OBSERVE_PROPAGATE`: `true`
+    /// by default, `outgoing` to only send, `false` for neither.
+    pub propagate: Propagate,
     /// A secret that opens the dashboard outside the `local` environment. `OBSERVE_TOKEN`.
     pub token: Option<String>,
     /// The share of ordinary executions that are kept one by one, from 0 to 1. Failed and
@@ -222,6 +284,8 @@ pub struct ObserveConfig {
     gate: Option<Gate>,
     /// What `OBSERVE_MODE` said when it was none of the modes.
     unknown_mode: Option<String>,
+    /// What `OBSERVE_PROPAGATE` said when it was none of its values.
+    unknown_propagate: Option<String>,
 }
 
 impl fmt::Debug for ObserveConfig {
@@ -242,6 +306,7 @@ impl fmt::Debug for ObserveConfig {
             .field("pod", &self.pod)
             .field("container", &self.container)
             .field("node", &self.node)
+            .field("propagate", &self.propagate)
             .field("token", &self.token.as_ref().map(|_| "[set]"))
             .field("sample_rate", &self.sample_rate)
             .field("slow_after_ms", &self.slow_after_ms)
@@ -278,6 +343,7 @@ impl Default for ObserveConfig {
             pod: None,
             container: None,
             node: None,
+            propagate: Propagate::Both,
             token: None,
             sample_rate: 1.0,
             slow_after_ms: 1_000,
@@ -294,6 +360,7 @@ impl Default for ObserveConfig {
             max_logs: 200,
             gate: None,
             unknown_mode: None,
+            unknown_propagate: None,
         }
     }
 }
@@ -325,6 +392,8 @@ impl ObserveConfig {
 
         let mode = env.get::<String>("OBSERVE_MODE");
         let read = mode.as_deref().map(Mode::read);
+        let propagate = env.get::<String>("OBSERVE_PROPAGATE");
+        let propagated = propagate.as_deref().map(Propagate::read);
         let around = surroundings(
             |name| env.get::<String>(name),
             || std::fs::read_to_string(NAMESPACE_FILE).ok(),
@@ -347,6 +416,7 @@ impl ObserveConfig {
             pod: env.get("OBSERVE_POD").or(around.pod),
             container: env.get("OBSERVE_CONTAINER").or(around.container),
             node: env.get("OBSERVE_NODE").or(around.node),
+            propagate: propagated.flatten().unwrap_or(defaults.propagate),
             token: env.get("OBSERVE_TOKEN"),
             sample_rate: env
                 .get("OBSERVE_SAMPLE_RATE")
@@ -376,6 +446,10 @@ impl ObserveConfig {
             gate: None,
             unknown_mode: match read {
                 Some(None) => mode,
+                _ => None,
+            },
+            unknown_propagate: match propagated {
+                Some(None) => propagate,
                 _ => None,
             },
         }
@@ -519,6 +593,10 @@ impl ObserveConfig {
 
         if let Some(mode) = &self.unknown_mode {
             return Err(Error::InvalidMode(mode.clone()));
+        }
+
+        if let Some(propagate) = &self.unknown_propagate {
+            return Err(Error::InvalidPropagate(propagate.clone()));
         }
 
         if self.database_url.is_some()

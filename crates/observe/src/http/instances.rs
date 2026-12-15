@@ -1,5 +1,7 @@
 //! The JSON about the processes that record, and about the services a dashboard shows.
 
+use std::collections::BTreeMap;
+
 use laravel::container::Inject;
 use laravel::http::{Query, Request, Response};
 use serde_json::{Value, json};
@@ -221,8 +223,78 @@ pub async fn services(
         }));
     }
 
+    let (calls, sampled) = calls(&names, &window).await?;
+
     let mut body = window_json(&window);
-    super::api::merge(&mut body, json!({ "rows": rows }));
+    super::api::merge(
+        &mut body,
+        json!({ "rows": rows, "calls": calls, "calls_sampled": sampled }),
+    );
 
     Ok(answer(body))
+}
+
+/// How many handed-over requests and jobs the map of services is drawn from at most.
+const CALLS_READ: u64 = 5_000;
+
+/// Which service hands work to which: the requests one makes to another, and the jobs one
+/// dispatches for another to run. They are found among the executions that were kept, by
+/// the execution each says it came from, so a pair shows once both ends of a call were kept.
+/// The answer says whether there were more than were read.
+async fn calls(names: &[String], window: &Window) -> laravel::Result<(Vec<Value>, bool)> {
+    #[derive(Default)]
+    struct Pair {
+        count: u64,
+        failed: u64,
+        duration: u64,
+    }
+
+    let handed = read::handed(names, window, CALLS_READ + 1).await?;
+    let sampled = handed.len() > usize::try_from(CALLS_READ).unwrap_or(usize::MAX);
+    let mut parents: Vec<String> = handed
+        .iter()
+        .filter_map(|row| row.parent_uid.clone())
+        .collect();
+    parents.sort_unstable();
+    parents.dedup();
+
+    let owners = read::owners(&parents).await?;
+    let mut pairs: BTreeMap<(String, String, String), Pair> = BTreeMap::new();
+
+    for row in handed
+        .iter()
+        .take(usize::try_from(CALLS_READ).unwrap_or(usize::MAX))
+    {
+        let Some(from) = row.parent_uid.as_ref().and_then(|uid| owners.get(uid)) else {
+            continue;
+        };
+
+        // What a service hands to itself is its own business, and is on its own pages.
+        if *from == row.application || !names.contains(from) {
+            continue;
+        }
+
+        let pair = pairs
+            .entry((from.clone(), row.application.clone(), row.kind.clone()))
+            .or_default();
+        pair.count += 1;
+        pair.failed += u64::from(row.failed);
+        pair.duration += u64::try_from(row.duration).unwrap_or(0);
+    }
+
+    let calls = pairs
+        .into_iter()
+        .map(|((from, to, kind), pair)| {
+            json!({
+                "from": from,
+                "to": to,
+                "kind": kind,
+                "count": pair.count,
+                "failed": pair.failed,
+                "avg": pair.duration.checked_div(pair.count),
+            })
+        })
+        .collect();
+
+    Ok((calls, sampled))
 }

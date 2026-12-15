@@ -751,6 +751,7 @@ pub(crate) async fn operation(application: &str, id: i64) -> laravel::Result<Opt
 /// An execution's row.
 #[derive(Debug, Clone, db::FromRow)]
 pub(crate) struct EntryRow {
+    pub(crate) application: String,
     pub(crate) uid: String,
     pub(crate) trace_id: String,
     pub(crate) parent_uid: Option<String>,
@@ -774,7 +775,8 @@ pub(crate) struct EntryRow {
     pub(crate) stall: i64,
 }
 
-const ENTRY_COLUMNS: [&str; 21] = [
+const ENTRY_COLUMNS: [&str; 22] = [
+    "application",
     "uid",
     "trace_id",
     "parent_uid",
@@ -967,6 +969,79 @@ pub(crate) async fn entry(
         .unwrap_or_default();
 
     Ok(Some((row, detail)))
+}
+
+/// The executions that were kept of a trace, whichever service ran them, oldest first.
+/// A trace's identifier is the same in every service the trace passed through.
+pub(crate) async fn trace(trace_id: &str, limit: u64) -> laravel::Result<Vec<EntryRow>> {
+    db::table("observe_entries")
+        .select(ENTRY_COLUMNS)
+        .filter(col("trace_id").eq(trace_id))
+        .order_by(col("started_at").asc())
+        .order_by(col("id").asc())
+        .limit(limit)
+        .get()
+        .await
+}
+
+/// A request or a job that was handed to a service by an execution: which service ran it,
+/// which execution handed it over, and how it went.
+#[derive(Debug, Clone, db::FromRow)]
+pub(crate) struct HandedRow {
+    pub(crate) application: String,
+    pub(crate) kind: String,
+    pub(crate) parent_uid: Option<String>,
+    pub(crate) failed: bool,
+    pub(crate) duration: i64,
+}
+
+/// The newest requests and jobs of some services that were kept in a window and say which
+/// execution they came from: `limit` of them at most.
+pub(crate) async fn handed(
+    applications: &[String],
+    window: &Window,
+    limit: u64,
+) -> laravel::Result<Vec<HandedRow>> {
+    if applications.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    db::table("observe_entries")
+        .select(["application", "kind", "parent_uid", "failed", "duration"])
+        .filter(
+            col("application").is_in(applications.to_vec())
+                & col("kind").is_in([Kind::Request.as_str(), Kind::Job.as_str()])
+                & col("started_at").ge(moment(window.from))
+                & col("started_at").lt(moment(window.to))
+                & col("parent_uid").is_not_null(),
+        )
+        .order_by(col("started_at").desc())
+        .limit(limit)
+        .get()
+        .await
+}
+
+/// Which service ran each of some executions, for those that were kept.
+pub(crate) async fn owners(uids: &[String]) -> laravel::Result<HashMap<String, String>> {
+    #[derive(db::FromRow)]
+    struct Owner {
+        uid: String,
+        application: String,
+    }
+
+    let mut owners = HashMap::with_capacity(uids.len());
+
+    for some in uids.chunks(500) {
+        let rows: Vec<Owner> = db::table("observe_entries")
+            .select(["uid", "application"])
+            .filter(col("uid").is_in(some.to_vec()))
+            .get()
+            .await?;
+
+        owners.extend(rows.into_iter().map(|row| (row.uid, row.application)));
+    }
+
+    Ok(owners)
 }
 
 /// An error group's row.

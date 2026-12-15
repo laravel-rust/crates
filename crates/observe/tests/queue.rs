@@ -52,6 +52,29 @@ impl FollowUp {
     }
 }
 
+/// A job that looks something up and hands its work on to another job, without a log line
+/// in between: the statement is all that is seen of it before that job is dispatched.
+#[derive(Queueable)]
+struct Relay {
+    order: i64,
+}
+
+#[job]
+impl Relay {
+    async fn handle(self) -> laravel::Result<()> {
+        db::table("observe_operations").count().await?;
+        FollowUp { order: self.order }.dispatch().await?;
+
+        Ok(())
+    }
+}
+
+async fn relay(Params(order): Params<i64>) -> laravel::Result<&'static str> {
+    Relay { order }.dispatch().await?;
+
+    Ok("accepted")
+}
+
 async fn checkout(Params(order): Params<i64>) -> laravel::Result<String> {
     laravel_observe::identify(format!("customer-{order}"));
     SendReceipt { order }.dispatch().await?;
@@ -87,6 +110,7 @@ fn configure() -> ApplicationBuilder {
             routing.web(|route| {
                 route.get("/checkout/{order}", checkout);
                 route.post("/webhook/{order}", webhook);
+                route.post("/relay/{order}", relay);
             });
         })
         .with_commands(|commands, _config| {
@@ -319,6 +343,36 @@ async fn a_handler_that_only_dispatches_still_hands_its_trace_over(
 
     assert_eq!(jobs.len(), 1, "{jobs:?}");
     assert_eq!(entry(&app, &jobs[0]).await["parent"], request["id"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_job_that_dispatches_after_a_statement_is_the_one_its_job_came_from(
+    app: Application,
+) -> laravel::Result<()> {
+    let _recording = laravel_observe::testing::record(&app).await?;
+
+    app.post("/relay/8").await.assert_ok();
+    app.command("queue:work --stop-when-empty").await;
+    app.tick("observe:flush").await?;
+
+    let requests = json_of(&app, "/observe/api/entries?kind=request").await;
+    let request = &rows(&requests)[0];
+    let (_, jobs) = trace_of(&app, request).await;
+    let named = |name: &str| {
+        jobs.iter()
+            .find(|job| job["name"].as_str().is_some_and(|job| job.ends_with(name)))
+            .unwrap_or_else(|| panic!("no {name} among {jobs:?}"))
+    };
+
+    assert_eq!(jobs.len(), 2, "{jobs:?}");
+    assert_eq!(named("Relay")["parent"], request["id"]);
+    assert_eq!(
+        named("FollowUp")["parent"],
+        named("Relay")["id"],
+        "the request dispatched the relay, and the relay the follow-up"
+    );
 
     Ok(())
 }

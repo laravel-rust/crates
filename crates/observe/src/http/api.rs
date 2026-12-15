@@ -31,6 +31,9 @@ const ENTRIES_SHOWN: u64 = 50;
 const ENTRIES_MOST: u64 = 500;
 const ENTRIES_REACH: u64 = 5_000;
 
+/// How many executions of one trace are listed with an execution.
+const TRACE_MOST: u64 = 200;
+
 /// How many log lines a list shows at a time.
 const LINES_SHOWN: usize = 200;
 
@@ -290,6 +293,7 @@ fn operation_json(operation: &OperationRow) -> Value {
 fn entry_json(row: &EntryRow) -> Value {
     json!({
         "id": row.uid,
+        "service": row.application,
         "trace_id": row.trace_id,
         "parent": row.parent_uid,
         "kind": row.kind,
@@ -944,23 +948,21 @@ pub async fn entry(
         })
         .collect();
 
-    // Everything else on the same trace: what started this, and what this started.
-    let related: Vec<Value> = read::entries(
-        application,
-        None,
-        &EntryFilter {
-            trace: Some(row.trace_id.clone()),
-            ..EntryFilter::default()
-        },
-        Order::Latest,
-        25,
-        0,
-    )
-    .await?
-    .iter()
-    .filter(|other| other.uid != row.uid)
-    .map(entry_json)
-    .collect();
+    // Everything else on the same trace: what started this, and what this started, in this
+    // service and in every other one this dashboard shows. A trace is the same trace in
+    // every service it passed through.
+    let on_trace = read::trace(&row.trace_id, TRACE_MOST + 1).await?;
+    let cut = on_trace.len() > usize::try_from(TRACE_MOST).unwrap_or(usize::MAX);
+    let related: Vec<Value> = on_trace
+        .iter()
+        .take(usize::try_from(TRACE_MOST).unwrap_or(usize::MAX))
+        .filter(|other| {
+            other.uid != row.uid
+                && (other.application == row.application
+                    || observe.config.shows(&other.application))
+        })
+        .map(entry_json)
+        .collect();
 
     let mut body = entry_json(&row);
     merge(
@@ -979,6 +981,7 @@ pub async fn entry(
             "dropped_spans": detail.dropped_spans,
             "logs": logs,
             "related": related,
+            "related_cut": cut,
         }),
     );
 

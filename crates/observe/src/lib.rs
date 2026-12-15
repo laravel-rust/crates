@@ -10,9 +10,10 @@ mod provider;
 mod record;
 mod store;
 
-pub use config::{Mode, ObserveConfig};
+pub use config::{Mode, ObserveConfig, Propagate};
 pub use error::Error;
 pub use provider::ObserveServiceProvider;
+pub use record::trace::propagate;
 
 /// Name who is using the application, for the request or job that is running.
 ///

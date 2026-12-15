@@ -31,6 +31,16 @@ pub(crate) const INTERNAL_TARGET: &str = "laravel_observe::internal";
 /// The target of the event that names who is using the application.
 pub(crate) const IDENTIFY_TARGET: &str = "laravel_observe::identify";
 
+/// The target of the event that says the request it is written in arrived with a trace:
+/// `trace` names it, and `parent` the execution of another service that made the call, when
+/// that service says so.
+pub(crate) const CONTINUE_TARGET: &str = "laravel_observe::continue";
+
+/// The target of the event that asks for nothing but to be seen: whatever is written inside
+/// an execution ties that execution to its context, and this is written just before the
+/// context is asked which execution is running.
+pub(crate) const TIE_TARGET: &str = "laravel_observe::tie";
+
 /// The target of the event that says the execution it is written in has ended, with
 /// `duration_ms` and `failed`. Laravel says so itself in its log for a request, a command and
 /// a job. For a scheduled task it only tells the application's listeners, and the package's
@@ -44,7 +54,7 @@ pub(crate) const MEASURE_TARGET: &str = "laravel_observe::measure";
 /// The hidden context value that carries a trace from an execution to the work it hands to
 /// another process. Laravel sends a context's values along with a queued job, so the job
 /// run finds here which trace it belongs to and which execution dispatched it.
-const TRACE_KEY: &str = "observe.trace";
+pub(crate) const TRACE_KEY: &str = "observe.trace";
 
 /// The hidden context value that marks the context a queue worker runs its jobs from. A
 /// job's span starts there, before the job has a context of its own, and what happens under
@@ -230,6 +240,8 @@ struct RootState {
     stall_span: Option<u32>,
     /// Whether the execution's context has yet to learn which trace this is.
     untied: bool,
+    /// Whether the execution took the trace of a request from another service.
+    continued: bool,
     /// How many spans of drivers under it are still open.
     pending: u32,
     /// What its context shared when it ended, and how long it took: both are only known
@@ -321,7 +333,7 @@ enum Moment {
 
 /// The trace and the execution a context carried along, when it is what an execution
 /// would have written there.
-fn carried(value: &str) -> Option<(String, String)> {
+pub(crate) fn carried(value: &str) -> Option<(String, String)> {
     let (trace, parent) = value.split_once(':')?;
     let sound = trace.len() == 32
         && trace.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -674,6 +686,12 @@ impl<F> ObserveLayer<F> {
     ///   there can be under that span.
     /// - A job starts its context inside its span too, and the span is made in the
     ///   worker's context. That one is marked, to tell the two apart later.
+    ///
+    /// A request and a job are tied by the first thing that is seen inside their context: a
+    /// span, a log line, a field recorded on their own span. Laravel says nothing inside a
+    /// job's context before the job's own code runs, so a job that dispatches another job
+    /// before it does anything else that leaves a trace hands on what it was given: the
+    /// second job is then on the right trace, under the execution that dispatched the first.
     fn tie<S>(context: &Context<'_, S>, root: &Id, moment: Moment)
     where
         S: Subscriber + for<'lookup> LookupSpan<'lookup>,
@@ -738,6 +756,53 @@ impl<F> ObserveLayer<F> {
 
         if let Some(link) = extensions.get_mut::<Link>() {
             link.trace_id = trace;
+        }
+    }
+
+    /// Put a request on the trace it arrived with: the trace of whoever called this
+    /// service, and under the execution that made the call when that is known. Work the
+    /// request hands on from here, to a queue or to another service, stays on that trace.
+    ///
+    /// Only a request that started a trace of its own a moment ago takes another: one that
+    /// runs inside another execution of this process is on that one's trace already.
+    fn continue_trace<S>(context: &Context<'_, S>, root: &Id, trace: String, parent: Option<String>)
+    where
+        S: Subscriber + for<'lookup> LookupSpan<'lookup>,
+    {
+        let Some(span) = context.span(root) else {
+            return;
+        };
+
+        let tied = {
+            let mut extensions = span.extensions_mut();
+            let Some(Root(Some(state))) = extensions.get_mut::<Root>() else {
+                return;
+            };
+
+            if state.kind != Kind::Request || state.parent_uid.is_some() || state.continued {
+                return;
+            }
+
+            state.trace_id.clone_from(&trace);
+            state.parent_uid = parent.filter(|parent| *parent != state.uid);
+            state.continued = true;
+
+            let tied = (!state.untied).then(|| state.uid.clone());
+
+            if let Some(link) = extensions.get_mut::<Link>() {
+                link.trace_id.clone_from(&trace);
+            }
+
+            tied
+        };
+
+        // The request's context was told of the trace the request started with. Tell it of
+        // this one, now that the span's own data is no longer held: writing a context can
+        // log, and a log line looks at the span it is written in.
+        if let Some(uid) = tied
+            && laravel::context::Context::current().is_some_and(|current| current.is_request())
+        {
+            laravel::context::add_hidden(TRACE_KEY, format!("{trace}:{uid}"));
         }
     }
 
@@ -1349,6 +1414,7 @@ where
                     stall: 0,
                     stall_span: None,
                     untied,
+                    continued: false,
                     pending: 0,
                     shared: Map::new(),
                     duration: None,
@@ -1447,6 +1513,19 @@ where
             if let Some((root, _)) = live {
                 let user = text(&fields, "user");
                 Self::with_root(&context, root, |state| state.user = user);
+            }
+
+            return;
+        }
+
+        if target == TIE_TARGET {
+            return;
+        }
+
+        if target == CONTINUE_TARGET {
+            if let (Some((root, _)), Some(trace)) = (live, text(&fields, "trace")) {
+                let parent = text(&fields, "parent").filter(|parent| !parent.is_empty());
+                Self::continue_trace(&context, root, trace, parent);
             }
 
             return;
