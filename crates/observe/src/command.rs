@@ -38,7 +38,14 @@ pub async fn observe_migrate(
         }
     }
 
-    let connection = observe.connection()?;
+    let connection = match observe.unconnected() {
+        Some(reason) => {
+            return Err(laravel::Error::msg(format!(
+                "laravel-observe has no database to migrate: {reason}"
+            )));
+        }
+        None => observe.connection()?,
+    };
     let name = connection.name().to_owned();
     let migrations = crate::provider::migrations();
     let migrator = Migrator {
@@ -79,6 +86,13 @@ pub async fn observe_prune(console: &mut Console) -> laravel::Result<()> {
     };
 
     if !observe.has_tables().await {
+        if let Some(reason) = observe.unconnected() {
+            console.warn(format!(
+                "laravel-observe has no database to clear: {reason}."
+            ));
+            return Ok(());
+        }
+
         console.warn(if observe.config.store().is_some() {
             "The tables of laravel-observe are missing. Run `observe:migrate` first."
         } else {

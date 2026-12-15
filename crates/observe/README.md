@@ -447,9 +447,9 @@ Observe opens a connection named `observe` to it and keeps its tables there. You
 laravel observe:migrate
 ```
 
-In production it asks first, as `migrate` does; add `--force` to run it from a script. Until it has run, the services run as before, nothing is recorded, and the dashboard says which command is missing.
+In production it asks first, as `migrate` does; add `--force` to run it from a script. Until it has run, the services run as before, nothing is recorded, and the dashboard says which command is missing. Services that are already running find the tables within half a minute and record from then on: nothing needs a restart.
 
-The database is a PostgreSQL, MySQL, MariaDB or SQLite database like any other, and an application needs Laravel's driver for it: `database-postgres` for the address above, also when its own database is another kind. If your application already defines a second connection in its database configuration, name it with `OBSERVE_DB_CONNECTION` instead of giving an address.
+The database is a PostgreSQL, MySQL, MariaDB or SQLite database like any other, and an application needs Laravel's driver for it: `database-postgres` for the address above, also when its own database is another kind. An application built without the driver stops when it starts, and says which feature to add. If your application already defines a second connection in its database configuration, name it with `OBSERVE_DB_CONNECTION` instead of giving an address.
 
 A single application can use this too, to keep Observe's tables and its writes away from its own database.
 

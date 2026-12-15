@@ -1128,3 +1128,37 @@ mod tests {
         assert!(cut.ends_with("..."));
     }
 }
+
+#[cfg(test)]
+mod size {
+    use std::sync::Arc;
+
+    use super::*;
+
+    fn size<F: Future>(_: &F) -> usize {
+        std::mem::size_of::<F>()
+    }
+
+    /// A tick, a task in the background and a request each hold the future they run by
+    /// value, inside Laravel's scopes that hold it by value again, and polling it takes a
+    /// frame several times its size at every one of them. The write once carried its work
+    /// inside it, 23 kB of it, and a console command of a debug build ended in a stack
+    /// overflow when it wrote what it had recorded. What is handed over is a pointer.
+    #[test]
+    fn what_laravel_is_given_to_run_is_a_pointer_to_the_work() {
+        let config = crate::ObserveConfig::default();
+        let recorder = Arc::new(crate::record::buffer::Recorder::new(config.settings()));
+        let observe = Observe::new(recorder, config);
+
+        let write = size(&flush(&observe));
+        let clear = size(&observe.stored(crate::store::prune::prune(&observe)));
+        let apart = size(&observe.outside(crate::store::prune::prune(&observe)));
+
+        assert!(write <= 512, "the write is {write} bytes");
+        assert!(clear <= 512, "clearing old data is {clear} bytes");
+        assert!(
+            apart <= 512,
+            "work on the application's own database is {apart} bytes"
+        );
+    }
+}

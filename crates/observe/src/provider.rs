@@ -15,7 +15,6 @@ use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::layer::Filter;
 use tracing_subscriber::{Layer, Registry};
 
-use crate::ObserveConfig;
 use crate::config::OWN_CONNECTION;
 use crate::record::buffer::Recorder;
 use crate::record::layer::{
@@ -25,6 +24,7 @@ use crate::record::trace;
 use crate::store::Observe;
 use crate::store::prune;
 use crate::store::write::flush;
+use crate::{Error, ObserveConfig};
 
 laravel::db::migrations!(pub(crate) fn migrations = "database/migrations");
 
@@ -237,11 +237,24 @@ impl ServiceProvider for ObserveServiceProvider {
         config.validate()?;
 
         // A database of Observe's own gets a connection of its own. It is opened when it
-        // is first used, so an address that leads nowhere stops nothing here.
+        // is first used, so an address that leads nowhere stops nothing here. An address
+        // that no driver of this application takes is another matter: it can never work,
+        // and that is said now, by name, and not later by a dashboard that asks for a
+        // migration which cannot run either.
         if let Some(url) = &config.database_url {
             let databases = app.resolve::<DatabaseManager>().await?;
 
             databases.add_connection(OWN_CONNECTION, ConnectionConfig::new(url.clone()));
+
+            if databases.connection(OWN_CONNECTION).is_err() {
+                // The application stops with this error. The write that a command makes as
+                // it ends would say the same in Laravel's words right after it.
+                if let Ok(observe) = app.resolve::<Observe>().await {
+                    observe.hush();
+                }
+
+                return Err(Error::undriven(url).into());
+            }
         }
 
         Ok(())

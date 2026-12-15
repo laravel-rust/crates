@@ -2,7 +2,11 @@
 
 [Back to the guide](README.md)
 
-**The dashboard says its tables are missing, or older than this version.** Run your migrations: `laravel migrate`, with `--force` in production. Until you do, your application runs as usual and Observe records nothing. With a database of Observe's own (`OBSERVE_DATABASE_URL` or `OBSERVE_DB_CONNECTION`), the command is `laravel observe:migrate`, and the dashboard names it.
+**The dashboard says its tables are missing, or older than this version.** Run your migrations: `laravel migrate`, with `--force` in production. Until you do, your application runs as usual and Observe records nothing. With a database of Observe's own (`OBSERVE_DATABASE_URL` or `OBSERVE_DB_CONNECTION`), the command is `laravel observe:migrate`, and the dashboard names it. Applications that are running find the tables within half a minute, without a restart.
+
+**The application stops when it starts, and names `OBSERVE_DATABASE_URL`.** The address is of a database the application has no driver for. Add the feature the message names to `laravel-rust` in the application's `Cargo.toml`, such as `database-postgres`: an application needs the driver of Observe's database also when its own database is another kind.
+
+**The dashboard says it has no database to read from.** `OBSERVE_DB_CONNECTION` names a connection the application's database configuration doesn't define, or the application has no database at all. The message says which.
 
 **The dashboard is empty.** What was recorded is written every few seconds (`OBSERVE_FLUSH_SECONDS`), so wait a moment. Check that `ObserveServiceProvider` is registered in the application that does the work: a queue worker or a scheduler that runs without it records nothing. Check `OBSERVE_ENABLED`, and that the paths and commands you expect aren't in `OBSERVE_IGNORE_PATHS` or `OBSERVE_IGNORE_COMMANDS`. Look at the window: a new application has nothing in the last 24 hours to compare with.
 

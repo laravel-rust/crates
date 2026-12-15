@@ -27,7 +27,7 @@ pub enum Error {
     WeakToken,
 
     /// `OBSERVE_MODE` is none of the modes.
-    #[error("the mode `{0}` isn't one of `standalone`, `record` and `dashboard`")]
+    #[error("`OBSERVE_MODE` is `{0}`: it must be `standalone`, `record` or `dashboard`")]
     InvalidMode(String),
 
     /// `OBSERVE_PROPAGATE` is none of its values.
@@ -43,4 +43,79 @@ pub enum Error {
     /// `OBSERVE_DATABASE_URL` is set to nothing.
     #[error("`OBSERVE_DATABASE_URL` is empty: give it the URL of a database, or remove it")]
     InvalidDatabaseUrl,
+
+    /// `OBSERVE_DATABASE_URL` is the address of a database whose driver the application was
+    /// built without.
+    #[error(
+        "`OBSERVE_DATABASE_URL` is the address of {database} database, and this application was built without Laravel's driver for it: add the `{feature}` feature of `laravel-rust` to its `Cargo.toml`"
+    )]
+    NoDriver {
+        /// The kind of database, with its article: `a PostgreSQL`.
+        database: &'static str,
+        /// The feature of `laravel-rust` that brings the driver.
+        feature: &'static str,
+    },
+
+    /// `OBSERVE_DATABASE_URL` is not the address of a database Laravel opens.
+    #[error(
+        "`OBSERVE_DATABASE_URL` isn't the address of a database Laravel opens: it must start with `postgres:`, `mysql:`, `mariadb:` or `sqlite:`"
+    )]
+    UnknownDatabase,
+}
+
+impl Error {
+    /// What is wrong with an `OBSERVE_DATABASE_URL` that no driver of the application
+    /// takes: its driver is missing, or it is no database's address at all.
+    pub(crate) fn undriven(url: &str) -> Self {
+        let scheme = url.trim().split(':').next().unwrap_or_default();
+
+        match scheme.to_ascii_lowercase().as_str() {
+            "postgres" | "postgresql" => Self::NoDriver {
+                database: "a PostgreSQL",
+                feature: "database-postgres",
+            },
+            "mysql" | "mariadb" => Self::NoDriver {
+                database: "a MySQL or MariaDB",
+                feature: "database-mysql",
+            },
+            "sqlite" => Self::NoDriver {
+                database: "an SQLite",
+                feature: "database-sqlite",
+            },
+            _ => Self::UnknownDatabase,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn an_address_without_a_driver_names_the_feature_that_brings_it() {
+        for (url, feature) in [
+            ("postgres://observe@db/observe", "database-postgres"),
+            ("postgresql://observe@db/observe", "database-postgres"),
+            ("mysql://observe@db/observe", "database-mysql"),
+            ("mariadb://observe@db/observe", "database-mysql"),
+            ("SQLite://storage/observe.sqlite", "database-sqlite"),
+        ] {
+            let said = Error::undriven(url).to_string();
+
+            assert!(said.contains(feature), "{url}: {said}");
+            assert!(said.starts_with("`OBSERVE_DATABASE_URL`"), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_address_of_no_database_says_which_ones_there_are() {
+        for url in ["redis://cache:6379", "observe-db:5432/observe", ""] {
+            let said = Error::undriven(url).to_string();
+
+            assert!(
+                said.contains("must start with `postgres:`"),
+                "{url}: {said}"
+            );
+        }
+    }
 }

@@ -244,7 +244,7 @@ pub fn propagate(request: PendingRequest) -> PendingRequest {
 
     // The context says which execution is running once something was seen inside it. A
     // job whose first act is this request has shown nothing yet: this is something.
-    tracing::debug!(target: TIE_TARGET, "Trace asked for");
+    tracing::debug!(target: TIE_TARGET, "An outgoing request takes its trace along");
 
     let Some((trace, uid)) = laravel::context::get_hidden::<String>(TRACE_KEY)
         .as_deref()

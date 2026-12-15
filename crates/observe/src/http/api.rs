@@ -173,6 +173,13 @@ pub(super) async fn refuse(
     }
 
     if !observe.has_tables().await {
+        if let Some(reason) = observe.unconnected() {
+            return Ok(Some(problem(
+                503,
+                &format!("The dashboard has no database to read from: {reason}."),
+            )));
+        }
+
         return Ok(Some(problem(
             503,
             if observe.config.store().is_some() {

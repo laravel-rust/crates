@@ -116,24 +116,45 @@ impl Observe {
     /// Run work on the database where Observe's tables are: the application's default
     /// connection, or the one the settings name. Everything the work asks the database
     /// without naming a connection goes there.
-    pub(crate) async fn stored<F: Future>(&self, work: F) -> F::Output {
-        match self.config.store() {
-            Some(name) => laravel::db::using_connection(name.to_owned(), work).await,
-            None => work.await,
+    ///
+    /// The work is put on the heap first. Laravel's scopes hold the future they run by
+    /// value, one inside the other, and whatever runs such a future (a tick, a task in the
+    /// background, a request) holds it by value again: when it is polled, each of them
+    /// takes a frame several times the future's size. A write that carried its own work
+    /// inside it took two megabytes of stack that way in a debug build, which is all a
+    /// thread of the runtime has. A pointer costs every one of them eight bytes.
+    pub(crate) fn stored<'a, F>(&'a self, work: F) -> impl Future<Output = F::Output> + 'a
+    where
+        F: Future + 'a,
+    {
+        let work = Box::pin(work);
+
+        async move {
+            match self.config.store() {
+                Some(name) => laravel::db::using_connection(name.to_owned(), work).await,
+                None => work.await,
+            }
         }
     }
 
     /// Run work on the application's own database, from inside work that runs on Observe's.
     /// The application's code, such as its rule for who may open the dashboard, asks its
-    /// own tables.
-    pub(crate) async fn outside<F: Future>(&self, work: F) -> F::Output {
-        match self.config.store() {
-            Some(_) => {
-                let own = laravel::config().database.default.clone();
+    /// own tables. The work is put on the heap, as [`stored`](Self::stored) says why.
+    pub(crate) fn outside<'a, F>(&'a self, work: F) -> impl Future<Output = F::Output> + 'a
+    where
+        F: Future + 'a,
+    {
+        let work = Box::pin(work);
 
-                laravel::db::using_connection(own, work).await
+        async move {
+            match self.config.store() {
+                Some(_) => {
+                    let own = laravel::config().database.default.clone();
+
+                    laravel::db::using_connection(own, work).await
+                }
+                None => work.await,
             }
-            None => work.await,
         }
     }
 
@@ -172,6 +193,10 @@ impl Observe {
 
         if found {
             self.tables.store(true, Ordering::Relaxed);
+        } else if let Some(reason) = self.unconnected() {
+            // No migration helps when there is no connection to run it on.
+            *self.looked.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+            self.warn(&format!("laravel-observe is not recording: {reason}."));
         } else {
             // Only a look that found nothing holds off the next one. A request that arrives
             // while another is still looking looks for itself, instead of being told that
@@ -188,6 +213,27 @@ impl Observe {
         found
     }
 
+    /// Why there is no connection to keep the data on, when there is none: the application
+    /// has no database, or `OBSERVE_DB_CONNECTION` names a connection it does not define.
+    /// A sentence without its full stop.
+    pub(crate) fn unconnected(&self) -> Option<String> {
+        let error = self.connection().err()?;
+        let named = self.config.database_url.is_none()
+            && self
+                .config
+                .connection
+                .as_ref()
+                .is_some_and(|name| !name.is_empty());
+
+        Some(if named {
+            format!(
+                "{error}. `OBSERVE_DB_CONNECTION` must name a connection of the application's database configuration"
+            )
+        } else {
+            error.to_string()
+        })
+    }
+
     /// Whether the tables were there the last time anything looked.
     pub(crate) fn knows_tables(&self) -> bool {
         self.tables.load(Ordering::Relaxed)
@@ -201,6 +247,12 @@ impl Observe {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+    }
+
+    /// Count the trouble as said, by whoever is about to say it better: what would be
+    /// warned of in the next five minutes is held back.
+    pub(crate) fn hush(&self) {
+        *self.warned.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
     }
 
     /// Say something in the application's log, at most once every five minutes.

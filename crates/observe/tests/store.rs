@@ -319,7 +319,9 @@ async fn an_application_that_only_serves_the_dashboard_records_nothing() -> lara
 }
 
 #[laravel::test]
-#[should_panic(expected = "the mode `both` isn't one of `standalone`, `record` and `dashboard`")]
+#[should_panic(
+    expected = "`OBSERVE_MODE` is `both`: it must be `standalone`, `record` or `dashboard`"
+)]
 async fn a_mode_that_does_not_exist_stops_the_application_from_booting() {
     let app = application(&service("Mode"))
         .with_env("OBSERVE_MODE", "both")
@@ -337,6 +339,58 @@ async fn two_places_for_the_data_stop_the_application_from_booting() {
         .create();
 
     app.get("/hello/taylor").await;
+}
+
+#[laravel::test]
+#[should_panic(expected = "`OBSERVE_DATABASE_URL` isn't the address of a database Laravel opens")]
+async fn an_address_of_no_database_stops_the_application_from_booting() {
+    let app = application(&service("Nowhere"))
+        .with_env("OBSERVE_DATABASE_URL", "redis://cache:6379/0")
+        .create();
+
+    app.get("/hello/taylor").await;
+}
+
+#[laravel::test]
+async fn a_connection_the_application_does_not_define_is_named_as_the_reason() -> laravel::Result<()>
+{
+    let app = open_to_visitors(
+        application(&service("Typo")).with_env("OBSERVE_DB_CONNECTION", "reportnig"),
+    )
+    .create();
+
+    // The application runs, and records nothing.
+    app.get("/hello/taylor").await.assert_ok();
+    app.tick("observe:flush").await?;
+
+    let answer = app
+        .get("/observe/api/meta")
+        .header("X-Visitor", "taylor")
+        .await;
+    answer.assert_status(503);
+    let said = serde_json::from_str::<Value>(&answer.text()).unwrap_or_default()["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+
+    assert!(
+        said.contains("`reportnig`") && said.contains("`OBSERVE_DB_CONNECTION`"),
+        "the dashboard says which connection is missing and which setting names it: {said}"
+    );
+    assert!(
+        !said.contains("migrate"),
+        "no migration helps when there is no connection to run it on: {said}"
+    );
+
+    app.command("observe:prune")
+        .await
+        .assert_error_output_contains("`reportnig`");
+    app.command("observe:migrate")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("`OBSERVE_DB_CONNECTION` must name a connection");
+
+    Ok(())
 }
 
 async fn ping() -> &'static str {
