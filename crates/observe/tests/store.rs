@@ -1,0 +1,375 @@
+//! Observe's tables on a database of their own, and the three modes: record and serve,
+//! record only, serve only.
+
+mod common;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use laravel::config::database::ConnectionConfig;
+use laravel::db::{self, col, values};
+use laravel::foundation::ApplicationBuilder;
+use laravel::routing::Params;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel_observe::{ObserveConfig, ObserveServiceProvider};
+use serde_json::Value;
+
+laravel::db::migrations!(fn migrations = "tests/fixtures/store/migrations");
+
+/// On a database server every test of this file keeps Observe's tables in the one database
+/// the tests are given, so they take turns at creating them.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn hello(Params(name): Params<String>) -> laravel::Result<String> {
+    let visits = db::table("visits").count().await?;
+
+    db::table("visits")
+        .insert(values! { name: name.as_str(), visited_at: Timestamp::now() })
+        .await?;
+    tracing::info!(name = %name, "Saying hello");
+
+    Ok(format!("Hello {name}, visitor {}", visits + 1))
+}
+
+/// A name no other test, and no earlier run of the tests, records under.
+fn service(of: &str) -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    format!(
+        "{of} {}-{}-{}",
+        std::process::id(),
+        Timestamp::now().as_millisecond(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    )
+}
+
+/// A database beside the application's, for Observe alone: a file of its own on SQLite, and
+/// on a server the database the tests are given. The application itself runs on another,
+/// which Laravel makes for each thread of the tests.
+fn store_url() -> String {
+    common::database_url("observe-store")
+}
+
+/// Create Observe's tables in a store the way a deployment does: from an application of its
+/// own, with no test around it. Laravel runs a test in a transaction, and MySQL ends a
+/// transaction when a table is created.
+async fn migrate_store(url: &str) {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(ObserveServiceProvider);
+        })
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("observe-app"))
+        .with_env("OBSERVE_DATABASE_URL", url)
+        .create();
+    let migrated = app.command("observe:migrate").await;
+
+    migrated.assert_successful();
+
+    // On a database server an earlier run of the tests has made the tables already.
+    if common::connection() == "sqlite" {
+        migrated
+            .assert_error_output_contains(
+                "Migrating `2026_12_06_100001_create_observe_operations_table`",
+            )
+            .assert_error_output_contains("migrations ran on the `observe` connection");
+    }
+}
+
+fn application(name: &str) -> ApplicationBuilder {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_migrations(migrations())
+        .with_providers(|providers| {
+            providers.add(ObserveServiceProvider);
+        })
+        .with_routing(|routing, _config| {
+            routing.web(|route| {
+                route.get("/hello/{name}", hello);
+            });
+        })
+        .with_env("APP_NAME", name)
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("observe-app"))
+        .refresh_database()
+}
+
+/// Let every visitor in who is on the application's list of visits, which is kept in the
+/// application's own database.
+fn open_to_visitors(builder: ApplicationBuilder) -> ApplicationBuilder {
+    builder.with_config(|config, _env| {
+        config
+            .section_mut::<ObserveConfig>()
+            .allow(|request| async move {
+                let Some(name) = request.header("x-visitor").map(str::to_owned) else {
+                    return Ok(false);
+                };
+
+                db::table("visits")
+                    .filter(col("name").eq(name.as_str()))
+                    .exists()
+                    .await
+            });
+    })
+}
+
+async fn json_of(app: &Application, path: &str) -> Value {
+    let response = app.get(path).header("X-Visitor", "taylor").await;
+    response.assert_ok();
+
+    serde_json::from_str(&response.text())
+        .unwrap_or_else(|error| panic!("{path} did not answer with JSON: {error}"))
+}
+
+fn requests(body: &Value) -> u64 {
+    body["rows"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == "GET /hello/{name}"))
+        .and_then(|row| row["count"].as_u64())
+        .unwrap_or_default()
+}
+
+/// Whether each of the two databases has a table.
+async fn has(app: &Application, connection: &'static str, table: &'static str) -> (bool, bool) {
+    app.scope(async || {
+        Ok::<_, laravel::Error>((
+            db::default_connection()?.schema().has_table(table).await?,
+            db::connection(connection)?
+                .schema()
+                .has_table(table)
+                .await?,
+        ))
+    })
+    .await
+    .expect("both databases answer")
+}
+
+#[laravel::test]
+async fn a_database_of_its_own_holds_the_tables_and_what_is_recorded() -> laravel::Result<()> {
+    let _turn = TURN.lock().await;
+    let name = service("Store");
+    let store = store_url();
+
+    migrate_store(&store).await;
+
+    let app = open_to_visitors(application(&name).with_env("OBSERVE_DATABASE_URL", store.as_str()))
+        .create();
+
+    // The application's own migrations ran, and they brought none of Observe's tables.
+    let (own, _) = has(&app, "observe", "visits").await;
+    assert!(own, "the application's table is in its own database");
+    let (own, store) = has(&app, "observe", "observe_edges").await;
+    assert!(
+        !own && store,
+        "Observe's tables are on the `observe` connection alone"
+    );
+
+    // A second run finds nothing to do.
+    app.command("observe:migrate")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("up to date");
+
+    let _recording = laravel_observe::testing::record(&app).await?;
+
+    app.get("/hello/taylor")
+        .await
+        .assert_ok()
+        .assert_see("visitor 1");
+    app.get("/hello/abigail")
+        .await
+        .assert_ok()
+        .assert_see("visitor 2");
+    app.tick("observe:flush").await?;
+
+    // The application's rule for who may open the dashboard reads the application's own
+    // table, while the dashboard reads Observe's.
+    app.get("/observe/api/operations?kind=request")
+        .await
+        .assert_status(403);
+    app.get("/observe/api/operations?kind=request")
+        .header("X-Visitor", "nobody")
+        .await
+        .assert_status(403);
+
+    let listed = json_of(&app, "/observe/api/operations?kind=request").await;
+    assert_eq!(requests(&listed), 2, "{listed}");
+
+    let queries = json_of(&app, "/observe/api/operations?kind=query").await;
+    assert!(
+        queries["rows"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["name"] == "INSERT visits")),
+        "the application's statements are recorded: {queries}"
+    );
+    assert!(
+        queries["rows"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(|row| !row["name"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("observe_"))),
+        "Observe's own statements are not: {queries}"
+    );
+
+    let lines = json_of(&app, "/observe/api/logs").await;
+    assert_eq!(lines["rows"].as_array().map(Vec::len), Some(2), "{lines}");
+
+    // What was recorded is in the store, under this application's name.
+    let kept = app
+        .scope(async || {
+            db::connection("observe")?
+                .table("observe_entries")
+                .filter(col("application").eq(name.as_str()))
+                .count()
+                .await
+        })
+        .await?;
+    assert_eq!(kept, 2);
+
+    app.command("observe:prune").await.assert_successful();
+    app.tick("observe:prune").await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn before_its_own_tables_exist_the_dashboard_names_the_command_that_makes_them()
+-> laravel::Result<()> {
+    // A store no test has migrated: a file of its own on SQLite. On a server the tests
+    // share one store, which another test may have filled already.
+    if common::connection() != "sqlite" {
+        return Ok(());
+    }
+
+    let app = open_to_visitors(
+        application(&service("Unmigrated")).with_env("OBSERVE_DATABASE_URL", store_url()),
+    )
+    .create();
+
+    app.get("/hello/taylor").await.assert_ok();
+    app.get("/observe/api/overview")
+        .header("X-Visitor", "taylor")
+        .await
+        .assert_status(503)
+        .assert_see("observe:migrate");
+    app.command("observe:prune")
+        .await
+        .assert_error_output_contains("observe:migrate");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_connection_the_application_defined_can_hold_the_tables() -> laravel::Result<()> {
+    let _turn = TURN.lock().await;
+    let name = service("Reporting");
+    let store = store_url();
+
+    migrate_store(&store).await;
+
+    let app = open_to_visitors(
+        application(&name)
+            .with_env("OBSERVE_DB_CONNECTION", "reporting")
+            .with_config(move |config, _env| {
+                config
+                    .database
+                    .add_connection("reporting", ConnectionConfig::new(store.clone()));
+            }),
+    )
+    .create();
+
+    app.command("observe:migrate")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("on the `reporting` connection are up to date");
+
+    let (own, store) = has(&app, "reporting", "observe_edges").await;
+    assert!(
+        !own && store,
+        "the tables are on the `reporting` connection alone"
+    );
+
+    let _recording = laravel_observe::testing::record(&app).await?;
+
+    app.get("/hello/taylor").await.assert_ok();
+    app.tick("observe:flush").await?;
+
+    let listed = json_of(&app, "/observe/api/operations?kind=request").await;
+    assert_eq!(requests(&listed), 1, "{listed}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_application_that_only_records_serves_no_dashboard() -> laravel::Result<()> {
+    let app = application(&service("Recorder"))
+        .with_env("OBSERVE_MODE", "record")
+        .create();
+    let _recording = laravel_observe::testing::record(&app).await?;
+
+    app.get("/hello/taylor").await.assert_ok();
+    app.tick("observe:flush").await?;
+
+    app.get("/observe").await.assert_not_found();
+    app.get("/observe/login").await.assert_not_found();
+    app.get("/observe/api/meta").await.assert_not_found();
+
+    let kept = app
+        .scope(async || db::table("observe_entries").count().await)
+        .await?;
+    assert_eq!(kept, 1, "what the application did is recorded all the same");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_application_that_only_serves_the_dashboard_records_nothing() -> laravel::Result<()> {
+    let app = application(&service("Viewer"))
+        .with_env("OBSERVE_MODE", "dashboard")
+        .with_env("APP_ENV", "testing")
+        .with_config(|config, _env| {
+            config
+                .section_mut::<ObserveConfig>()
+                .allow(|_request| async { Ok(true) });
+        })
+        .create();
+
+    assert!(
+        laravel_observe::testing::record(&app).await.is_err(),
+        "there is no recorder to install"
+    );
+
+    app.get("/hello/taylor").await.assert_ok();
+    app.get("/observe").await.assert_ok();
+    app.get("/observe/api/meta").await.assert_ok();
+
+    let kept = app
+        .scope(async || db::table("observe_entries").count().await)
+        .await?;
+    assert_eq!(kept, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+#[should_panic(expected = "the mode `both` isn't one of `standalone`, `record` and `dashboard`")]
+async fn a_mode_that_does_not_exist_stops_the_application_from_booting() {
+    let app = application(&service("Mode"))
+        .with_env("OBSERVE_MODE", "both")
+        .create();
+
+    app.get("/hello/taylor").await;
+}
+
+#[laravel::test]
+#[should_panic(expected = "both say where the data is kept")]
+async fn two_places_for_the_data_stop_the_application_from_booting() {
+    let app = application(&service("Two"))
+        .with_env("OBSERVE_DATABASE_URL", store_url())
+        .with_env("OBSERVE_DB_CONNECTION", "reporting")
+        .create();
+
+    app.get("/hello/taylor").await;
+}

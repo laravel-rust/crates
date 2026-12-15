@@ -51,7 +51,9 @@ pub(crate) async fn admits(observe: &Observe, request: Request) -> laravel::Resu
     }
 
     match observe.config.gate() {
-        Some(gate) => gate.check(request).await,
+        // The application's rule may look its user up: on the application's own database,
+        // wherever Observe's tables are.
+        Some(gate) => observe.outside(gate.check(request)).await,
         None => Ok(laravel::config().app.env.is_local()),
     }
 }

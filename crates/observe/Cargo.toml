@@ -14,6 +14,9 @@ include = ["/src/", "/tests/", "/database/", "/resources/", "/build.rs", "/READM
 
 [dependencies]
 laravel-rust = { workspace = true, features = ["database"] }
+# For the migrator, which `observe:migrate` runs on a database of Observe's own. The
+# `laravel` crate doesn't export it.
+laravel_database = { package = "laravel-rust-database", version = "0.2", default-features = false, features = ["database"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -38,8 +41,9 @@ verify = false
 # Every driver: the tests run on SQLite, and on PostgreSQL, MySQL or MariaDB when
 # LARAVEL_OBSERVE_TEST_DATABASE_URL names a database (see tests/common/mod.rs).
 laravel-rust = { workspace = true, features = ["database-sqlite", "database-postgres", "database-mysql"] }
-# For a test that sends several requests at once.
-tokio = { version = "1", default-features = false, features = ["macros"] }
+# For a test that sends several requests at once, and for tests that share a database to
+# take turns.
+tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
 
 [lints]
 workspace = true

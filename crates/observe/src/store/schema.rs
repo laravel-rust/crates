@@ -22,10 +22,16 @@ pub(crate) struct Known {
     tables: HashMap<String, (Option<KnownTable>, Instant)>,
 }
 
+/// The application's own database, whatever connection the work around this runs on. The
+/// tables that get advice are the application's; Observe's own may be kept elsewhere.
+fn application_connection() -> laravel::Result<db::AnyConnection> {
+    db::connection(&laravel::config().database.default)
+}
+
 /// The character Laravel puts around names for the application's database: double quotes
 /// on PostgreSQL, backticks everywhere else.
 pub(crate) fn quote() -> char {
-    match db::default_connection().map(|connection| connection.driver()) {
+    match application_connection().map(|connection| connection.driver()) {
         Ok(Driver::Postgres) => '"',
         _ => '`',
     }
@@ -89,7 +95,7 @@ impl Observe {
             }
         }
 
-        let names: Vec<String> = match db::default_connection() {
+        let names: Vec<String> = match application_connection() {
             Ok(connection) => connection
                 .schema()
                 .tables()
@@ -114,7 +120,7 @@ impl Observe {
             .await
             .into_iter()
             .find(|name| name.to_lowercase() == key)?;
-        let connection = db::default_connection().ok()?;
+        let connection = application_connection().ok()?;
         let columns = connection.schema().columns(name.as_str()).await.ok()?;
         let indexes = connection.schema().indexes(name.as_str()).await.ok()?;
 

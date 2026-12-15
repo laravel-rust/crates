@@ -10,7 +10,7 @@ mod provider;
 mod record;
 mod store;
 
-pub use config::ObserveConfig;
+pub use config::{Mode, ObserveConfig};
 pub use error::Error;
 pub use provider::ObserveServiceProvider;
 
@@ -124,6 +124,12 @@ pub mod testing {
         let observe = app
             .scope(async || laravel::resolve::<Observe>().await)
             .await?;
+
+        if !observe.config.records() {
+            return Err(laravel::Error::msg(
+                "this application only serves the dashboard (OBSERVE_MODE=dashboard), so it records nothing",
+            ));
+        }
         let level = &app.config().logging.level;
         let layer = crate::provider::layer(
             Arc::clone(&observe.recorder),

@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use laravel::config::database::ConnectionConfig;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
+use laravel::db::DatabaseManager;
 use laravel::event::Event;
 use laravel::foundation::ServiceProvider;
 use laravel::schedule::events::ScheduledTaskFinished;
@@ -13,13 +15,14 @@ use tracing_subscriber::layer::Filter;
 use tracing_subscriber::{Layer, Registry};
 
 use crate::ObserveConfig;
+use crate::config::OWN_CONNECTION;
 use crate::record::buffer::Recorder;
 use crate::record::layer::{ENDED_TARGET, IDENTIFY_TARGET, INTERNAL_TARGET, ObserveLayer};
 use crate::store::Observe;
 use crate::store::prune;
 use crate::store::write::flush;
 
-laravel::db::migrations!(fn migrations = "database/migrations");
+laravel::db::migrations!(pub(crate) fn migrations = "database/migrations");
 
 /// Records what your application does and serves the dashboard.
 ///
@@ -103,11 +106,15 @@ async fn flush_tick(observe: Inject<Observe>) -> laravel::Result<()> {
 
 /// Clear out old data, in whichever process gets to it first this hour.
 async fn prune_tick(observe: Inject<Observe>) -> laravel::Result<()> {
-    if observe.has_tables().await && prune::lease(&observe).await? {
-        prune::prune(&observe).await?;
-    }
+    observe
+        .stored(async {
+            if observe.has_tables().await && prune::lease(&observe).await? {
+                prune::prune(&observe).await?;
+            }
 
-    Ok(())
+            Ok(())
+        })
+        .await
 }
 
 impl ServiceProvider for ObserveServiceProvider {
@@ -118,9 +125,6 @@ impl ServiceProvider for ObserveServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.migrations().add(migrations());
-        app.discover(env!("CARGO_CRATE_NAME"));
-
         let (config, lines, inner_lines) = {
             let all = app.config();
 
@@ -131,6 +135,15 @@ impl ServiceProvider for ObserveServiceProvider {
             )
         };
 
+        // Tables on the application's own database are created by its `migrate` command,
+        // with its other tables. On a database of their own they are created by
+        // `observe:migrate`: the application's migrations have no business there.
+        if config.store().is_none() {
+            app.migrations().add(migrations());
+        }
+
+        app.discover(env!("CARGO_CRATE_NAME"));
+
         // Settings that can't work are reported by `boot`.
         if !config.enabled || config.validate().is_err() {
             return;
@@ -138,9 +151,19 @@ impl ServiceProvider for ObserveServiceProvider {
 
         let recorder = Arc::new(Recorder::new(config.settings()));
         let seconds = i64::try_from(config.flush_seconds).unwrap_or(5);
+        let records = config.records();
 
-        crate::http::register(app, &config);
+        if config.serves() {
+            crate::http::register(app, &config);
+        }
+
         app.instance(Observe::new(Arc::clone(&recorder), config));
+
+        // An application that only serves the dashboard records nothing of its own: no
+        // layer listens, and there is nothing to write.
+        if !records {
+            return;
+        }
 
         app.logging()
             .layer(layer(recorder, lines, inner_lines, true));
@@ -176,8 +199,18 @@ impl ServiceProvider for ObserveServiceProvider {
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
         let config = app.config().section::<ObserveConfig>();
 
-        if config.enabled {
-            config.validate()?;
+        if !config.enabled {
+            return Ok(());
+        }
+
+        config.validate()?;
+
+        // A database of Observe's own gets a connection of its own. It is opened when it
+        // is first used, so an address that leads nowhere stops nothing here.
+        if let Some(url) = &config.database_url {
+            let databases = app.resolve::<DatabaseManager>().await?;
+
+            databases.add_connection(OWN_CONNECTION, ConnectionConfig::new(url.clone()));
         }
 
         Ok(())

@@ -2394,6 +2394,7 @@ name = "laravel-observe"
 version = "0.3.1"
 dependencies = [
  "laravel-rust",
+ "laravel-rust-database",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -1,9 +1,64 @@
 //! The package's console commands.
 
 use laravel::console::{Console, command};
+use laravel_database::db::migrations::Migrator;
 
 use crate::store::Observe;
 use crate::store::prune::prune;
+
+/// Create the tables of laravel-observe, or bring them up to this version of the package,
+/// on the database they are kept in.
+///
+/// Tables on the application's own database are created by `migrate` as well. Tables on a
+/// database of their own, named with `OBSERVE_DATABASE_URL` or `OBSERVE_DB_CONNECTION`,
+/// are created by this command alone. Run it once when you deploy, from any one of the
+/// applications that share the database.
+#[command("observe:migrate")]
+pub async fn observe_migrate(
+    /// Run without asking for confirmation in production.
+    #[arg(long)]
+    force: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let Ok(observe) = laravel::resolve::<Observe>().await else {
+        console.warn("laravel-observe is switched off (OBSERVE_ENABLED=false), so its tables are left as they are.");
+        return Ok(());
+    };
+
+    if laravel::config().app.env.is_production() && !force {
+        console.warn("The application is in production.");
+
+        if !console
+            .confirm("Are you sure you want to run this command?")
+            .default(false)
+            .await?
+        {
+            console.info("Command cancelled.");
+            return Ok(());
+        }
+    }
+
+    let connection = observe.connection()?;
+    let name = connection.name().to_owned();
+    let migrations = crate::provider::migrations();
+    let migrator = Migrator {
+        connection,
+        migrations: &migrations,
+    };
+    let ran = observe
+        .stored(migrator.migrate(|migration| console.step(format!("Migrating `{migration}`..."))))
+        .await?;
+
+    match ran {
+        0 => console.info(format!(
+            "The tables of laravel-observe on the `{name}` connection are up to date."
+        )),
+        1 => console.success(format!("1 migration ran on the `{name}` connection.")),
+        ran => console.success(format!("{ran} migrations ran on the `{name}` connection.")),
+    }
+
+    Ok(())
+}
 
 /// Clear out recorded data that is older than the settings keep, and fold old figures
 /// from minutes into hours.
@@ -21,11 +76,15 @@ pub async fn observe_prune(console: &mut Console) -> laravel::Result<()> {
     };
 
     if !observe.has_tables().await {
-        console.warn("The tables of laravel-observe are missing. Run `migrate` first.");
+        console.warn(if observe.config.store().is_some() {
+            "The tables of laravel-observe are missing. Run `observe:migrate` first."
+        } else {
+            "The tables of laravel-observe are missing. Run `migrate` first."
+        });
         return Ok(());
     }
 
-    let pruned = prune(&observe).await?;
+    let pruned = observe.stored(prune(&observe)).await?;
 
     let counted = |count: u64, one: &str, many: &str| {
         format!("{count} {}", if count == 1 { one } else { many })

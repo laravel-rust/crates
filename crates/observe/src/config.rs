@@ -21,6 +21,53 @@ impl Gate {
     }
 }
 
+/// What an application does with Observe. `OBSERVE_MODE`.
+///
+/// One application on its own records what it does and serves the dashboard that shows it.
+/// A system of many services splits the two: every process of every service records into
+/// a database they share, and one application serves a dashboard that shows them all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Mode {
+    /// Record, and serve the dashboard. `standalone`, the default.
+    #[default]
+    Standalone,
+    /// Record only: the dashboard is not served. `record`.
+    Record,
+    /// Serve the dashboard only: nothing this application does is recorded. `dashboard`.
+    Dashboard,
+}
+
+impl Mode {
+    /// The mode as it is written in the environment.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::Record => "record",
+            Self::Dashboard => "dashboard",
+        }
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "standalone" => Some(Self::Standalone),
+            "record" => Some(Self::Record),
+            "dashboard" => Some(Self::Dashboard),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Mode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// The name of the database connection Observe makes for `OBSERVE_DATABASE_URL`.
+pub(crate) const OWN_CONNECTION: &str = "observe";
+
 /// The package's settings.
 ///
 /// They are read from the environment, and can be changed in `src/app.rs`:
@@ -45,6 +92,21 @@ impl Gate {
 pub struct ObserveConfig {
     /// Whether anything is recorded and the dashboard is served. `OBSERVE_ENABLED`, on by default.
     pub enabled: bool,
+    /// Whether this application records, serves the dashboard, or does both. `OBSERVE_MODE`,
+    /// `standalone` by default.
+    pub mode: Mode,
+    /// A database of Observe's own, as a URL. Observe opens a connection named `observe` to
+    /// it and keeps its tables there instead of in the application's database.
+    /// `OBSERVE_DATABASE_URL`.
+    pub database_url: Option<String>,
+    /// The name of a database connection the application has defined, to keep Observe's
+    /// tables on instead of the default connection. `OBSERVE_DB_CONNECTION`.
+    pub connection: Option<String>,
+    /// The services whose data the dashboard shows, by the names they record under. A
+    /// trailing `*` matches every name that starts with the text before it, and `*` alone
+    /// matches all. `OBSERVE_SERVICES`, separated by commas. When nothing is named, an
+    /// application that records shows its own data, and a dashboard shows every service.
+    pub services: Vec<String>,
     /// Where the dashboard is served. `OBSERVE_PATH`, `/observe` by default.
     pub path: String,
     /// The name this application's data is stored under, so that several applications can
@@ -96,6 +158,8 @@ pub struct ObserveConfig {
     /// How many log lines are tied to one execution. The rest are stored on their own.
     pub max_logs: usize,
     gate: Option<Gate>,
+    /// What `OBSERVE_MODE` said when it was none of the modes.
+    unknown_mode: Option<String>,
 }
 
 impl fmt::Debug for ObserveConfig {
@@ -103,6 +167,10 @@ impl fmt::Debug for ObserveConfig {
         formatter
             .debug_struct("ObserveConfig")
             .field("enabled", &self.enabled)
+            .field("mode", &self.mode)
+            .field("database_url", &self.database_url.as_ref().map(|_| "[set]"))
+            .field("connection", &self.connection)
+            .field("services", &self.services)
             .field("path", &self.path)
             .field("application", &self.application)
             .field("instance", &self.instance)
@@ -130,6 +198,10 @@ impl Default for ObserveConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            mode: Mode::Standalone,
+            database_url: None,
+            connection: None,
+            services: Vec::new(),
             path: "/observe".to_owned(),
             application: "Laravel".to_owned(),
             instance: None,
@@ -149,6 +221,7 @@ impl Default for ObserveConfig {
             max_spans: 500,
             max_logs: 200,
             gate: None,
+            unknown_mode: None,
         }
     }
 }
@@ -178,8 +251,15 @@ impl ObserveConfig {
         let mut ignore_commands = defaults.ignore_commands;
         ignore_commands.extend(list(env.get::<String>("OBSERVE_IGNORE_COMMANDS")));
 
+        let mode = env.get::<String>("OBSERVE_MODE");
+        let read = mode.as_deref().map(Mode::read);
+
         Self {
             enabled: env.get("OBSERVE_ENABLED").unwrap_or(defaults.enabled),
+            mode: read.flatten().unwrap_or(defaults.mode),
+            database_url: env.get("OBSERVE_DATABASE_URL"),
+            connection: env.get("OBSERVE_DB_CONNECTION"),
+            services: list(env.get::<String>("OBSERVE_SERVICES")),
             path: env.get("OBSERVE_PATH").unwrap_or(defaults.path),
             application: env
                 .get("OBSERVE_APPLICATION")
@@ -213,7 +293,60 @@ impl ObserveConfig {
             max_spans: defaults.max_spans,
             max_logs: defaults.max_logs,
             gate: None,
+            unknown_mode: match read {
+                Some(None) => mode,
+                _ => None,
+            },
         }
+    }
+
+    /// Whether this application records what it does.
+    #[must_use]
+    pub fn records(&self) -> bool {
+        self.enabled && self.mode != Mode::Dashboard
+    }
+
+    /// Whether this application serves the dashboard.
+    #[must_use]
+    pub fn serves(&self) -> bool {
+        self.enabled && self.mode != Mode::Record
+    }
+
+    /// The database connection the data is kept on, when it is not the application's
+    /// default: `observe` for `OBSERVE_DATABASE_URL`, or the one named by
+    /// `OBSERVE_DB_CONNECTION`.
+    #[must_use]
+    pub fn store(&self) -> Option<&str> {
+        if self.database_url.is_some() {
+            Some(OWN_CONNECTION)
+        } else {
+            self.connection.as_deref().filter(|name| !name.is_empty())
+        }
+    }
+
+    /// Whether the dashboard shows the data of a service.
+    #[must_use]
+    pub fn shows(&self, service: &str) -> bool {
+        if self.services.is_empty() {
+            return self.mode == Mode::Dashboard || service == self.application;
+        }
+
+        self.services
+            .iter()
+            .any(|pattern| match pattern.strip_suffix('*') {
+                Some(start) => service.starts_with(start),
+                None => pattern == service,
+            })
+    }
+
+    /// Whether the dashboard may show more than this application's own data.
+    #[must_use]
+    pub fn shows_others(&self) -> bool {
+        self.mode == Mode::Dashboard
+            || self
+                .services
+                .iter()
+                .any(|pattern| pattern != &self.application)
     }
 
     /// Decide who may open the dashboard.
@@ -301,6 +434,27 @@ impl ObserveConfig {
 
         if self.token.as_ref().is_some_and(|token| token.len() < 16) {
             return Err(Error::WeakToken);
+        }
+
+        if let Some(mode) = &self.unknown_mode {
+            return Err(Error::InvalidMode(mode.clone()));
+        }
+
+        if self.database_url.is_some()
+            && self
+                .connection
+                .as_ref()
+                .is_some_and(|name| !name.is_empty())
+        {
+            return Err(Error::TwoStores);
+        }
+
+        if self
+            .database_url
+            .as_ref()
+            .is_some_and(|url| url.trim().is_empty())
+        {
+            return Err(Error::InvalidDatabaseUrl);
         }
 
         Ok(())

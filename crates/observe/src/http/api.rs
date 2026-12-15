@@ -163,7 +163,11 @@ pub(super) async fn refuse(
     if !observe.has_tables().await {
         return Ok(Some(problem(
             503,
-            "The dashboard's tables are missing, or older than this version of laravel-observe. Run your application's `migrate` command, then reload this page.",
+            if observe.config.store().is_some() {
+                "The dashboard's tables are missing, or older than this version of laravel-observe. Run the `observe:migrate` command, then reload this page."
+            } else {
+                "The dashboard's tables are missing, or older than this version of laravel-observe. Run your application's `migrate` command, then reload this page."
+            },
         )));
     }
 

@@ -25,4 +25,18 @@ pub enum Error {
     /// `OBSERVE_TOKEN` is too short to protect the dashboard.
     #[error("the access token is too short: use at least 16 characters")]
     WeakToken,
+
+    /// `OBSERVE_MODE` is none of the modes.
+    #[error("the mode `{0}` isn't one of `standalone`, `record` and `dashboard`")]
+    InvalidMode(String),
+
+    /// Both `OBSERVE_DATABASE_URL` and `OBSERVE_DB_CONNECTION` are set.
+    #[error(
+        "`OBSERVE_DATABASE_URL` and `OBSERVE_DB_CONNECTION` both say where the data is kept: set one of them"
+    )]
+    TwoStores,
+
+    /// `OBSERVE_DATABASE_URL` is set to nothing.
+    #[error("`OBSERVE_DATABASE_URL` is empty: give it the URL of a database, or remove it")]
+    InvalidDatabaseUrl,
 }

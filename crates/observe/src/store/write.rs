@@ -50,6 +50,10 @@ fn signed(value: u64) -> i64 {
 /// Write everything recorded since the last write. Nothing here may fail the application:
 /// a write that doesn't work is noted in the log, sparingly, and dropped.
 pub(crate) async fn flush(observe: &Observe) {
+    observe.stored(write(observe)).await;
+}
+
+async fn write(observe: &Observe) {
     // An execution that ended a moment ago may wait for a span that a driver is about to
     // let go of. It gets that moment; after it, what there is gets written.
     let waited = Instant::now();
@@ -149,7 +153,7 @@ fn brief(message: &str) -> String {
 impl Observe {
     /// Ask the database whether the tables are still there.
     async fn has_tables_now(&self) -> bool {
-        match db::default_connection() {
+        match self.connection() {
             Ok(connection) => connection
                 .schema()
                 .has_table(NEWEST_TABLE)

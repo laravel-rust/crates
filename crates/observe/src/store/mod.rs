@@ -2,6 +2,7 @@
 //! clearing out what is too old.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -95,6 +96,38 @@ impl Observe {
         &self.recorder.settings.application
     }
 
+    /// Run work on the database where Observe's tables are: the application's default
+    /// connection, or the one the settings name. Everything the work asks the database
+    /// without naming a connection goes there.
+    pub(crate) async fn stored<F: Future>(&self, work: F) -> F::Output {
+        match self.config.store() {
+            Some(name) => laravel::db::using_connection(name.to_owned(), work).await,
+            None => work.await,
+        }
+    }
+
+    /// Run work on the application's own database, from inside work that runs on Observe's.
+    /// The application's code, such as its rule for who may open the dashboard, asks its
+    /// own tables.
+    pub(crate) async fn outside<F: Future>(&self, work: F) -> F::Output {
+        match self.config.store() {
+            Some(_) => {
+                let own = laravel::config().database.default.clone();
+
+                laravel::db::using_connection(own, work).await
+            }
+            None => work.await,
+        }
+    }
+
+    /// The connection Observe's tables are on.
+    pub(crate) fn connection(&self) -> laravel::Result<laravel::db::AnyConnection> {
+        match self.config.store() {
+            Some(name) => laravel::db::connection(name),
+            None => laravel::db::default_connection(),
+        }
+    }
+
     /// Whether the package's tables exist. Once they were found this no longer asks the
     /// database; while they are missing it asks again every half minute.
     pub(crate) async fn has_tables(&self) -> bool {
@@ -111,7 +144,7 @@ impl Observe {
             return false;
         }
 
-        let found = match laravel::db::default_connection() {
+        let found = match self.connection() {
             Ok(connection) => connection
                 .schema()
                 .has_table(NEWEST_TABLE)
@@ -128,7 +161,11 @@ impl Observe {
             // the tables are missing: a dashboard asks for several things at once when it
             // opens, and the first of them used to be the only one that was answered.
             *self.looked.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
-            self.warn("laravel-observe is not recording: its tables are missing or older than this version of the package. Run your application's `migrate` command to create them.");
+            self.warn(if self.config.store().is_some() {
+                "laravel-observe is not recording: its tables are missing or older than this version of the package. Run the `observe:migrate` command to create them."
+            } else {
+                "laravel-observe is not recording: its tables are missing or older than this version of the package. Run your application's `migrate` command to create them."
+            });
         }
 
         found
