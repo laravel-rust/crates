@@ -93,6 +93,7 @@ fn instance_json(
         "cpu": cores.map(|cores| (cores * 1_000.0).round() / 1_000.0),
         "memory": readings.last().map(|(_, bytes)| *bytes),
         "memory_max": used.map(|used| used.memory).filter(|bytes| *bytes > 0),
+        "resident_max": used.map(|used| used.resident).filter(|bytes| *bytes > 0),
         "memory_series": series,
         "growth": growth.as_ref().map(growth_json),
     });

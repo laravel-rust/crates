@@ -507,7 +507,9 @@ All of them are fields of the search on the Traces and Logs pages: `pod`, `conta
 
 A process says that it is alive every half minute. One that has been silent for a minute and a half is shown as silent, with when it was last heard from. A queue worker and the scheduler are processes of the service like its servers.
 
-On Linux, each process also reads its processor time and its memory once per write, from `/proc`, and its limits from its control group, which is where a container's limits are. The page shows both against the limit.
+On Linux, each process also reads its processor time and its memory from `/proc` with every write, and its limits from the control groups it is in: the limits of its container, or the ones systemd gives a service. The page shows both against the limit.
+
+Memory is what a process holds of its own: its heap and its stacks, which is what it asked for and has not given back. The files it has mapped, its own program among them, are left out, because the system takes those back whenever memory is short. With them it is the larger figure that `ps` and `top` show; point at a process's memory and the page says that one too.
 
 ### Memory that keeps growing
 
@@ -515,7 +517,7 @@ A process whose memory only grows runs out in the end, usually at night. Observe
 
 > billing-5b8d6-m3n7v has gained 96 MB in 44 minutes, 131 MB an hour, and has not given any of it back. At this rate it reaches its limit of 512 MB in about 2 hours.
 
-A process is pointed out when, in the window you are looking at, its memory climbs along a line to the window's end, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings. What a process takes when it starts is not counted as growth, and memory that climbs and is given back, as a cache that is cleared does, is not pointed out.
+A process is pointed out when, in the window you are looking at, the memory it holds of its own climbs along a line to the window's end, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings. What a process takes when it starts is not counted as growth, and memory that climbs and is given back, as a cache that is cleared does, is not pointed out.
 
 It says that memory is being kept, not where. The usual places are a cache or a map with no limit, a list that is added to and never cleared, and tasks that are started and never end.
 
@@ -566,7 +568,7 @@ Observe records what Laravel's own spans carry, which was designed to be safe to
 - Log lines as your application wrote them, and the fields of the spans you open yourself
 - The values your application added to Laravel's context with `context::add`, which Laravel also writes to your log. Not the ones added with `add_hidden`
 - How long each span kept a thread busy, and its longest stretch on one
-- For each process: its host name and process identifier, where it runs as far as it is told, the processor time it used and the memory it held
+- For each process: its host name and process identifier, where it runs as far as it is told, the limits of its container, the processor time it used and the memory it held
 
 Observe adds one hidden value of its own to the context of each execution, `observe.trace`. Laravel sends it along with the jobs the execution dispatches, which is how a job joins the trace of what dispatched it. It holds two identifiers and nothing else, and it is not written to your log. The same two identifiers are what the `traceparent` and `tracestate` headers of an outgoing request carry.
 

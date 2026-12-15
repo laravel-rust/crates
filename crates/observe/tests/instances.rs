@@ -106,14 +106,14 @@ async fn a_process_is_listed_with_where_it_runs_and_what_it_ran() -> laravel::Re
     assert_eq!(process["jobs"]["count"], 0);
     assert!(process["growth"].is_null());
 
-    // Where the operating system says what a process uses, its memory is there.
+    // Where the operating system says what a process uses, its memory is there: what is
+    // its own, and no less than that with the files it has mapped.
     if std::path::Path::new("/proc/self/stat").exists() {
-        assert!(
-            process["memory_max"]
-                .as_u64()
-                .is_some_and(|bytes| bytes > 1_000_000),
-            "{process}"
-        );
+        let own = process["memory_max"].as_u64();
+        let resident = process["resident_max"].as_u64();
+
+        assert!(own.is_some_and(|bytes| bytes > 1_000_000), "{process}");
+        assert!(resident >= own, "{process}");
         assert!(process["cpu"].as_f64().is_some(), "{process}");
     }
 

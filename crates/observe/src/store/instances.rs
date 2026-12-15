@@ -127,8 +127,10 @@ pub(crate) struct Total {
     pub(crate) duration_sum: u64,
     /// Processor time, in microseconds.
     pub(crate) cpu: u64,
-    /// The most memory held at once, in bytes.
+    /// The most memory of its own held at once, in bytes.
     pub(crate) memory: u64,
+    /// The most that was resident at once, in bytes: its own memory and the files it mapped.
+    pub(crate) resident: u64,
     /// The minutes there are figures for.
     pub(crate) minutes: u64,
 }
@@ -159,6 +161,7 @@ pub(crate) async fn totals(
             Option<i64>,
             Option<i64>,
             Option<i64>,
+            Option<i64>,
             i64,
         )> = db::table("observe_instance_rollups")
             .select((
@@ -170,6 +173,7 @@ pub(crate) async fn totals(
                 col("duration_sum").sum(),
                 col("cpu").sum(),
                 col("memory").max(),
+                col("resident").max(),
                 col("id").count(),
             ))
             .filter(
@@ -181,7 +185,19 @@ pub(crate) async fn totals(
             .get()
             .await?;
 
-        for (id, kind, count, failed, client_errors, duration_sum, cpu, memory, minutes) in rows {
+        for (
+            id,
+            kind,
+            count,
+            failed,
+            client_errors,
+            duration_sum,
+            cpu,
+            memory,
+            resident,
+            minutes,
+        ) in rows
+        {
             found.insert(
                 (id, kind),
                 Total {
@@ -191,6 +207,7 @@ pub(crate) async fn totals(
                     duration_sum: unsigned(duration_sum),
                     cpu: unsigned(cpu),
                     memory: unsigned(memory),
+                    resident: unsigned(resident),
                     minutes: unsigned(Some(minutes)),
                 },
             );

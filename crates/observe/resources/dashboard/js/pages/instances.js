@@ -93,11 +93,19 @@ function cpuCell(row) {
   return h('span', { title: limit ? `${row.cpu} of ${limit} ${row.cpu_limit ? 'allowed' : 'there are'}` : null }, meter(row.cpu, limit), ' ', h('span.num', row.cpu < 0.995 ? `${Math.round(row.cpu * 100)}%` : `${row.cpu.toFixed(1)}×`));
 }
 
+/** What the figure of a process's memory stands for, and what it leaves out, in words. */
+function memoryWords(row) {
+  const parts = [`${bytes(row.memory)} of its own now${row.memory_limit ? `, of ${bytes(row.memory_limit)} allowed` : ''}`, `${bytes(row.memory_max || row.memory)} at most in this window`];
+  // What ps and top show is larger: it counts the files a process has mapped, its own program among them.
+  if (row.resident_max && row.resident_max > (row.memory_max || row.memory)) parts.push(`${bytes(row.resident_max)} with the files it has mapped`);
+  return parts.join('; ');
+}
+
 function memoryCell(row) {
   if (row.memory === null || row.memory === undefined) return h('span.muted', '–');
   return h(
     'span',
-    { title: row.memory_limit ? `${bytes(row.memory)} of ${bytes(row.memory_limit)} allowed, ${bytes(row.memory_max || row.memory)} at most in this window` : `${bytes(row.memory_max || row.memory)} at most in this window` },
+    { title: memoryWords(row) },
     meter(row.memory, row.memory_limit),
     row.memory_limit ? ' ' : null,
     h('span.num', bytes(row.memory)),
@@ -163,6 +171,8 @@ export function instances({ outlet, shell }) {
   const growingHost = h('div');
   const tableHost = h('div');
   const memory = chartPanel({ title: 'Memory', make: (el) => timeLines(el, { format: bytes }), format: bytes, mark: 'line' });
+  // What the figure is, once and where it is first read.
+  const OWN = 'Its heap and its stacks: what a process asked for and has not given back. The files it has mapped are left out.';
 
   fill(outlet, leadHost, statsHost, growingHost, memory.node, panel({ title: 'Processes', note: 'Every process that was alive in this window, with what it ran and what it used.', body: tableHost, flush: true }));
 
@@ -180,7 +190,7 @@ export function instances({ outlet, shell }) {
         statsHost,
         stat({ label: 'Processes up', value: `${summary.up} of ${summary.instances}`, note: summary.up === summary.instances ? 'none silent' : `${summary.instances - summary.up} silent or stopped` }),
         stat({ label: 'Processor', value: up.some((row) => row.cpu !== null && row.cpu !== undefined) ? cores.toFixed(2) : '–', note: 'cores kept busy on average, by the processes that are up' }),
-        stat({ label: 'Memory', value: up.some((row) => row.memory) ? bytes(held) : '–', note: 'held now by the processes that are up' }),
+        stat({ label: 'Memory', value: up.some((row) => row.memory) ? bytes(held) : '–', note: 'of their own, held now by the processes that are up' }),
         stat({ label: 'Memory that keeps growing', value: count(summary.growing), note: summary.growing ? 'see below' : 'no process stands out' }),
       );
 
@@ -214,7 +224,7 @@ export function instances({ outlet, shell }) {
           { from: data.from, to: data.to, slot: data.slot, t: data.t, series: charted.map((row, index) => ({ label: nameOf(row), color: SERIES[index], values: row.memory_series })) },
           {
             legendValues: charted.map((row) => bytes(row.memory)),
-            noteText: rows.length > charted.length ? `The ${charted.length} processes that held the most, of ${rows.length}.` : 'What each process held, minute by minute.',
+            noteText: rows.length > charted.length ? `The memory of its own that each process held, for the ${charted.length} that held the most of ${rows.length}. ${OWN}` : `The memory of its own that each process held, minute by minute. ${OWN}`,
           },
         );
       }

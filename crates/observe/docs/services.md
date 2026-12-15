@@ -49,12 +49,12 @@ The calls are counted among the executions that were kept one by one: a call sho
 - **Release**.
 - **Requests**, **server errors** and the **average** response time of what this process answered, and its **job runs**.
 - **Processor**: the processors it kept busy on average, as a share of its limit, or of the machine's processors when it has no limit.
-- **Memory**: what it holds now, against its limit, with a small line of how that went over the window.
+- **Memory**: what it holds of its own now, against its limit, with a small line of how that went over the window. Its own memory is its heap and its stacks. The files it has mapped are left out, because the system takes those back when memory is short; point at the figure for what it holds with them, which is what `ps` and `top` show.
 - **Memory growth**, when its memory keeps growing.
 
 The chart above the list draws the memory of each process, minute by minute. With more than eight processes it draws the eight that held the most.
 
-Processor time and memory are read on Linux. Elsewhere the processes are listed without them.
+Processor time and memory are read on Linux, and the limits are those of the control groups a process is in: its container's, or the ones systemd gives a service. Elsewhere the processes are listed without them.
 
 ### Memory that keeps growing
 
@@ -66,7 +66,7 @@ A process whose memory only grows is pointed out in a panel of its own:
 
 When the process has a limit, the sentence goes on to say when it reaches it at this rate. The same process is counted on the overview, under **What stands out**, and beside the Instances link in the navigation.
 
-A process is pointed out when its memory climbs along a line to the end of the window, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings, so look at an hour or more. What a process takes when it starts is not counted, and memory that climbs and is given back is not pointed out: that is use, not loss.
+A process is pointed out when the memory it holds of its own climbs along a line to the end of the window, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings, so look at an hour or more. What a process takes when it starts is not counted, and memory that climbs and is given back is not pointed out: that is use, not loss.
 
 It tells you that memory is being kept, not where. The usual places are a cache or a map with no limit, a list that is added to and never cleared, and tasks that are started and never end.
 

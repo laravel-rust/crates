@@ -1,7 +1,8 @@
 use laravel::db::AnyTransaction;
 
 /// What one instance did in one minute: its executions by kind, and under the kind `process`
-/// the processor time it used, in microseconds, and the most memory it held, in bytes.
+/// the processor time it used, in microseconds, the most memory of its own it held, in
+/// bytes, and the most it had resident with the files it has mapped.
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("observe_instance_rollups", |table| {
@@ -18,6 +19,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.big_integer("duration_sum").default(0);
             table.big_integer("cpu").default(0);
             table.big_integer("memory").default(0);
+            table.big_integer("resident").default(0);
             table.unique(["instance_id", "kind", "bucket"]);
             table.index(["application", "bucket"]);
         })

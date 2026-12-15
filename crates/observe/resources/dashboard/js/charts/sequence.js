@@ -200,7 +200,7 @@ export function sequence(entry, { selected = null } = {}) {
       head.appendChild(s('line', { class: 'seq-life', x1: cx, x2: cx, y1: 32, y2: HEAD }));
       head.appendChild(s('rect', { class: 'seq-party', x: cx - each / 2 + 8, y: 6, width: each - 16, height: 26, rx: 4 }));
       head.appendChild(s('rect', { x: cx - each / 2 + 8, y: 6, width: 4, height: 26, rx: 2, fill: KIND_COLORS[party.kind] || KIND_COLORS.other }));
-      const label = s('text', { class: 'seq-party-label', x: cx + 2, y: 23, 'text-anchor': 'middle' }, fit(party.label, each - 36));
+      const label = s('text', { class: 'seq-party-label', x: cx + 2, y: 23, 'text-anchor': 'middle' }, fit(party.label, (each - 36) * 0.84));
       label.appendChild(s('title', party.label));
       head.appendChild(label);
     });

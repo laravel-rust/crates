@@ -177,7 +177,9 @@ fn instance_updates() -> Values {
         );
     }
 
-    updates.set("memory", db::excluded("memory"))
+    updates
+        .set("memory", db::excluded("memory"))
+        .set("resident", db::excluded("resident"))
 }
 
 /// Say that this process is alive, and write what it ran and what it used since the last
@@ -210,6 +212,7 @@ async fn write_instance(
                 .set("duration_sum", signed(tally.duration_sum))
                 .set("cpu", 0_i64)
                 .set("memory", 0_i64)
+                .set("resident", 0_i64)
         })
         .collect();
 
@@ -221,6 +224,7 @@ async fn write_instance(
             .set("duration_sum", 0_i64)
             .set("cpu", signed(used.cpu))
             .set("memory", signed(used.memory))
+            .set("resident", signed(used.resident))
     }));
 
     for chunk in rows.chunks(100) {
