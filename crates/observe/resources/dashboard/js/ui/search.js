@@ -606,25 +606,37 @@ function placeFilter(node) {
  */
 export function withFilter(content, bar, field, value, shown = value) {
   if (value === null || value === undefined || value === '') return content;
+  // Whether the press that is under way is the one that brings the buttons up.
+  let revealing = false;
   const act = (negate) => (event) => {
     // A press on a button inside a link or a row is not a press on that link or row.
     event.preventDefault();
     event.stopPropagation();
+    // On a touch screen the buttons come up with the tap on the value, and where there is
+    // no room beside the value they come up over its end: under the finger. The tap that
+    // brings them up chooses nothing; the next one does.
+    if (revealing) {
+      revealing = false;
+      return;
+    }
     bar.add(field, value, negate);
   };
-  const node = h(
-    'span.filterable',
-    { tabindex: '-1' },
-    content,
-    h(
-      'span.cell-filter',
-      { 'aria-hidden': 'true' },
-      h('button', { type: 'button', tabindex: '-1', title: `Only ${field}: ${shown}`, onclick: act(false) }, icon('plus')),
-      h('button', { type: 'button', tabindex: '-1', title: `Leave out ${field}: ${shown}`, onclick: act(true) }, icon('minus')),
-    ),
+  const buttons = h(
+    'span.cell-filter',
+    { 'aria-hidden': 'true' },
+    h('button', { type: 'button', tabindex: '-1', title: `Only ${field}: ${shown}`, onclick: act(false) }, icon('plus')),
+    h('button', { type: 'button', tabindex: '-1', title: `Leave out ${field}: ${shown}`, onclick: act(true) }, icon('minus')),
   );
+  const node = h('span.filterable', { tabindex: '-1' }, content, buttons);
   node.addEventListener('pointerenter', () => placeFilter(node));
   node.addEventListener('focusin', () => placeFilter(node));
+  node.addEventListener(
+    'pointerdown',
+    (event) => {
+      revealing = event.pointerType !== 'mouse' && getComputedStyle(buttons).opacity !== '1';
+    },
+    true,
+  );
   return node;
 }
 

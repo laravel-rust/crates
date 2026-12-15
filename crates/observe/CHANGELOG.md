@@ -33,6 +33,8 @@ Several services in one place: every pod of every service records into one datab
 - In the sequence view, the name of a call the application makes to its own code could run past the right edge of the drawing when the execution talked to nothing else.
 - The bar of the minute that is passing was cut by the right edge of a chart for part of each minute. A chart over time now spans whole slots, from the start of its first to the end of its last.
 - Pointing at a bar showed the figures of the bar beside it over part of the bar's width.
+- When a queue worker stopped, the write it makes as it ends could be listed among the application's background tasks.
+- On a touch screen, a tap on a value at the right edge of a list could search for that value at once: its two buttons come up over the value's end there, under the finger. The tap that brings them up now chooses nothing.
 - What Observe writes every few seconds came in any number of rows, and a database connection prepares and keeps a statement for each number of rows it was ever asked to write at once. On SQLite, which holds those statements in the application's own memory, a server's memory climbed by tens of megabytes over its first hours. Rows are now written 1, 2, 4, 8 and so on at a time, so a table has a handful of statements.
 
 ### Upgrading
