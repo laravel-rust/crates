@@ -68,6 +68,53 @@ impl fmt::Display for Mode {
 /// The name of the database connection Observe makes for `OBSERVE_DATABASE_URL`.
 pub(crate) const OWN_CONNECTION: &str = "observe";
 
+/// Where Kubernetes tells a container which namespace it runs in.
+const NAMESPACE_FILE: &str = "/var/run/secrets/kubernetes.io/serviceaccount/namespace";
+
+/// Where a process runs, among the machines of a system.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) cluster: Option<String>,
+    pub(crate) namespace: Option<String>,
+    pub(crate) pod: Option<String>,
+    pub(crate) container: Option<String>,
+    pub(crate) node: Option<String>,
+}
+
+/// What a process can tell about where it runs without being told: what OpenTelemetry's
+/// `OTEL_RESOURCE_ATTRIBUTES` says, and inside Kubernetes the pod's name, which is the host
+/// name, and the namespace, which Kubernetes writes to a file.
+fn surroundings(
+    variable: impl Fn(&str) -> Option<String>,
+    namespace_file: impl FnOnce() -> Option<String>,
+) -> Place {
+    let attributes = variable("OTEL_RESOURCE_ATTRIBUTES").unwrap_or_default();
+    let attribute = |name: &str| {
+        attributes
+            .split(',')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| key.trim() == name)
+            .map(|(_, value)| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    let in_kubernetes = variable("KUBERNETES_SERVICE_HOST").is_some();
+
+    Place {
+        cluster: attribute("k8s.cluster.name"),
+        namespace: attribute("k8s.namespace.name").or_else(|| {
+            in_kubernetes
+                .then(namespace_file)
+                .flatten()
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+        }),
+        pod: attribute("k8s.pod.name")
+            .or_else(|| in_kubernetes.then(|| variable("HOSTNAME")).flatten()),
+        container: attribute("k8s.container.name"),
+        node: attribute("k8s.node.name"),
+    }
+}
+
 /// The package's settings.
 ///
 /// They are read from the environment, and can be changed in `src/app.rs`:
@@ -117,6 +164,21 @@ pub struct ObserveConfig {
     pub instance: Option<String>,
     /// The version of the application that is running. `OBSERVE_RELEASE`.
     pub release: Option<String>,
+    /// The cluster this process runs in. `OBSERVE_CLUSTER`, or `k8s.cluster.name` of
+    /// `OTEL_RESOURCE_ATTRIBUTES`.
+    pub cluster: Option<String>,
+    /// The namespace this process runs in. `OBSERVE_NAMESPACE`, or `k8s.namespace.name` of
+    /// `OTEL_RESOURCE_ATTRIBUTES`, or inside Kubernetes the namespace of the pod.
+    pub namespace: Option<String>,
+    /// The pod this process runs in. `OBSERVE_POD`, or `k8s.pod.name` of
+    /// `OTEL_RESOURCE_ATTRIBUTES`, or inside Kubernetes the host name.
+    pub pod: Option<String>,
+    /// The container this process runs in. `OBSERVE_CONTAINER`, or `k8s.container.name` of
+    /// `OTEL_RESOURCE_ATTRIBUTES`.
+    pub container: Option<String>,
+    /// The machine this process runs on. `OBSERVE_NODE`, or `k8s.node.name` of
+    /// `OTEL_RESOURCE_ATTRIBUTES`.
+    pub node: Option<String>,
     /// A secret that opens the dashboard outside the `local` environment. `OBSERVE_TOKEN`.
     pub token: Option<String>,
     /// The share of ordinary executions that are kept one by one, from 0 to 1. Failed and
@@ -175,6 +237,11 @@ impl fmt::Debug for ObserveConfig {
             .field("application", &self.application)
             .field("instance", &self.instance)
             .field("release", &self.release)
+            .field("cluster", &self.cluster)
+            .field("namespace", &self.namespace)
+            .field("pod", &self.pod)
+            .field("container", &self.container)
+            .field("node", &self.node)
             .field("token", &self.token.as_ref().map(|_| "[set]"))
             .field("sample_rate", &self.sample_rate)
             .field("slow_after_ms", &self.slow_after_ms)
@@ -206,6 +273,11 @@ impl Default for ObserveConfig {
             application: "Laravel".to_owned(),
             instance: None,
             release: None,
+            cluster: None,
+            namespace: None,
+            pod: None,
+            container: None,
+            node: None,
             token: None,
             sample_rate: 1.0,
             slow_after_ms: 1_000,
@@ -253,6 +325,10 @@ impl ObserveConfig {
 
         let mode = env.get::<String>("OBSERVE_MODE");
         let read = mode.as_deref().map(Mode::read);
+        let around = surroundings(
+            |name| env.get::<String>(name),
+            || std::fs::read_to_string(NAMESPACE_FILE).ok(),
+        );
 
         Self {
             enabled: env.get("OBSERVE_ENABLED").unwrap_or(defaults.enabled),
@@ -266,6 +342,11 @@ impl ObserveConfig {
                 .unwrap_or_else(|| application.to_owned()),
             instance: env.get("OBSERVE_INSTANCE"),
             release: env.get("OBSERVE_RELEASE"),
+            cluster: env.get("OBSERVE_CLUSTER").or(around.cluster),
+            namespace: env.get("OBSERVE_NAMESPACE").or(around.namespace),
+            pod: env.get("OBSERVE_POD").or(around.pod),
+            container: env.get("OBSERVE_CONTAINER").or(around.container),
+            node: env.get("OBSERVE_NODE").or(around.node),
             token: env.get("OBSERVE_TOKEN"),
             sample_rate: env
                 .get("OBSERVE_SAMPLE_RATE")
@@ -474,6 +555,13 @@ impl ObserveConfig {
             application: self.application.clone(),
             instance: self.instance.clone().unwrap_or_else(default_instance),
             release: self.release.clone(),
+            place: Place {
+                cluster: self.cluster.clone(),
+                namespace: self.namespace.clone(),
+                pod: self.pod.clone(),
+                container: self.container.clone(),
+                node: self.node.clone(),
+            },
             sample_rate: self.sample_rate,
             slow: self.slow_after_ms.saturating_mul(1_000),
             blocking: self.blocking_ms.saturating_mul(1_000),
@@ -486,14 +574,18 @@ impl ObserveConfig {
     }
 }
 
-/// The host's name and the process's identifier.
-fn default_instance() -> String {
-    let host = std::env::var("HOSTNAME")
+/// The name of the machine, or of the container, the process runs on.
+pub(crate) fn host_name() -> Option<String> {
+    std::env::var("HOSTNAME")
         .ok()
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "host".to_owned());
+}
+
+/// The host's name and the process's identifier.
+fn default_instance() -> String {
+    let host = host_name().unwrap_or_else(|| "host".to_owned());
 
     format!("{host}:{}", std::process::id())
 }
@@ -505,6 +597,59 @@ mod tests {
     #[test]
     fn the_defaults_are_valid() {
         assert_eq!(ObserveConfig::default().validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_process_learns_where_it_runs_from_its_surroundings() {
+        let nowhere = surroundings(|_| None, || None);
+        assert_eq!(nowhere, Place::default());
+
+        // Inside Kubernetes the host name is the pod's, and the namespace is in a file.
+        let kubernetes = |name: &str| match name {
+            "KUBERNETES_SERVICE_HOST" => Some("10.96.0.1".to_owned()),
+            "HOSTNAME" => Some("checkout-7d9f8b6c5-x2x4q".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            surroundings(kubernetes, || Some("shop\n".to_owned())),
+            Place {
+                namespace: Some("shop".to_owned()),
+                pod: Some("checkout-7d9f8b6c5-x2x4q".to_owned()),
+                ..Place::default()
+            }
+        );
+
+        // Outside Kubernetes a host name is no pod, and the file is not looked for.
+        assert_eq!(
+            surroundings(
+                |name| (name == "HOSTNAME").then(|| "laptop".to_owned()),
+                || unreachable!("the file is only read inside Kubernetes"),
+            ),
+            Place::default()
+        );
+
+        // What OpenTelemetry was told is read first.
+        let told = |name: &str| {
+            match name {
+            "OTEL_RESOURCE_ATTRIBUTES" => Some(
+                "service.namespace=shop, k8s.cluster.name=eu-1,k8s.namespace.name=payments,k8s.pod.name=billing-0,k8s.container.name=app,k8s.node.name=node-3,empty="
+                    .to_owned(),
+            ),
+            "KUBERNETES_SERVICE_HOST" => Some("10.96.0.1".to_owned()),
+            "HOSTNAME" => Some("ignored".to_owned()),
+            _ => None,
+        }
+        };
+        assert_eq!(
+            surroundings(told, || Some("ignored".to_owned())),
+            Place {
+                cluster: Some("eu-1".to_owned()),
+                namespace: Some("payments".to_owned()),
+                pod: Some("billing-0".to_owned()),
+                container: Some("app".to_owned()),
+                node: Some("node-3".to_owned()),
+            }
+        );
     }
 
     #[test]

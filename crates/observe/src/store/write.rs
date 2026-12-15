@@ -1,18 +1,20 @@
 //! Writing what was recorded.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::PoisonError;
 use std::time::Instant;
 
 use laravel::db::{self, Values, col};
 use laravel::time::{Timestamp, ToSpan};
 
 use super::read::{COUNTERS, EDGE_COUNTERS, Sums};
-use super::{NEWEST_TABLE, Observe};
-use crate::record::buffer::{Batch, ErrorSeen, PendingLog, minute_of};
+use super::{HEARTBEAT, NEWEST_TABLE, Observe};
+use crate::record::buffer::{Batch, ErrorSeen, PendingLog, Tally, minute_of};
 use crate::record::histogram::{RANGES, column};
 use crate::record::ids::now_micros;
 use crate::record::layer::LINGER;
 use crate::record::model::{Detail, Edge, Entry, Figures, Kind, Operation};
+use crate::record::process::{self, Usage};
 
 // What goes into a column is cut to what the column holds. PostgreSQL, MySQL and MariaDB
 // refuse a value that is too long, and one refused row fails the statement it is in.
@@ -43,6 +45,10 @@ fn timestamp(micros: i64) -> Timestamp {
     Timestamp::from_microsecond(micros).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
+/// The kind an instance's processor time and memory are kept under, beside the kinds of
+/// what it ran.
+pub(crate) const PROCESS: &str = "process";
+
 fn signed(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -63,24 +69,46 @@ async fn write(observe: &Observe) {
     }
 
     let batch = observe.recorder.take();
+    let usage = observe.recorder.usage(now_micros());
+    // A server or a worker says that it is alive whether it did anything or not. A command
+    // that recorded nothing leaves no trace.
+    let stays = laravel::foundation::host().is_some();
 
-    if batch.is_empty() || !observe.has_tables().await {
+    if (batch.is_empty() && !stays) || !observe.has_tables().await {
         return;
     }
 
+    if !batch.is_empty() {
+        write_batch(observe, &batch).await;
+    }
+
+    if !observe.knows_tables() {
+        return;
+    }
+
+    if let Err(error) = write_instance(observe, &batch.tallies, &usage).await {
+        observe.warn(&format!(
+            "laravel-observe could not write what this process did: {}",
+            brief(&error.to_string())
+        ));
+    }
+}
+
+/// Write the figures, the executions and the log lines of a batch.
+async fn write_batch(observe: &Observe, batch: &Batch) {
     // The figures are what the charts are made of. They are written together or not at
     // all, and get a second try right away: most failures are another process holding a
     // row for a moment.
-    let mut written = write_figures(observe, &batch).await;
+    let mut written = write_figures(observe, batch).await;
 
     if written.is_err() {
-        written = write_figures(observe, &batch).await;
+        written = write_figures(observe, batch).await;
     }
 
     // A database that refuses a text for its characters refuses it every time. The
     // characters are what gives way: see [`Fit`].
     while matches!(&written, Err(error) if refuses_text(error)) && observe.narrow() {
-        written = write_figures(observe, &batch).await;
+        written = write_figures(observe, batch).await;
     }
 
     let (ids, errors) = match written {
@@ -134,6 +162,166 @@ async fn write(observe: &Observe) {
             brief(&error.to_string())
         ));
     }
+}
+
+/// What an instance's row for one minute becomes when it is written again: what the process
+/// did and the processor time it used add up, and the most memory it held is the newest
+/// count of it.
+fn instance_updates() -> Values {
+    let mut updates = Values::new();
+
+    for name in ["count", "failed", "client_errors", "duration_sum", "cpu"] {
+        updates = updates.set(
+            name,
+            col(format!("observe_instance_rollups.{name}")) + db::excluded(name),
+        );
+    }
+
+    updates.set("memory", db::excluded("memory"))
+}
+
+/// Say that this process is alive, and write what it ran and what it used since the last
+/// write.
+async fn write_instance(
+    observe: &Observe,
+    tallies: &HashMap<(i64, Kind), Tally>,
+    usage: &[(i64, Usage)],
+) -> laravel::Result<()> {
+    let id = observe.instance_id().await?;
+    let row = |kind: &str, minute: i64| {
+        Values::new()
+            .set("application", observe.application())
+            .set("instance_id", id)
+            .set("kind", kind)
+            .set("bucket", minute)
+    };
+    let mut keys: Vec<&(i64, Kind)> = tallies.keys().collect();
+    keys.sort_unstable_by_key(|(minute, kind)| (*minute, kind.as_str()));
+
+    let mut rows: Vec<Values> = keys
+        .into_iter()
+        .map(|key| {
+            let tally = tallies[key];
+
+            row(key.1.as_str(), key.0)
+                .set("count", signed(tally.count))
+                .set("failed", signed(tally.failed))
+                .set("client_errors", signed(tally.client_errors))
+                .set("duration_sum", signed(tally.duration_sum))
+                .set("cpu", 0_i64)
+                .set("memory", 0_i64)
+        })
+        .collect();
+
+    rows.extend(usage.iter().map(|(minute, used)| {
+        row(PROCESS, *minute)
+            .set("count", 0_i64)
+            .set("failed", 0_i64)
+            .set("client_errors", 0_i64)
+            .set("duration_sum", 0_i64)
+            .set("cpu", signed(used.cpu))
+            .set("memory", signed(used.memory))
+    }));
+
+    for chunk in rows.chunks(100) {
+        db::table("observe_instance_rollups")
+            .upsert(
+                chunk.to_vec(),
+                ["instance_id", "kind", "bucket"],
+                instance_updates(),
+            )
+            .await?;
+    }
+
+    Ok(())
+}
+
+/// The kind of process this is, as Laravel names it.
+fn role() -> &'static str {
+    match laravel::foundation::host() {
+        Some(host) if host.is_server() => "server",
+        Some(host) if host.is_worker() => "worker",
+        _ => "command",
+    }
+}
+
+impl Observe {
+    /// This process's row among the instances. The first call of a process writes the row,
+    /// with where the process runs and what it may use; every later one touches it once in a
+    /// while, to say that the process is still alive.
+    async fn instance_id(&self) -> laravel::Result<i64> {
+        let known = *self.instance.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Timestamp::now();
+        let settings = &self.recorder.settings;
+        let mine = || {
+            col("application").eq(settings.application.as_str())
+                & col("instance").eq(clip(&settings.instance, 128))
+        };
+
+        if let Some((id, beat)) = known {
+            if beat.elapsed() >= HEARTBEAT {
+                db::table("observe_instances")
+                    .filter(col("id").eq(id))
+                    .update(Values::new().set("seen_at", now))
+                    .await?;
+                *self.instance.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some((id, Instant::now()));
+            }
+
+            return Ok(id);
+        }
+
+        let limits = process::limits();
+        let place = &settings.place;
+        let short = |text: &Option<String>, limit| text.as_deref().map(|text| clip(text, limit));
+        let about = Values::new()
+            .set("role", role())
+            .set("cluster", short(&place.cluster, 128))
+            .set("namespace", short(&place.namespace, 128))
+            .set("pod", short(&place.pod, 191))
+            .set("container", short(&place.container, 128))
+            .set("node", short(&place.node, 191))
+            .set("host", short(&crate::config::host_name(), 191))
+            .set("pid", i64::from(std::process::id()))
+            .set("release", short(&settings.release, 64))
+            .set("environment", clip(laravel::config().app.env.as_str(), 32))
+            .set("version", env!("CARGO_PKG_VERSION"))
+            .set("cpus", limits.cpus.map(i64::from))
+            .set("cpu_limit", limits.cpu_limit.map(i64::from))
+            .set("memory_limit", limits.memory_limit.map(signed))
+            .set("started_at", now)
+            .set("seen_at", now);
+
+        // A name that an earlier process ran under, as a fixed `OBSERVE_INSTANCE` is after
+        // a restart, is this process's from now on.
+        db::table("observe_instances")
+            .insert_or_ignore(
+                about
+                    .clone()
+                    .set("application", settings.application.as_str())
+                    .set("instance", clip(&settings.instance, 128)),
+            )
+            .await?;
+        db::table("observe_instances")
+            .filter(mine())
+            .update(about)
+            .await?;
+
+        let id: Option<i64> = db::table("observe_instances")
+            .filter(mine())
+            .value("id")
+            .await?;
+        let id = id.ok_or_else(|| laravel::Error::msg("the row of this instance is missing"))?;
+
+        *self.instance.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, Instant::now()));
+
+        Ok(id)
+    }
+}
+
+/// The start of a text, as long as a column holds.
+fn clip(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
 }
 
 /// The start of an error's message. A database error carries its whole statement, which for

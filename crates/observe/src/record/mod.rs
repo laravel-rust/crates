@@ -6,4 +6,5 @@ pub(crate) mod histogram;
 pub(crate) mod ids;
 pub(crate) mod layer;
 pub(crate) mod model;
+pub(crate) mod process;
 pub(crate) mod visit;

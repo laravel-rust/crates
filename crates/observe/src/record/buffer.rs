@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use super::model::{Edge, Entry, ErrorRecord, Figures, Kind, LogLine, Operation, Outcome};
+use super::process::{Meter, Usage};
+use crate::config::Place;
 
 /// How many executions wait for the next write, at most. Beyond it the oldest are dropped;
 /// their figures are still counted.
@@ -26,6 +28,8 @@ pub(crate) struct Settings {
     pub(crate) application: String,
     pub(crate) instance: String,
     pub(crate) release: Option<String>,
+    /// Where the process runs: its cluster, namespace, pod, container and node.
+    pub(crate) place: Place,
     /// The share of ordinary executions kept one by one. Failed and slow ones are always kept.
     pub(crate) sample_rate: f64,
     /// Executions at least this long, in microseconds, are always kept.
@@ -84,10 +88,22 @@ pub(crate) struct ErrorSeen {
     pub(crate) entry_uid: Option<String>,
 }
 
+/// What this process ran of one kind in one minute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Tally {
+    pub(crate) count: u64,
+    pub(crate) failed: u64,
+    pub(crate) client_errors: u64,
+    pub(crate) duration_sum: u64,
+}
+
 /// Everything recorded since the last write.
 #[derive(Debug, Default)]
 pub(crate) struct Batch {
     pub(crate) entries: Vec<Entry>,
+    /// What this process ran, per minute and kind of execution: the figures above are of
+    /// every process of the application together, these are of this one alone.
+    pub(crate) tallies: HashMap<(i64, Kind), Tally>,
     /// Figures per minute (seconds since the Unix epoch) and operation.
     pub(crate) figures: HashMap<(i64, Operation), Figures>,
     /// What executions ran, per minute, kind of execution and operation.
@@ -117,6 +133,8 @@ pub(crate) struct Recorder {
     pending: Mutex<Batch>,
     /// Counts ordinary executions, to keep an even share of them.
     seen: AtomicU64,
+    /// The processor time and memory of the process, between one write and the next.
+    meter: Mutex<Meter>,
 }
 
 /// The start of the minute a moment (microseconds since the epoch) falls in, in seconds.
@@ -131,7 +149,24 @@ impl Recorder {
             lingering: super::layer::Lingering::default(),
             pending: Mutex::new(Batch::default()),
             seen: AtomicU64::new(0),
+            meter: Mutex::new(Meter::default()),
         }
+    }
+
+    /// Read what the process uses, when the operating system says, and hand over what the
+    /// readings so far add up to, per minute.
+    pub(crate) fn usage(&self, now: i64) -> Vec<(i64, Usage)> {
+        let minute = minute_of(now);
+        let mut meter = self
+            .meter
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(reading) = super::process::read() {
+            meter.note(minute, reading);
+        }
+
+        meter.take(minute)
     }
 
     fn pending(&self) -> MutexGuard<'_, Batch> {
@@ -189,6 +224,15 @@ impl Recorder {
         };
 
         let mut pending = self.pending();
+
+        let tally = pending
+            .tallies
+            .entry((minute, entry.operation.kind))
+            .or_default();
+        tally.count += 1;
+        tally.failed += u64::from(entry.failed);
+        tally.client_errors += u64::from(entry.client_error);
+        tally.duration_sum += entry.duration;
 
         pending
             .figures
@@ -358,6 +402,7 @@ pub(crate) mod tests {
             application: "app".to_owned(),
             instance: "test".to_owned(),
             release: None,
+            place: Place::default(),
             sample_rate: 1.0,
             slow: 1_000_000,
             blocking: 50_000,

@@ -10,6 +10,7 @@ use crate::store::Observe;
 pub(crate) mod api;
 pub(crate) mod findings;
 pub(crate) mod gate;
+pub(crate) mod instances;
 pub(crate) mod search;
 pub(crate) mod shell;
 
@@ -56,6 +57,8 @@ pub(crate) fn register(app: &mut Registrar, config: &ObserveConfig) {
             route.get(&at("/api/findings"), findings::findings);
             route.get(&at("/api/slow-queries"), findings::slow_queries);
             route.get(&at("/api/functions"), findings::functions);
+            route.get(&at("/api/instances"), instances::instances);
+            route.get(&at("/api/services"), instances::services);
         });
 
         // Every other address under the path is a page of the dashboard, which finds its

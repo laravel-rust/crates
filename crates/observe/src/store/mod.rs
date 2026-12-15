@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::ObserveConfig;
 use crate::record::buffer::Recorder;
 
+pub(crate) mod instances;
 pub(crate) mod prune;
 pub(crate) mod read;
 pub(crate) mod schema;
@@ -17,7 +18,14 @@ pub(crate) mod write;
 
 /// The table the newest migration creates. Finding it means every migration of this version
 /// has run; an application that updated the package and has not migrated yet lacks it.
-pub(crate) const NEWEST_TABLE: &str = "observe_edges";
+pub(crate) const NEWEST_TABLE: &str = "observe_instance_rollups";
+
+/// How often a process says that it is alive.
+pub(crate) const HEARTBEAT: Duration = Duration::from_secs(30);
+
+/// An instance that has not been heard from for this long is taken to have stopped: three
+/// heartbeats.
+pub(crate) const SILENT_AFTER_SECONDS: i64 = 90;
 
 /// How long to wait before looking for the tables again when they were missing.
 const RECHECK: Duration = Duration::from_secs(30);
@@ -44,6 +52,8 @@ pub(crate) struct Observe {
     schema: Mutex<schema::Known>,
     /// How much of a text the package's tables turned out to hold: see [`write::Fit`].
     fit: AtomicU8,
+    /// This process's row among the instances, and when it last said that it is alive.
+    instance: Mutex<Option<(i64, Instant)>>,
 }
 
 impl Observe {
@@ -57,6 +67,7 @@ impl Observe {
             warned: Mutex::new(None),
             schema: Mutex::new(schema::Known::default()),
             fit: AtomicU8::new(0),
+            instance: Mutex::new(None),
         }
     }
 
@@ -177,9 +188,15 @@ impl Observe {
         found
     }
 
+    /// Whether the tables were there the last time anything looked.
+    pub(crate) fn knows_tables(&self) -> bool {
+        self.tables.load(Ordering::Relaxed)
+    }
+
     /// Forget that the tables exist, after a write that found them gone.
     pub(crate) fn forget_tables(&self) {
         self.tables.store(false, Ordering::Relaxed);
+        *self.instance.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.operations
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
