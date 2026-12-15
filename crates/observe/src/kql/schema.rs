@@ -195,7 +195,7 @@ impl Schema {
 
 use FieldType::{Bool, Duration, Keyword, Level, Number, Status, Text, Time};
 
-const ROLES: &[&str] = &["server", "worker", "command"];
+const ROLES: &[&str] = &["server", "worker", "daemon", "command"];
 
 const KINDS: &[&str] = &[
     "request",
@@ -318,7 +318,7 @@ pub(crate) static EXECUTIONS: Schema = Schema {
         Field::new(
             "role",
             Keyword,
-            "The kind of process that ran it: server, worker or command.",
+            "The kind of process that ran it: server, worker, daemon (a command that keeps running) or command.",
         )
         .values(ROLES)
         .placed(),
@@ -409,7 +409,7 @@ pub(crate) static LOGS: Schema = Schema {
         Field::new(
             "role",
             Keyword,
-            "The kind of process that wrote it: server, worker or command.",
+            "The kind of process that wrote it: server, worker, daemon (a command that keeps running) or command.",
         )
         .values(ROLES)
         .placed(),

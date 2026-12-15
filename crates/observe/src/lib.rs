@@ -146,4 +146,21 @@ pub mod testing {
             _counted: tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()),
         })
     }
+
+    /// Have the application's process count as a `server`, a `worker`, a `daemon` or a
+    /// `command` from here on. Laravel knows a test as a command that runs once, which is
+    /// no instance of its service: a test of what a server's process shows says so first.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the package is disabled.
+    pub async fn act_as(app: &laravel::Application, role: &'static str) -> laravel::Result<()> {
+        let observe = app
+            .scope(async || laravel::resolve::<Observe>().await)
+            .await?;
+
+        observe.act_as(role);
+
+        Ok(())
+    }
 }

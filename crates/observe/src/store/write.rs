@@ -7,6 +7,7 @@ use std::time::Instant;
 use laravel::db::{self, Values, col};
 use laravel::time::{Timestamp, ToSpan};
 
+use super::instances::PASSING;
 use super::read::{COUNTERS, EDGE_COUNTERS, Sums};
 use super::{HEARTBEAT, NEWEST_TABLE, Observe};
 use crate::record::buffer::{Batch, ErrorSeen, PendingLog, Tally, minute_of};
@@ -190,6 +191,13 @@ async fn write_instance(
     usage: &[(i64, Usage)],
 ) -> laravel::Result<()> {
     let id = observe.instance_id().await?;
+
+    // A command has its row, for where it ran. What it ran and used is on its execution:
+    // figures by the minute are for the processes that stay.
+    if observe.role() == PASSING {
+        return Ok(());
+    }
+
     let row = |kind: &str, minute: i64| {
         Values::new()
             .set("application", observe.application())
@@ -240,15 +248,6 @@ async fn write_instance(
     Ok(())
 }
 
-/// The kind of process this is, as Laravel names it.
-fn role() -> &'static str {
-    match laravel::foundation::host() {
-        Some(host) if host.is_server() => "server",
-        Some(host) if host.is_worker() => "worker",
-        _ => "command",
-    }
-}
-
 impl Observe {
     /// This process's row among the instances. The first call of a process writes the row,
     /// with where the process runs and what it may use; every later one touches it once in a
@@ -279,7 +278,7 @@ impl Observe {
         let place = &settings.place;
         let short = |text: &Option<String>, limit| text.as_deref().map(|text| clip(text, limit));
         let about = Values::new()
-            .set("role", role())
+            .set("role", self.role())
             .set("cluster", short(&place.cluster, 128))
             .set("namespace", short(&place.namespace, 128))
             .set("pod", short(&place.pod, 191))
@@ -297,7 +296,9 @@ impl Observe {
             .set("seen_at", now);
 
         // A name that an earlier process ran under, as a fixed `OBSERVE_INSTANCE` is after
-        // a restart, is this process's from now on.
+        // a restart, is this process's from now on. A command is the exception: one that
+        // runs under the name of a server or a worker, as it does where `OBSERVE_INSTANCE`
+        // is set for a whole container, leaves that row to the process that stays.
         db::table("observe_instances")
             .insert_or_ignore(
                 about
@@ -306,10 +307,18 @@ impl Observe {
                     .set("instance", clip(&settings.instance, 128)),
             )
             .await?;
-        db::table("observe_instances")
-            .filter(mine())
-            .update(about)
-            .await?;
+
+        if self.role() == PASSING {
+            db::table("observe_instances")
+                .filter(mine() & (col("role").eq(PASSING) | col("role").is_null()))
+                .update(about)
+                .await?;
+        } else {
+            db::table("observe_instances")
+                .filter(mine())
+                .update(about)
+                .await?;
+        }
 
         let id: Option<i64> = db::table("observe_instances")
             .filter(mine())

@@ -43,7 +43,7 @@ A dashboard with a page for each kind of work your application does, a page for 
 | --- | --- |
 | Overview | One sentence about the window you are looking at, then requests, server errors, median and 95th percentile response time, the slowest and the busiest routes, where request time goes, what stands out among statements and functions, and the open errors |
 | Services | When the dashboard shows more than one service: each with its requests, failures, response times, job runs, open errors and how many of its processes are up, and a map of which service calls which |
-| Instances | Every process of the service: its pod, namespace and cluster, whether it is up, its release, what it ran, and the processor time and memory it used. A process whose memory keeps growing is pointed out, with its rate and when it reaches its limit |
+| Instances | Every server and queue worker of the service: its pod, namespace and cluster, whether it is up, its release, what it ran, and the processor time and memory it used. A process whose memory keeps growing is pointed out, with its rate and when it reaches its limit |
 | Requests | Every route with its calls, failures, median, 95th percentile and total time. A route's own page adds how its durations are spread and its latest, slowest and failed executions |
 | Jobs, Commands, Scheduled tasks | The same figures per job, per console command and per scheduled task. Ticks, background tasks and workflows get a page as soon as your application runs one |
 | Queries | Every statement your application runs, grouped by its text with the values taken out |
@@ -162,7 +162,7 @@ OBSERVE_IGNORE_COMMANDS=
 | `OBSERVE_PATH` | Where the dashboard is served | `/observe` |
 | `OBSERVE_TOKEN` | A secret, at least 16 characters, that opens the dashboard outside the `local` environment | none |
 | `OBSERVE_APPLICATION` | The name this application's data is stored under: the name of the service, when several share one database | `APP_NAME` |
-| `OBSERVE_INSTANCE` | The name of this process in the data | the host name and the process identifier |
+| `OBSERVE_INSTANCE` | The name of this process in the data. Two processes with one name are shown as one, so give each its own | the host name and the process identifier |
 | `OBSERVE_RELEASE` | The version of your application that is running. It is stored with every execution and every error | none |
 | `OBSERVE_DATABASE_URL` | A database for Observe alone, as a URL. Its tables are kept there and not in your application's database, and `observe:migrate` creates them | none |
 | `OBSERVE_DB_CONNECTION` | The name of a database connection your application defines, to keep Observe's tables on. Set this or `OBSERVE_DATABASE_URL`, not both | the default connection |
@@ -502,11 +502,11 @@ env:
 
 If the pod already sets OpenTelemetry's `OTEL_RESOURCE_ATTRIBUTES`, its `k8s.cluster.name`, `k8s.namespace.name`, `k8s.pod.name`, `k8s.container.name` and `k8s.node.name` are read from there. Outside Kubernetes, set what applies and leave the rest.
 
-All of them are fields of the search on the Traces and Logs pages: `pod`, `container`, `namespace`, `cluster`, `node`, and `role`, which is `server`, `worker` or `command`.
+All of them are fields of the search on the Traces and Logs pages: `pod`, `container`, `namespace`, `cluster`, `node`, and `role`, which is `server`, `worker`, `command` for a console command, or `daemon` for a command that keeps running.
 
 ![The processes of a service](https://raw.githubusercontent.com/laravel-rust/crates/main/crates/observe/art/instances.png)
 
-A process says that it is alive every half minute. One that has been silent for a minute and a half is shown as silent, with when it was last heard from. A queue worker and the scheduler are processes of the service like its servers.
+The page lists the processes that stay: servers, queue workers, and commands that keep running because Laravel gives them ticks. Each says that it is alive every half minute, and one that has been silent for a minute and a half is shown as silent, with when it was last heard from. A console command, a run of the scheduler among them, is not listed: it runs and ends. Where it ran is on its own page, and `role: command` finds the commands on the Traces page.
 
 On Linux, each process also reads its processor time and its memory from `/proc` with every write, and its limits from the control groups it is in: the limits of its container, or the ones systemd gives a service. The page shows both against the limit.
 
@@ -518,7 +518,7 @@ A process whose memory only grows runs out in the end, usually at night. Observe
 
 > billing-5b8d6-m3n7v has gained 163.3 MB in 1 hour, 163.3 MB an hour, and has not given any of it back. At this rate it reaches its limit of 6 GB in about 36 hours.
 
-A process is pointed out when, in the window you are looking at, the memory it holds of its own climbs along a line to the window's end, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings. What a process takes when it starts is not counted as growth, and memory that climbs and is given back, as a cache that is cleared does, is not pointed out.
+A process is pointed out when, in the window you are looking at, the memory it holds of its own climbs along a line to the window's end, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes thirty readings: half an hour in the window of an hour, where there is a reading a minute, and longer in a longer window, where they are further apart. The last hour shows it soonest. What a process takes when it starts is not counted as growth, and memory that climbs and is given back, as a cache that is cleared does, is not pointed out.
 
 It says that memory is being kept, not where. The usual places are a cache or a map with no limit, a list that is added to and never cleared, and tasks that are started and never end.
 

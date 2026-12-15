@@ -42,7 +42,9 @@ The calls are counted among the executions that were kept one by one: a call sho
 
 ![The processes of a service](images/instances.png)
 
-**Instances** lists the processes of the service in view: its servers, its queue workers, and the commands that ran. Under their cluster and namespace, each process shows:
+**Instances** lists the processes of the service in view that stay: its servers, its queue workers, and commands that keep running because Laravel gives them ticks. A console command is not listed, and neither is a run of the scheduler: it runs and ends, and is neither up nor silent. Where it ran is on its own page, and `role: command` finds the commands on the Traces page.
+
+Under their cluster and namespace, each process shows:
 
 - **Its name**: the pod it runs in, or its host name and process identifier outside one. Its role, its container and its node stand beside it. The name opens the Traces page searched for what that process ran.
 - **State**: up, and for how long, or silent, and when it was last heard from. A process says that it is alive every half minute, and counts as silent after a minute and a half.
@@ -66,7 +68,7 @@ A process whose memory only grows is pointed out in a panel of its own:
 
 The last sentence is there when the process has a limit. The same process is counted on the overview, under **What stands out**, and beside the Instances link in the navigation.
 
-A process is pointed out when the memory it holds of its own climbs along a line to the end of the window, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings, so look at an hour or more. What a process takes when it starts is not counted, and memory that climbs and is given back is not pointed out: that is use, not loss.
+A process is pointed out when the memory it holds of its own climbs along a line to the end of the window, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes thirty readings: half an hour in the window of an hour, where there is a reading a minute, and two and a half hours in the window of six, where they are five minutes apart. The last hour shows it soonest, and the 15 minute window never does. What a process takes when it starts is not counted, and memory that climbs and is given back is not pointed out: that is use, not loss.
 
 It tells you that memory is being kept, not where. The usual places are a cache or a map with no limit, a list that is added to and never cleared, and tasks that are started and never end.
 

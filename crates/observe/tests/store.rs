@@ -562,6 +562,7 @@ async fn a_search_finds_what_ran_in_a_pod_a_namespace_or_a_cluster() -> laravel:
             .with_env("OBSERVE_CONTAINER", "app")
             .create();
         let _recording = laravel_observe::testing::record(&app).await?;
+        laravel_observe::testing::act_as(&app, "server").await?;
 
         for _ in 0..requests {
             app.get("/ping").await.assert_ok();
@@ -602,11 +603,8 @@ async fn a_search_finds_what_ran_in_a_pod_a_namespace_or_a_cluster() -> laravel:
     assert_eq!(executions("container: app and not pod: orders-a").await, 5);
     assert_eq!(executions("namespace: staging").await, 0);
     assert_eq!(executions("namespace: staging or pod: orders-b").await, 1);
-    assert_eq!(
-        executions("role: command").await,
-        7,
-        "a test's process is no server"
-    );
+    assert_eq!(executions("role: server").await, 7);
+    assert_eq!(executions("role: (worker or command)").await, 0);
     assert_eq!(executions("instance: orders-a:1").await, 2);
 
     assert_eq!(lines("namespace: shop").await, 3);
@@ -678,6 +676,8 @@ async fn a_dashboard_clears_out_what_a_service_that_is_gone_left_behind() -> lar
             .with_env("OBSERVE_MODE", "record")
             .create();
         let _recording = laravel_observe::testing::record(&app).await?;
+        // A server clears its own data once an hour, which a command that ran once does not.
+        laravel_observe::testing::act_as(&app, "server").await?;
 
         app.get("/ping").await.assert_ok();
         app.get("/ping").await.assert_ok();

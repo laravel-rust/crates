@@ -60,13 +60,20 @@ fn moment(millis: i64) -> Timestamp {
     Timestamp::from_millisecond(millis).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
+/// The role of a process that runs and ends: a console command, one run of the scheduler
+/// among them. It has a row, so that what it ran knows where it ran, and it is no instance
+/// of its service: a scheduler alone starts one every minute, and one that has ended is
+/// neither up nor silent.
+pub(crate) const PASSING: &str = "command";
+
 /// The instances of a service that were alive at some time in a window, the one heard from
-/// last first.
+/// last first: its servers and its queue workers, the processes that stay.
 pub(crate) async fn alive(application: &str, window: &Window) -> laravel::Result<Vec<InstanceRow>> {
     db::table("observe_instances")
         .select(COLUMNS)
         .filter(
             col("application").eq(application)
+                & (col("role").ne(PASSING) | col("role").is_null())
                 & col("seen_at").ge(moment(window.from))
                 & col("started_at").le(moment(window.to)),
         )
@@ -77,15 +84,32 @@ pub(crate) async fn alive(application: &str, window: &Window) -> laravel::Result
         .await
 }
 
-/// Every instance of a service there is a row for, the one heard from last first.
+/// Every process of a service there is a row for, to settle a search by where something
+/// ran: the processes that stay, and the newest of those that ran and ended. The two are
+/// read apart, because a scheduler's runs would otherwise push the pods of last week out
+/// of what is read.
 pub(crate) async fn known(application: &str) -> laravel::Result<Vec<InstanceRow>> {
-    db::table("observe_instances")
+    let mut rows: Vec<InstanceRow> = db::table("observe_instances")
         .select(COLUMNS)
-        .filter(col("application").eq(application))
+        .filter(
+            col("application").eq(application) & (col("role").ne(PASSING) | col("role").is_null()),
+        )
         .order_by(col("seen_at").desc())
         .limit(LISTED * 4)
         .get()
-        .await
+        .await?;
+
+    rows.extend(
+        db::table("observe_instances")
+            .select(COLUMNS)
+            .filter(col("application").eq(application) & col("role").eq(PASSING))
+            .order_by(col("seen_at").desc())
+            .limit(LISTED * 4)
+            .get::<InstanceRow>()
+            .await?,
+    );
+
+    Ok(rows)
 }
 
 /// One process of a service, by the name it records under.

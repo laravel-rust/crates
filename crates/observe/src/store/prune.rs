@@ -289,8 +289,13 @@ pub(crate) async fn cleared(observe: &Observe) -> laravel::Result<Vec<String>> {
             continue;
         }
 
+        // Only a process that stays clears out once an hour. A service that is heard from
+        // through its commands alone has nobody to do it either.
         let heard: Option<Timestamp> = db::table("observe_instances")
-            .filter(col("application").eq(name.as_str()))
+            .filter(
+                col("application").eq(name.as_str())
+                    & (col("role").ne(super::instances::PASSING) | col("role").is_null()),
+            )
             .max("seen_at")
             .await?;
 

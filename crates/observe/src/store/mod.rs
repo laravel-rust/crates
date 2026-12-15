@@ -54,6 +54,9 @@ pub(crate) struct Observe {
     fit: AtomicU8,
     /// This process's row among the instances, and when it last said that it is alive.
     instance: Mutex<Option<(i64, Instant)>>,
+    /// The kind of process a test says it is. Laravel knows a test as a command that runs
+    /// once, and a test of what a server writes has no server to run in.
+    acting: Mutex<Option<&'static str>>,
 }
 
 impl Observe {
@@ -68,7 +71,31 @@ impl Observe {
             schema: Mutex::new(schema::Known::default()),
             fit: AtomicU8::new(0),
             instance: Mutex::new(None),
+            acting: Mutex::new(None),
         }
+    }
+
+    /// The kind of process this is. A server, a queue worker and a command that keeps
+    /// running, which Laravel gives ticks to, are the processes that stay: they say that
+    /// they are alive, and they are the instances of their service. A console command that
+    /// runs once is none of them.
+    pub(crate) fn role(&self) -> &'static str {
+        if let Some(role) = *self.acting.lock().unwrap_or_else(PoisonError::into_inner) {
+            return role;
+        }
+
+        match laravel::foundation::host() {
+            Some(host) if host.is_server() => "server",
+            Some(host) if host.is_worker() => "worker",
+            Some(_) => "daemon",
+            None => instances::PASSING,
+        }
+    }
+
+    /// Have this process count as another kind, in a test.
+    pub(crate) fn act_as(&self, role: &'static str) {
+        *self.acting.lock().unwrap_or_else(PoisonError::into_inner) = Some(role);
+        *self.instance.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// What of a text is written as it is.

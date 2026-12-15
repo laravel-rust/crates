@@ -94,7 +94,7 @@ The **Syntax** button shows the same tables in the dashboard, for the list you a
 | `namespace` | keyword | The namespace of its pod. | `ns` |
 | `cluster` | keyword | The cluster it ran in. |  |
 | `node` | keyword | The machine it ran on. |  |
-| `role` | keyword | The kind of process that ran it: server, worker or command. |  |
+| `role` | keyword | The kind of process that ran it: server, worker, daemon (a command that keeps running) or command. |  |
 | `release` | keyword | The release of the application that ran it. | `version` |
 | `spans` | number | How many spans it opened. |  |
 | `logs` | number | How many lines it logged. |  |
@@ -121,7 +121,7 @@ A trace or an execution that you name in full, as in `trace: 4bf92f3577b34da6a3c
 | `namespace` | keyword | The namespace of its pod. | `ns` |
 | `cluster` | keyword | The cluster it was written in. |  |
 | `node` | keyword | The machine it was written on. |  |
-| `role` | keyword | The kind of process that wrote it: server, worker or command. |  |
+| `role` | keyword | The kind of process that wrote it: server, worker, daemon (a command that keeps running) or command. |  |
 | `fields.…` | any | A line's own fields, like fields.order: 349 or fields.order: \*. | |
 <!-- /fields:logs -->
 

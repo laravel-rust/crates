@@ -18,7 +18,7 @@
 
 **Both ends of a call are recorded, and the trace shows only one.** Single executions are kept by trace, so the two services keep the same traces when they have the same `OBSERVE_SAMPLE_RATE`. A service that keeps a smaller share has gaps.
 
-**The Instances page shows no processor time or memory.** They are read from `/proc`, which is there on Linux. A process is pointed out for growing memory after half an hour of readings, in a window of an hour or more.
+**The Instances page shows no processor time or memory.** They are read from `/proc`, which is there on Linux. A process is pointed out for growing memory after thirty readings in the window you are looking at: half an hour in the window of an hour, longer in a longer one.
 
 **My spans don't show.** Add `tracing` to your application with `cargo add tracing`. Spans at `trace` level are not recorded, and a span with the same name in the same module is one function, however many places open it.
 

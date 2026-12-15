@@ -65,6 +65,7 @@ async fn a_process_is_listed_with_where_it_runs_and_what_it_ran() -> laravel::Re
         .with_env("OBSERVE_NODE", "node-3")
         .create();
     let _recording = laravel_observe::testing::record(&app).await?;
+    laravel_observe::testing::act_as(&app, "server").await?;
 
     app.get("/ping").await.assert_ok();
     app.get("/ping").await.assert_ok();
@@ -150,6 +151,7 @@ async fn a_process_that_says_nothing_about_where_it_runs_is_listed_by_its_host()
 -> laravel::Result<()> {
     let app = configure().create();
     let _recording = laravel_observe::testing::record(&app).await?;
+    laravel_observe::testing::act_as(&app, "worker").await?;
 
     app.get("/ping").await.assert_ok();
     app.tick("observe:flush").await?;
@@ -175,6 +177,7 @@ async fn a_process_that_says_nothing_about_where_it_runs_is_listed_by_its_host()
 async fn memory_that_keeps_growing_is_pointed_out_with_its_rate() -> laravel::Result<()> {
     let app = configure().create();
     let _recording = laravel_observe::testing::record(&app).await?;
+    laravel_observe::testing::act_as(&app, "server").await?;
 
     app.get("/ping").await.assert_ok();
     app.tick("observe:flush").await?;
@@ -252,6 +255,105 @@ async fn memory_that_keeps_growing_is_pointed_out_with_its_rate() -> laravel::Re
         .unwrap_or_default();
     assert_eq!(series.len(), 58, "{process}");
     assert!(series.windows(2).all(|pair| pair[1] > pair[0]));
+
+    Ok(())
+}
+
+/// A console command runs and ends, and a scheduler starts one every minute. It is no
+/// instance of its service: it is not listed, not counted, and neither up nor silent. What
+/// it ran still knows where it ran.
+#[laravel::test]
+async fn a_command_that_ran_is_no_instance_and_what_it_ran_knows_where() -> laravel::Result<()> {
+    let app = configure()
+        .with_env("OBSERVE_POD", "ledger-cron-28911")
+        .with_env("OBSERVE_NAMESPACE", "payments")
+        .create();
+    // Laravel knows a test as a command that runs once: nothing more needs saying.
+    let _recording = laravel_observe::testing::record(&app).await?;
+
+    app.get("/ping").await.assert_ok();
+    app.tick("observe:flush").await?;
+
+    let listed = json_of(&app, "/observe/api/instances").await;
+    assert_eq!(
+        listed["summary"],
+        serde_json::json!({ "instances": 0, "up": 0, "growing": 0 }),
+        "{listed}"
+    );
+    assert_eq!(listed["rows"], serde_json::json!([]));
+
+    let services = json_of(&app, "/observe/api/services").await;
+    assert_eq!(services["rows"][0]["name"], "Ledger");
+    assert_eq!(services["rows"][0]["instances"], 0, "{services}");
+    assert_eq!(services["rows"][0]["up"], 0, "{services}");
+
+    let found = json_of(
+        &app,
+        "/observe/api/entries?q=role%3A%20command%20and%20pod%3A%20ledger-cron-28911",
+    )
+    .await;
+    assert_eq!(found["rows"].as_array().map(Vec::len), Some(1), "{found}");
+
+    let id = found["rows"][0]["id"].as_str().expect("an execution");
+    let entry = json_of(&app, &format!("/observe/api/entries/{id}")).await;
+    assert_eq!(entry["place"]["role"], "command", "{entry}");
+    assert_eq!(entry["place"]["pod"], "ledger-cron-28911");
+    assert_eq!(entry["place"]["namespace"], "payments");
+
+    // It has its row, and no figures by the minute.
+    let (processes, figures) = app
+        .scope(async || {
+            let processes: u64 = db::table("observe_instances").count().await?;
+            let figures: u64 = db::table("observe_instance_rollups").count().await?;
+
+            Ok::<_, laravel::Error>((processes, figures))
+        })
+        .await?;
+    assert_eq!((processes, figures), (1, 0));
+
+    Ok(())
+}
+
+/// Where `OBSERVE_INSTANCE` is set for a whole container, a command that runs in it has the
+/// server's name. The row stays the server's.
+#[laravel::test]
+async fn a_command_under_the_name_of_a_server_leaves_the_row_to_the_server() -> laravel::Result<()>
+{
+    let app = configure().with_env("OBSERVE_INSTANCE", "web-1").create();
+    let _recording = laravel_observe::testing::record(&app).await?;
+
+    laravel_observe::testing::act_as(&app, "server").await?;
+    app.get("/ping").await.assert_ok();
+    app.tick("observe:flush").await?;
+
+    laravel_observe::testing::act_as(&app, "command").await?;
+    app.get("/ping").await.assert_ok();
+    app.tick("observe:flush").await?;
+
+    let listed = json_of(&app, "/observe/api/instances").await;
+    assert_eq!(listed["summary"]["instances"], 1, "{listed}");
+    assert_eq!(listed["rows"][0]["instance"], "web-1");
+    assert_eq!(listed["rows"][0]["role"], "server");
+
+    Ok(())
+}
+
+/// A command that keeps running, which Laravel gives ticks to, stays: it is an instance.
+#[laravel::test]
+async fn a_command_that_keeps_running_is_an_instance() -> laravel::Result<()> {
+    let app = configure().create();
+    let _recording = laravel_observe::testing::record(&app).await?;
+    laravel_observe::testing::act_as(&app, "daemon").await?;
+
+    app.get("/ping").await.assert_ok();
+    app.tick("observe:flush").await?;
+
+    let listed = json_of(&app, "/observe/api/instances").await;
+    assert_eq!(listed["summary"]["instances"], 1, "{listed}");
+    assert_eq!(listed["rows"][0]["role"], "daemon");
+
+    let found = json_of(&app, "/observe/api/entries?q=role%3A%20daemon").await;
+    assert_eq!(found["rows"].as_array().map(Vec::len), Some(1), "{found}");
 
     Ok(())
 }

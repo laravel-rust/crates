@@ -11,7 +11,7 @@ import { timeLines } from '../charts/time.js';
 import { badge, chartPanel, dataTable, failureCell, notice, panel, stat } from '../ui/parts.js';
 import { kqlTest } from '../ui/search.js';
 
-const ROLES = { server: 'Server', worker: 'Queue worker', command: 'Command' };
+const ROLES = { server: 'Server', worker: 'Queue worker', daemon: 'Running command', command: 'Command' };
 
 /** The eight series colours, in their order. A ninth process is not given a colour of its own. */
 const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => `var(--series-${index})`);
@@ -152,8 +152,8 @@ function lead(data) {
   const words = rangeWords(dayTime);
   if (!summary.instances) {
     return [
-      h('p.lead', `No process of ${serviceName()} was heard from in ${words}.`),
-      h('p.lead-note', 'A process says that it is alive every half minute while it runs, and is listed here from its first sign.'),
+      h('p.lead', `No server or queue worker of ${serviceName()} was heard from in ${words}.`),
+      h('p.lead-note', 'A server or a queue worker says that it is alive every half minute while it runs, and is listed here from its first sign. Console commands are not: they run and end.'),
     ];
   }
   const { instances: ran, up } = summary;
@@ -181,7 +181,7 @@ export function instances({ outlet, shell }) {
   // What the figure is, once and where it is first read.
   const OWN = 'Its heap and its stacks: what a process asked for and has not given back. The files it has mapped are left out.';
 
-  fill(outlet, leadHost, statsHost, growingHost, memory.node, panel({ title: 'Processes', note: 'Every process that was alive in this window, with what it ran and what it used.', body: tableHost, flush: true }));
+  fill(outlet, leadHost, statsHost, growingHost, memory.node, panel({ title: 'Processes', note: 'The servers and queue workers that were alive in this window, with what each ran and used. A console command runs and ends: it is on the Traces page, with where it ran.', body: tableHost, flush: true }));
 
   const stop = live(
     outlet,
