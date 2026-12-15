@@ -88,6 +88,36 @@ pub(crate) async fn known(application: &str) -> laravel::Result<Vec<InstanceRow>
         .await
 }
 
+/// One process of a service, by the name it records under.
+pub(crate) async fn named(
+    application: &str,
+    instance: &str,
+) -> laravel::Result<Option<InstanceRow>> {
+    db::table("observe_instances")
+        .select(COLUMNS)
+        .filter(col("application").eq(application) & col("instance").eq(instance))
+        .first()
+        .await
+}
+
+/// How many of a service's processes keep taking more memory in a window.
+pub(crate) async fn growing(application: &str, window: &Window) -> laravel::Result<usize> {
+    let rows = alive(application, window).await?;
+    let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+    let readings = memory(&ids, window).await?;
+
+    Ok(rows
+        .iter()
+        .filter(|row| {
+            let limit = row.memory_limit.and_then(|limit| u64::try_from(limit).ok());
+
+            readings
+                .get(&row.id)
+                .is_some_and(|readings| growth(readings, limit).is_some())
+        })
+        .count())
+}
+
 /// What an instance ran of one kind, or used, in a window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Total {
@@ -222,16 +252,18 @@ pub(crate) struct Growth {
     pub(crate) hours_left: Option<f64>,
 }
 
-/// How few readings say nothing, and how short a stretch.
+/// How few readings say nothing, and how short a stretch: thirty readings a minute apart
+/// span twenty-nine minutes.
 const READINGS: usize = 30;
-const STRETCH: i64 = 30 * 60;
+const STRETCH: i64 = 29 * 60;
 
-/// How well the readings have to follow a line, how much they have to gain along it, and how
-/// near its top the newest has to be, for growth to count as steady.
+/// How well the readings have to follow a line and how much they have to gain along it for
+/// growth to count as steady, and how much of what was held at the most may be given back
+/// before the memory counts as used and returned.
 const FIT: f64 = 0.8;
 const GAIN: f64 = 0.10;
 const GAIN_BYTES: f64 = 8.0 * 1_048_576.0;
-const NEAR_TOP: f64 = 0.95;
+const GIVEN_BACK: f64 = 0.05;
 
 /// The line through some readings by least squares: its slope per second, its value at the
 /// first reading, and how well the readings follow it (1 is exactly).
@@ -271,12 +303,81 @@ fn line(readings: &[(i64, u64)]) -> Option<(f64, f64, f64)> {
     Some((slope, mean_y - slope * mean_x, fit))
 }
 
-/// Whether an instance's memory keeps growing: the readings climb along a line, gain a
-/// tenth and eight megabytes at least, go on climbing in their second half, and the newest
-/// is still near the top. Memory that fills up after a start and then stays level, or that
-/// is given back every so often, is not that.
+/// Whether an instance's memory keeps growing: nothing of it is given back in the window,
+/// and it climbs along a line to the window's end, gaining a tenth and eight megabytes at
+/// least. Memory that fills up after a start and then stays level, or that is given back
+/// every so often, is not that.
+///
+/// A process takes what it needs when it starts, often in one step, and a step is no line.
+/// So the readings are looked at whole, then from their largest step on, then without their
+/// first quarter and without their first half, and the stretch that follows a line best is
+/// the one that is told: a leak behind a start is found, and its rate is the leak's and not
+/// the start's.
 #[expect(clippy::cast_precision_loss)]
 pub(crate) fn growth(readings: &[(i64, u64)], limit: Option<u64>) -> Option<Growth> {
+    let (first, last) = (readings.first()?, readings.last()?);
+
+    if readings.len() < READINGS || last.0 - first.0 < STRETCH {
+        return None;
+    }
+
+    // Memory that comes back down was in use, not lost.
+    let mut top = 0_u64;
+
+    for (_, bytes) in readings {
+        top = top.max(*bytes);
+
+        if (*bytes as f64) < top as f64 * (1.0 - GIVEN_BACK) {
+            return None;
+        }
+    }
+
+    // The largest step from one reading to the next, when it is a large part of all the
+    // window gained: what comes after it is the process at work.
+    let lowest = readings.iter().map(|(_, bytes)| *bytes).min().unwrap_or(0);
+    let step = readings
+        .windows(2)
+        .enumerate()
+        .map(|(index, pair)| (index + 1, pair[1].1.saturating_sub(pair[0].1)))
+        .max_by_key(|(_, gained)| *gained)
+        .filter(|(_, gained)| {
+            *gained as f64 >= GAIN_BYTES && *gained as f64 >= (top - lowest) as f64 * 0.2
+        })
+        .map(|(index, _)| index);
+    let mut best: Option<(f64, Growth)> = None;
+    let mut tried = Vec::with_capacity(4);
+
+    for from in [
+        Some(0),
+        step,
+        Some(readings.len() / 4),
+        Some(readings.len() / 2),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if tried.contains(&from) {
+            continue;
+        }
+
+        tried.push(from);
+
+        let Some((fit, found)) = climb(&readings[from..], limit) else {
+            continue;
+        };
+
+        // A longer stretch says more: a shorter one has to follow its line clearly better.
+        if best.as_ref().is_none_or(|(known, _)| fit > known + 0.02) {
+            best = Some((fit, found));
+        }
+    }
+
+    best.map(|(_, found)| found)
+}
+
+/// A stretch of readings that climbs along a line to its end, with how well it follows it.
+#[expect(clippy::cast_precision_loss)]
+fn climb(readings: &[(i64, u64)], limit: Option<u64>) -> Option<(f64, Growth)> {
     let (first, last) = (readings.first()?, readings.last()?);
     let over = last.0 - first.0;
 
@@ -286,7 +387,6 @@ pub(crate) fn growth(readings: &[(i64, u64)], limit: Option<u64>) -> Option<Grow
 
     let (slope, start, fit) = line(readings)?;
     let end = start + slope * over as f64;
-    let top = readings.iter().map(|(_, bytes)| *bytes).max()? as f64;
     let (_, later) = readings.split_at(readings.len() / 2);
     let later_slope = line(later).map_or(0.0, |(slope, _, _)| slope);
 
@@ -294,7 +394,6 @@ pub(crate) fn growth(readings: &[(i64, u64)], limit: Option<u64>) -> Option<Grow
         || fit < FIT
         || end - start < GAIN_BYTES
         || end - start < start.max(1.0) * GAIN
-        || (last.1 as f64) < top * NEAR_TOP
         || later_slope < slope * 0.25
     {
         return None;
@@ -306,13 +405,16 @@ pub(crate) fn growth(readings: &[(i64, u64)], limit: Option<u64>) -> Option<Grow
         .filter(|limit| *limit > newest)
         .map(|limit| (limit - newest) / slope / 3_600.0);
 
-    Some(Growth {
-        per_hour: slope * 3_600.0,
-        from: start,
-        to: end,
-        over,
-        hours_left,
-    })
+    Some((
+        fit,
+        Growth {
+            per_hour: slope * 3_600.0,
+            from: start,
+            to: end,
+            over,
+            hours_left,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -389,6 +491,71 @@ mod tests {
             60,
         );
         assert_eq!(growth(&released, None), None);
+    }
+
+    #[test]
+    fn a_leak_behind_a_start_is_found_with_its_own_rate() {
+        // 60 MB for three minutes, 380 MB from the fourth, as a process takes what it needs
+        // at once, and three megabytes more every minute after that.
+        let readings = every_minute(
+            |minute| {
+                if minute < 3 {
+                    60 * MB
+                } else {
+                    380 * MB + (minute.unsigned_abs() - 3) * 3 * MB
+                }
+            },
+            60,
+        );
+        let found = growth(&readings, Some(1_024 * MB)).expect("growth");
+
+        // The leak's rate, not the start's: 180 MB an hour.
+        assert!(
+            (found.per_hour / MB as f64 - 180.0).abs() < 4.0,
+            "{found:?}"
+        );
+        assert!((found.from / MB as f64 - 380.0).abs() < 1.0, "{found:?}");
+        assert!(found.over < 59 * 60, "{found:?}");
+        assert!(
+            found
+                .hours_left
+                .is_some_and(|hours| (hours - 2.6).abs() < 0.2),
+            "{found:?}"
+        );
+
+        // It is found as soon as there is half an hour of it behind the start.
+        let early = every_minute(
+            |minute| {
+                if minute < 2 {
+                    60 * MB
+                } else {
+                    380 * MB + (minute.unsigned_abs() - 2) * 3 * MB
+                }
+            },
+            33,
+        );
+        let found = growth(&early, None).expect("growth");
+        assert!(
+            (found.per_hour / MB as f64 - 180.0).abs() < 4.0,
+            "{found:?}"
+        );
+
+        // The same start with nothing after it is no growth.
+        let started = every_minute(|minute| if minute < 3 { 60 * MB } else { 380 * MB }, 60);
+        assert_eq!(growth(&started, None), None);
+
+        // A climb that follows a release is use that comes and goes, however long it is.
+        let refilling = every_minute(
+            |minute| {
+                if minute < 20 {
+                    200 * MB + minute.unsigned_abs() * 4 * MB
+                } else {
+                    150 * MB + (minute.unsigned_abs() - 20) * 4 * MB
+                }
+            },
+            60,
+        );
+        assert_eq!(growth(&refilling, None), None);
     }
 
     #[test]

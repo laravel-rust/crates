@@ -1,6 +1,6 @@
 // Calls to the dashboard's JSON API.
 
-import { config, rangeParams } from './state.js';
+import { config, rangeParams, serviceParams } from './state.js';
 
 export class ApiError extends Error {
   constructor(status, message, body = null) {
@@ -67,7 +67,7 @@ export async function get(path, params = {}, signal) {
 
 /** POST a change. */
 export async function post(path, body = {}) {
-  const response = await fetch(url(path, {}), {
+  const response = await fetch(url(path, serviceParams()), {
     method: 'POST',
     headers: { ...SCRIPTED, 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf || '' },
     credentials: 'same-origin',

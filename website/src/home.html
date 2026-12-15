@@ -1,7 +1,7 @@
   <main id="content">
     <section class="hero wrap">
       <h1>See what your Laravel Rust application is doing.</h1>
-      <p class="lead">Every request, job, command and scheduled task, with the queries, outgoing calls, errors and log lines inside them. There's nothing to instrument, and nothing leaves your servers.</p>
+      <p class="lead">Every request, job, command and scheduled task, with the queries, outgoing calls, errors and log lines inside them, for one application or for every service of a system. There's nothing to instrument, and nothing leaves your servers.</p>
       <div class="actions">
         <div class="command"><code>cargo add laravel-observe</code><button class="copy" type="button" aria-label="Copy the command">Copy</button></div>
         <a class="button" href="guide/index.html">Read the guide</a>
@@ -179,6 +179,37 @@ pub fn configure() -&gt; ApplicationBuilder {
       </div>
     </section>
 
+    <section class="section wrap" aria-labelledby="services">
+      <h2 id="services">One application, or a system of them</h2>
+      <p class="intro">The same crate watches a whole system. Every pod of every service records into one database, and one application serves the dashboard for all of them. A setting says which a process does: record, show, or both.</p>
+
+      <div class="finding">
+        <div>
+          <h3>Every service, and who calls whom</h3>
+          <p>One page lists the services with their requests, failures, response times and how many of their processes are up, over a map of which service calls which. Choose a service and every page of the dashboard is about that one.</p>
+        </div>
+        <figure class="shot"><img src="guide/images/services.png" alt="The Services page: four services with their processes, requests, server errors and response times, and under them a map with a line from the storefront to billing and to orders, and from orders to inventory, each with the number of calls."></figure>
+      </div>
+
+      <div class="finding">
+        <div>
+          <h3>One trace, from service to service</h3>
+          <p>A request one service makes to another takes its trace along, in the headers of the W3C's Trace Context, and the other service continues it. The whole trace is drawn with a lifeline for each service, and every line leads to what that service did.</p>
+        </div>
+        <figure class="shot"><img src="guide/images/trace-flow.png" alt="A checkout drawn across four services: the client asks the storefront, the storefront asks orders, orders asks inventory, the storefront asks billing, and a job of the storefront asks orders again, each with its status and the time it took."></figure>
+      </div>
+
+      <div class="finding">
+        <div>
+          <h3>Every process, and memory that keeps growing</h3>
+          <p>Each pod with its namespace and cluster, whether it is up, what it ran, and the processor time and memory it used against its container's limits. A process whose memory only grows is pointed out, with how fast and when it reaches its limit.</p>
+        </div>
+        <figure class="shot"><img src="guide/images/instances-growing.png" alt="The Instances page of a billing service: a panel says that its one process has gained memory steadily for most of an hour without giving any back, with the rate per hour, over a chart of its memory climbing."></figure>
+      </div>
+
+      <p class="requirements"><a href="guide/services.html">Several services, one dashboard</a> in the guide walks through these pages, and <a href="docs.html#several-services-one-dashboard">the documentation</a> says how to set it up.</p>
+    </section>
+
     <section class="section wrap" aria-labelledby="yours">
       <h2 id="yours">Your database, your servers</h2>
       <p class="intro">What Observe records goes into your application's own database, and your application serves the dashboard. Its scripts, styles and fonts are inside the crate, so it loads nothing from other hosts, and there's no account to make.</p>
@@ -217,6 +248,7 @@ pub fn configure() -&gt; ApplicationBuilder {
             <tr><td>Telescope's request, command, job and schedule watchers</td><td>The Requests, Commands, Jobs and Scheduled tasks pages, and each execution's waterfall</td></tr>
             <tr><td>Telescope's query, cache, mail and HTTP client watchers</td><td>The Queries, Cache, Mail and Outgoing requests pages</td></tr>
             <tr><td>Pulse's slow requests, queries, jobs and outgoing requests</td><td>The Slow queries and Slow functions pages, with every operation counted, not only the slow ones</td></tr>
+            <tr><td>Pulse's servers card</td><td>The Instances page: every process with its processor time and memory, against its container's limits</td></tr>
             <tr><td>Nightwatch's timeline of one request, job or command</td><td>The Traces page, and each execution's waterfall</td></tr>
             <tr><td>Nightwatch's exceptions and issue tracking</td><td>The Errors page, with the states open, resolved and ignored</td></tr>
             <tr><td>The <code>viewTelescope</code> and <code>viewPulse</code> gates</td><td><code>ObserveConfig::allow</code>, or <code>OBSERVE_TOKEN</code></td></tr>

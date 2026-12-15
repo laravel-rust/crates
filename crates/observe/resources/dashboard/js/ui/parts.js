@@ -1,7 +1,9 @@
 // Building blocks shared by the pages.
 
 import { h, fill, icon } from '../core/dom.js';
-import { change, durationParts, percent } from '../core/format.js';
+import { change, duration, durationParts, percent } from '../core/format.js';
+import { href } from '../core/router.js';
+import { config } from '../core/state.js';
 import { legend, seriesTable } from '../charts/time.js';
 
 /** What the dashboard records, by kind: where it lives and how to talk about it. */
@@ -62,6 +64,59 @@ export const KIND_LABELS = {
   background: 'Background task',
   workflow: 'Workflow',
 };
+
+/** The address of an execution's own page. One that another service ran says which service. */
+export function entryHref(row) {
+  return href(`/traces/${row.id}`, config.others && row.service ? { service: row.service } : {});
+}
+
+/**
+ * Which of the requests an execution made were answered by a service this dashboard shows:
+ * a map from the span of each such request to the execution that answered it.
+ *
+ * `others` are the executions on the trace that say this one called them. A span and an
+ * answer belong together when the method and the path are the same and the answer started
+ * while the span was open, give or take what two machines' clocks can differ by.
+ */
+export function answeredBy(entry, spans, others) {
+  const SLACK = 2_000;
+  const pathOf = (span) => {
+    try {
+      return new URL((span.attrs || {})['url.full']).pathname;
+    } catch {
+      return null;
+    }
+  };
+  const open = spans.filter((span) => span.kind === 'outgoing').map((span) => ({ span, path: pathOf(span), method: span.name.split(' ')[0] }));
+  const found = new Map();
+  for (const other of [...others].sort((a, b) => a.started_at - b.started_at)) {
+    if (other.kind !== 'request' || other.parent !== entry.id) continue;
+    const offset = other.started_at - entry.started_at;
+    let best = null;
+    for (const candidate of open) {
+      if (found.has(candidate.span.id) || candidate.path !== other.path || (other.method && candidate.method !== other.method)) continue;
+      const from = candidate.span.start / 1000;
+      const to = from + candidate.span.duration / 1000;
+      if (offset < from - SLACK || offset > to + SLACK) continue;
+      const distance = Math.abs(offset - from);
+      if (!best || distance < best.distance) best = { candidate, distance };
+    }
+    if (best) found.set(best.candidate.span.id, other);
+  }
+  return found;
+}
+
+/** The way from a request to what the service that answered it did. */
+export function answerLink(answer, own = null) {
+  if (!answer) return null;
+  // A request the application made to itself was answered by one of its own processes.
+  const itself = !answer.service || answer.service === own;
+  return h(
+    'p.answer',
+    `${itself ? 'This application' : answer.service} answered it in ${duration(answer.duration)}. `,
+    h('a', { href: entryHref(answer) }, itself ? 'Open the request it answered' : `Open what ${answer.service} did`),
+  );
+}
 
 /** What one execution of each kind is called in a sentence. */
 export const KIND_NOUNS = { request: 'Request', job: 'Job run', command: 'Command', schedule: 'Scheduled run', tick: 'Tick', background: 'Background task', workflow: 'Workflow advance' };

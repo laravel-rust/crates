@@ -10,6 +10,8 @@ See what your [Laravel Rust](https://laravel.com/rust) application is doing: eve
 
 Everything is stored in your own database and served by your own application. There is no service to sign up for, and nothing leaves your servers.
 
+One application, or a system of many: every pod of every service can record into one database, and one dashboard shows them all, with each trace followed from service to service.
+
 It also points at what to fix: the statements that are slow or that run once for every row of a list, each with the index it is missing, and the functions of yours that are slow or that hold a thread up. [The guide](https://github.com/laravel-rust/crates/blob/main/crates/observe/docs/README.md) walks through every screen, with pictures.
 
 This is a community package. It isn't affiliated with, or endorsed by, Laravel.
@@ -19,6 +21,7 @@ This is a community package. It isn't affiliated with, or endorsed by, Laravel.
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Usage](#usage)
+- [Several services, one dashboard](#several-services-one-dashboard)
 - [What is recorded, and what is not](#what-is-recorded-and-what-is-not)
 - [How it works](#how-it-works)
 - [In production](#in-production)
@@ -33,11 +36,13 @@ This is a community package. It isn't affiliated with, or endorsed by, Laravel.
 
 ## What you get
 
-A dashboard with a page for each kind of work your application does, two pages that point at what to fix, and three for looking into things.
+A dashboard with a page for each kind of work your application does, a page for the processes it runs in, two pages that point at what to fix, and three for looking into things.
 
 | Page | What it shows |
 | --- | --- |
 | Overview | One sentence about the window you are looking at, then requests, server errors, median and 95th percentile response time, the slowest and the busiest routes, where request time goes, what stands out among statements and functions, and the open errors |
+| Services | When the dashboard shows more than one service: each with its requests, failures, response times, job runs, open errors and how many of its processes are up, and a map of which service calls which |
+| Instances | Every process of the service: its pod, namespace and cluster, whether it is up, its release, what it ran, and the processor time and memory it used. A process whose memory keeps growing is pointed out, with its rate and when it reaches its limit |
 | Requests | Every route with its calls, failures, median, 95th percentile and total time. A route's own page adds how its durations are spread and its latest, slowest and failed executions |
 | Jobs, Commands, Scheduled tasks | The same figures per job, per console command and per scheduled task. Ticks, background tasks and workflows get a page as soon as your application runs one |
 | Queries | Every statement your application runs, grouped by its text with the values taken out |
@@ -47,7 +52,7 @@ A dashboard with a page for each kind of work your application does, two pages t
 | Slow queries | The statements that are slow, that take a large share of all database time, or that one execution runs again and again (once per row of a list, usually). Each shows where it runs and whether an index serves it, and if none does, the index to add, as SQL and as a line for a migration |
 | Slow functions | Your own functions that are slow or that hold a thread up without letting other work run, and the handlers whose own code, outside the queries and calls they make, takes the time |
 | Errors | Reported errors grouped by type and place, with a state (open, resolved, ignored), how often and how recently each happened, and the executions it happened in. A resolved error that comes back opens again by itself |
-| Traces | Single executions, searched by anything they have: kind, status, duration, user, path, error, trace. Each opens as a waterfall of everything it did with its log lines on the same clock, as a graph of what called what, or as a sequence of its calls. A job is on the trace of the request, command or scheduled task that dispatched it |
+| Traces | Single executions, searched by anything they have: kind, status, duration, user, path, error, trace. Each opens as a waterfall of everything it did with its log lines on the same clock, as a graph of what called what, or as a sequence of its calls. A job is on the trace of the request, command or scheduled task that dispatched it, and so is the request another service answered: the whole trace is drawn with a lifeline for each service |
 | Logs | The lines your application logged, searched by level, text, module and their own fields, each linked to the execution it was written in |
 
 Every list has a search bar that reads the Kibana Query Language, so `status >= 500 and duration > 1s` or `level >= warn and fields.order: 349` is all it takes to find something. The bar suggests fields and values as you type, says what is wrong with a search it can't read, and remembers your recent ones. The values in a list add themselves to the search at a click, and **Export** saves what you found as a CSV file.
@@ -64,7 +69,8 @@ The dashboard follows new activity every few seconds while the window ends at no
 
 - Rust 1.99 or later
 - Laravel Rust 0.2
-- A database connection. Observe stores what it records in your application's default database, so your application needs one of Laravel's `database-sqlite`, `database-postgres` or `database-mysql` features
+- A database connection. Observe stores what it records in your application's default database, or in [a database of its own](#a-database-of-its-own), so your application needs one of Laravel's `database-sqlite`, `database-postgres` or `database-mysql` features
+- Processor time and memory of a process are read from `/proc`, so they are shown for processes that run on Linux
 
 Its tests run on SQLite, and the whole package has been run under real traffic on SQLite, PostgreSQL 16, MySQL 8.0 and MariaDB 10.11.
 
@@ -101,15 +107,18 @@ laravel migrate
 
 Restart your application and open `/observe`. In the `local` environment the dashboard is open to everyone. Everywhere else it is closed until you [say who may open it](#who-may-open-the-dashboard).
 
-The provider does five things:
+The provider does six things:
 
 - adds a logging layer that turns the spans Laravel already opens into what the dashboard shows
 - adds its migrations, for tables whose names all start with `observe_`
 - serves the dashboard and its JSON under `/observe`
 - writes what was recorded every few seconds, and once more as the process stops
+- sends the trace along with the requests your application makes with Laravel's HTTP client, and continues the trace of a request that arrives with one
 - clears out old data once an hour, and adds the `observe:prune` command to do it by hand
 
 Queue workers and the scheduler record their work the same way, as long as they run the same application. There is nothing extra to start.
+
+That is one application that records and shows its own data. For a system of several services, see [Several services, one dashboard](#several-services-one-dashboard).
 
 ## Configuration
 
@@ -117,11 +126,21 @@ Everything has a default. These are the variables you can set in `.env`:
 
 ```ini
 OBSERVE_ENABLED=true
+OBSERVE_MODE=standalone
 OBSERVE_PATH=/observe
 OBSERVE_TOKEN=
 OBSERVE_APPLICATION=
 OBSERVE_INSTANCE=
 OBSERVE_RELEASE=
+OBSERVE_DATABASE_URL=
+OBSERVE_DB_CONNECTION=
+OBSERVE_SERVICES=
+OBSERVE_PROPAGATE=true
+OBSERVE_CLUSTER=
+OBSERVE_NAMESPACE=
+OBSERVE_POD=
+OBSERVE_CONTAINER=
+OBSERVE_NODE=
 OBSERVE_SAMPLE_RATE=1
 OBSERVE_SLOW_MS=1000
 OBSERVE_SLOW_QUERY_MS=100
@@ -138,12 +157,18 @@ OBSERVE_IGNORE_COMMANDS=
 | Variable | What it does | Default |
 | --- | --- | --- |
 | `OBSERVE_ENABLED` | Whether anything is recorded and the dashboard is served | `true` |
+| `OBSERVE_MODE` | What this application does: `standalone` records and serves the dashboard, `record` only records, `dashboard` only serves. See [Several services, one dashboard](#several-services-one-dashboard) | `standalone` |
 | `OBSERVE_PATH` | Where the dashboard is served | `/observe` |
 | `OBSERVE_TOKEN` | A secret, at least 16 characters, that opens the dashboard outside the `local` environment | none |
-| `OBSERVE_APPLICATION` | The name this application's data is stored under, so that several applications can share one database | `APP_NAME` |
+| `OBSERVE_APPLICATION` | The name this application's data is stored under: the name of the service, when several share one database | `APP_NAME` |
 | `OBSERVE_INSTANCE` | The name of this process in the data | the host name and the process identifier |
 | `OBSERVE_RELEASE` | The version of your application that is running. It is stored with every execution and every error | none |
-| `OBSERVE_SAMPLE_RATE` | The share of ordinary executions that are kept one by one, from `0` to `1`. Failed and slow executions are always kept, and every execution is counted in the figures whatever this says | `1` |
+| `OBSERVE_DATABASE_URL` | A database for Observe alone, as a URL. Its tables are kept there and not in your application's database, and `observe:migrate` creates them | none |
+| `OBSERVE_DB_CONNECTION` | The name of a database connection your application defines, to keep Observe's tables on. Set this or `OBSERVE_DATABASE_URL`, not both | the default connection |
+| `OBSERVE_SERVICES` | The services the dashboard shows, by name and separated by commas. A trailing `*` matches every name that starts with the text before it, and `*` alone matches all | its own application, or every service for `OBSERVE_MODE=dashboard` |
+| `OBSERVE_PROPAGATE` | Whether a trace crosses to other services: `true` sends it along with outgoing requests and continues the one a request arrives with, `outgoing` only sends, `false` does neither | `true` |
+| `OBSERVE_CLUSTER`, `OBSERVE_NAMESPACE`, `OBSERVE_POD`, `OBSERVE_CONTAINER`, `OBSERVE_NODE` | Where this process runs. In Kubernetes the pod and the namespace are found without them | what `OTEL_RESOURCE_ATTRIBUTES` says, if it is set |
+| `OBSERVE_SAMPLE_RATE` | The share of ordinary executions that are kept one by one, from `0` to `1`. Failed and slow executions are always kept, and every execution is counted in the figures whatever this says. A trace is kept whole or not at all | `1` |
 | `OBSERVE_SLOW_MS` | Executions that take at least this long are always kept | `1000` |
 | `OBSERVE_SLOW_QUERY_MS` | A statement whose 95th percentile is at least this long is listed as slow on the Slow queries page | `100` |
 | `OBSERVE_SLOW_FUNCTION_MS` | A function of yours whose 95th percentile is at least this long, or a handler whose own code takes this long on average, is listed as slow on the Slow functions page | `100` |
@@ -155,7 +180,7 @@ OBSERVE_IGNORE_COMMANDS=
 | `OBSERVE_IGNORE_PATHS` | Requests whose path starts with one of these are not recorded. Separate them with commas. The dashboard's own path is always ignored | none |
 | `OBSERVE_IGNORE_COMMANDS` | Console commands that are not recorded, separated by commas. A trailing `*` matches every command that starts with the text before it. They are added to the defaults | `migrate*`, `db:*`, `observe:*`, `make:*`, `key:generate` |
 
-A setting that cannot work, such as a sample rate of `3` or a token of five characters, stops your application at boot with a message that names it.
+A setting that cannot work, such as a sample rate of `3`, a token of five characters or a mode that doesn't exist, stops your application at boot with a message that names it.
 
 ### Who may open the dashboard
 
@@ -239,6 +264,8 @@ An execution opens as a waterfall, and the tabs above it show the same execution
 
 A job runs later, often in another process, and still it stays on the trace of the request, command or scheduled task that dispatched it. Its waterfall names what started it, and the trace shows them together.
 
+Under the views, **On the same trace** draws the whole trace: every execution that was kept of it, from the first request to the last job, with a lifeline for each service it passed through. Each line leads to that execution's own page.
+
 ### Searching
 
 Every list has a search bar. It reads the Kibana Query Language:
@@ -249,6 +276,8 @@ Every list has a search bar. It reads the Kibana Query Language:
 | Traces | `kind: job and failed: true` | Job runs that failed |
 | Traces | `user: taylor@example.com and path: /checkout/*` | What one user did in the checkout |
 | Traces | `trace: 4bf92f3577b34da6a3ce929d0e0e4736` | A trace, whenever it ran |
+| Traces | `namespace: shop and not pod: checkout-7c9b4-*` | What ran in a namespace, outside some pods |
+| Logs | `cluster: eu-1 and level >= warn` | Warnings and errors from one cluster |
 | Logs | `level >= warn and target: app::jobs` | Warnings and errors from one module |
 | Logs | `fields.order: 349` | Every line about one order |
 | Requests | `name: /checkout/* and p95 > 200ms` | Slow routes of the checkout |
@@ -372,17 +401,15 @@ Observe keeps two kinds of data.
 
 **Figures** are counts and durations per operation and per minute. They are what the charts, the percentiles and the lists are made of, they count every execution, and they are small. Figures older than two days are folded into one row per hour, and they are kept for `OBSERVE_HISTORY_DAYS`.
 
-**Single executions** are the rows you open as a waterfall, with their spans and log lines. They are kept for `OBSERVE_KEEP_DAYS`. On a busy application you don't need all of them: `OBSERVE_SAMPLE_RATE=0.1` keeps one ordinary execution in ten, and still keeps every failed one and every one slower than `OBSERVE_SLOW_MS`.
+**Single executions** are the rows you open as a waterfall, with their spans and log lines. They are kept for `OBSERVE_KEEP_DAYS`. On a busy application you don't need all of them: `OBSERVE_SAMPLE_RATE=0.1` keeps one ordinary execution in ten, and still keeps every failed one and every one slower than `OBSERVE_SLOW_MS`. Which ones are kept is decided by the trace: a request, the jobs it dispatched and the requests it made to other services are kept together or not at all, and services with the same share keep the same traces.
+
+**What each process did and used** is one row per process and minute: how much it ran, the processor time it took and the most memory it held. It is kept for `OBSERVE_KEEP_DAYS`, and a process that has been silent for that long is forgotten.
 
 The server and the queue workers clear out old data once an hour. To do it by hand, or from the scheduler of an application that runs neither for long:
 
 ```shell
 laravel observe:prune
 ```
-
-### Several applications, one database
-
-Applications that share a database each see their own data, told apart by `OBSERVE_APPLICATION`, which defaults to `APP_NAME`. Give two deployments of one application the same name and they add up to one; give them different names and each gets its own dashboard.
 
 ### Releases
 
@@ -393,6 +420,139 @@ OBSERVE_RELEASE=1.4.2
 ```
 
 Every execution then says which release ran it, and every error says in which release it was first and last seen.
+
+## Several services, one dashboard
+
+A system of many services is watched from one place. Every process of every service records into one database, and one application serves the dashboard for all of them. It is the same crate everywhere, told what to do by `OBSERVE_MODE`:
+
+| Mode | Records | Serves the dashboard | For |
+| --- | --- | --- | --- |
+| `standalone` | yes | yes | One application on its own. The default |
+| `record` | yes | no | Every pod of every service of a system |
+| `dashboard` | no | yes | The one application people open to look at all of them |
+
+![The services of a system, and which calls which](https://raw.githubusercontent.com/laravel-rust/crates/main/crates/observe/art/services.png)
+
+### A database of its own
+
+Services that are watched together keep what they record in one database, apart from their own. Give every service and the dashboard the same address:
+
+```ini
+OBSERVE_DATABASE_URL=postgres://observe:secret@observe-db:5432/observe
+```
+
+Observe opens a connection named `observe` to it and keeps its tables there. Your application's own database is left alone: `laravel migrate` no longer creates Observe's tables. One command creates them, and brings them up to date after an upgrade. Run it once when you deploy, from any one of the applications:
+
+```shell
+laravel observe:migrate
+```
+
+In production it asks first, as `migrate` does; add `--force` to run it from a script. Until it has run, the services run as before, nothing is recorded, and the dashboard says which command is missing.
+
+The database is a PostgreSQL, MySQL, MariaDB or SQLite database like any other, and an application needs Laravel's driver for it: `database-postgres` for the address above, also when its own database is another kind. If your application already defines a second connection in its database configuration, name it with `OBSERVE_DB_CONNECTION` instead of giving an address.
+
+A single application can use this too, to keep Observe's tables and its writes away from its own database.
+
+### The services
+
+Each service records under its name, which is `OBSERVE_APPLICATION` and defaults to `APP_NAME`. Every pod of a service has the same name, and their figures add up to the service's.
+
+```ini
+# Every pod of the orders service
+APP_NAME=Orders
+OBSERVE_MODE=record
+OBSERVE_DATABASE_URL=postgres://observe:secret@observe-db:5432/observe
+```
+
+A service in `record` mode serves no dashboard: there is nothing under `/observe` to protect on it.
+
+### The dashboard
+
+One application serves the dashboard. It can be an application made for it, with nothing but the provider:
+
+```ini
+APP_NAME=Operations
+OBSERVE_MODE=dashboard
+OBSERVE_DATABASE_URL=postgres://observe:secret@observe-db:5432/observe
+OBSERVE_TOKEN=a-long-random-secret
+```
+
+It records nothing of its own. It shows every service that has recorded into the database, one at a time: the list at the top of the navigation chooses which, and the Services page lists them all with a map of who calls whom. To show only some, name them: `OBSERVE_SERVICES=Orders,Billing,Shop*`.
+
+[Who may open the dashboard](#who-may-open-the-dashboard) is decided by the application that serves it, for all the services it shows.
+
+An application that records can show other services beside its own data: leave it in `standalone` mode and name them in `OBSERVE_SERVICES`, its own name among them.
+
+### Pods, namespaces and clusters
+
+Every process says where it runs, and the Instances page lists a service's processes under their cluster and namespace. In Kubernetes the pod's name and its namespace are found without any setting. The rest is yours to say, for example with the Downward API:
+
+```yaml
+env:
+  - name: OBSERVE_CLUSTER
+    value: eu-1
+  - name: OBSERVE_CONTAINER
+    value: app
+  - name: OBSERVE_NODE
+    valueFrom:
+      fieldRef:
+        fieldPath: spec.nodeName
+```
+
+If the pod already sets OpenTelemetry's `OTEL_RESOURCE_ATTRIBUTES`, its `k8s.cluster.name`, `k8s.namespace.name`, `k8s.pod.name`, `k8s.container.name` and `k8s.node.name` are read from there. Outside Kubernetes, set what applies and leave the rest.
+
+All of them are fields of the search on the Traces and Logs pages: `pod`, `container`, `namespace`, `cluster`, `node`, and `role`, which is `server`, `worker` or `command`.
+
+![The processes of a service](https://raw.githubusercontent.com/laravel-rust/crates/main/crates/observe/art/instances.png)
+
+A process says that it is alive every half minute. One that has been silent for a minute and a half is shown as silent, with when it was last heard from. A queue worker and the scheduler are processes of the service like its servers.
+
+On Linux, each process also reads its processor time and its memory once per write, from `/proc`, and its limits from its control group, which is where a container's limits are. The page shows both against the limit.
+
+### Memory that keeps growing
+
+A process whose memory only grows runs out in the end, usually at night. Observe points such a process out on the Instances page, on the overview and beside the Instances link, with how fast it grows and when it reaches its limit:
+
+> billing-5b8d6-m3n7v has gained 96 MB in 44 minutes, 131 MB an hour, and has not given any of it back. At this rate it reaches its limit of 512 MB in about 2 hours.
+
+A process is pointed out when, in the window you are looking at, its memory climbs along a line to the window's end, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings. What a process takes when it starts is not counted as growth, and memory that climbs and is given back, as a cache that is cleared does, is not pointed out.
+
+It says that memory is being kept, not where. The usual places are a cache or a map with no limit, a list that is added to and never cleared, and tasks that are started and never end.
+
+### One trace across services
+
+A request one service makes to another with Laravel's HTTP client takes its trace along, in the `traceparent` and `tracestate` headers of the W3C's Trace Context. The other service continues that trace, and its request is shown under the request, job or command that made the call. Only two identifiers are sent, and nothing about your application.
+
+![A trace that passes through four services](https://raw.githubusercontent.com/laravel-rust/crates/main/crates/observe/art/trace-services.png)
+
+Nothing needs to be set for this, with two exceptions.
+
+If your application registers a `Client` of its own with `app.instance(..)`, or builds one where it needs it, add the hook to it:
+
+```rust
+use laravel::http::client::Client;
+
+let client = Client::new()
+    .user_agent("Acme/1.0")
+    .before_sending(laravel_observe::propagate);
+# let _ = client;
+```
+
+And a service that strangers can call should not continue the traces they send: whoever chooses a trace's identifier chooses whether it is among those kept. Give such a service `OBSERVE_PROPAGATE=outgoing`. It then starts a trace of its own for every request and still sends it on to the services behind it. `OBSERVE_PROPAGATE=false` sends and continues nothing.
+
+Because the headers are the standard's, a service traced by something else that speaks it, such as OpenTelemetry, is on the same trace: Observe continues the trace it sends, and passes on what its tracer wrote into `tracestate`.
+
+A few things to know:
+
+- A trace is kept whole when every service on it keeps the same share: set the same `OBSERVE_SAMPLE_RATE` everywhere. With different shares, a service that keeps less has gaps in the traces of a service that keeps more.
+- The map of who calls whom is drawn from the calls whose two ends were both kept, so with a share below `1` it counts fewer calls than were made.
+- Each service reads its own clock. Two executions that started a few milliseconds apart on two machines may be listed out of order.
+- A job that another service's worker runs stays on the trace of what dispatched it, as a job of the same service does.
+- With Laravel's own `opentelemetry` feature exporting traces, Laravel writes its own `traceparent` into outgoing requests, in place of Observe's. The service that is called then continues OpenTelemetry's trace, and the two services' executions are on two traces in Observe.
+
+### Who clears old data
+
+Each service that records clears its own data once an hour, by its own `OBSERVE_KEEP_DAYS` and `OBSERVE_HISTORY_DAYS`. The dashboard clears the data of services that have recorded nothing for two hours, by its own settings: a service that was renamed or taken away leaves nobody else to do it.
 
 ## What is recorded, and what is not
 
@@ -406,8 +566,9 @@ Observe records what Laravel's own spans carry, which was designed to be safe to
 - Log lines as your application wrote them, and the fields of the spans you open yourself
 - The values your application added to Laravel's context with `context::add`, which Laravel also writes to your log. Not the ones added with `add_hidden`
 - How long each span kept a thread busy, and its longest stretch on one
+- For each process: its host name and process identifier, where it runs as far as it is told, the processor time it used and the memory it held
 
-Observe adds one hidden value of its own to the context of each execution, `observe.trace`. Laravel sends it along with the jobs the execution dispatches, which is how a job joins the trace of what dispatched it. It holds two identifiers and nothing else, and it is not written to your log.
+Observe adds one hidden value of its own to the context of each execution, `observe.trace`. Laravel sends it along with the jobs the execution dispatches, which is how a job joins the trace of what dispatched it. It holds two identifiers and nothing else, and it is not written to your log. The same two identifiers are what the `traceparent` and `tracestate` headers of an outgoing request carry.
 
 **A request's path, a cache key, your context values, your own span fields and your own log messages are stored as written.** Don't put secrets in them.
 
@@ -421,6 +582,8 @@ Durations are counted into forty fixed ranges, from under 0.2 milliseconds to ov
 
 Index advice is worked out when you open a page, not while recording. The statement's text is read for the tables and the columns it filters, joins, sorts and groups on, and compared with the indexes your database reports for those tables. What the database reports is kept for a minute.
 
+A request that arrives with a `traceparent` header is put on that trace by a middleware that runs before everything else of the request. An outgoing request gets its headers from a hook on Laravel's HTTP client. Which traces are kept is read from the last seven bytes of a trace's identifier, which every tracer is asked to make random, so every service comes to the same answer without asking another.
+
 The dashboard is a page and a JSON API that your application serves. Its scripts, styles and fonts are embedded in the crate, so it needs no build step and loads nothing from other hosts.
 
 ## In production
@@ -429,9 +592,11 @@ The dashboard is a page and a JSON API that your application serves. Its scripts
 
 **Mind the volume.** Figures cost a few rows per operation per minute. Single executions cost a row each, plus their spans, so on a busy application set `OBSERVE_SAMPLE_RATE` below `1` and keep fewer days.
 
-**Mind the database.** Observe writes to your application's default connection. On PostgreSQL and MySQL that is one short burst of writes every few seconds per process. On SQLite, every writer takes turns: use WAL mode and a busy timeout in your `DATABASE_URL` (`?mode=rwc&journal_mode=wal&busy_timeout=5000`).
+**Mind the database.** Observe writes to your application's default connection, unless you give it [a database of its own](#a-database-of-its-own). On PostgreSQL and MySQL that is one short burst of writes every few seconds per process. On SQLite, every writer takes turns: use WAL mode and a busy timeout in your `DATABASE_URL` (`?mode=rwc&journal_mode=wal&busy_timeout=5000`).
 
 **A database that is away costs you charts, not requests.** Recording never touches the database on the request path. If a write fails, Observe says so in your log at most once every five minutes, keeps the last ten minutes of figures for the next attempt, and drops the rest.
+
+**Outgoing requests carry two headers.** Requests made with Laravel's HTTP client get `traceparent` and `tracestate`, also when they go to someone else's service. They hold two random identifiers. `OBSERVE_PROPAGATE=false` leaves them out.
 
 **Queue workers and the scheduler** record their work as long as they run with the provider registered. One-off commands write what they recorded as they finish, and give up after three seconds if the database doesn't answer.
 
@@ -440,6 +605,23 @@ The dashboard is a page and a JSON API that your application serves. Its scripts
 **The log level.** Laravel's database, cache and mail spans are `debug` spans. With Observe installed they are created whatever your `LOG_LEVEL` says, which costs a little on every query. Your log output doesn't change.
 
 ## Upgrading
+
+### From 0.3 to 0.4
+
+Version 0.4 adds two tables. Run your migrations after you upgrade, with `--force` in production:
+
+```shell
+laravel migrate --force
+```
+
+Until you do, your application runs as before, Observe records nothing, and the dashboard says that its tables need migrating. An application you leave as it is keeps working as it did: one application that records and shows its own data.
+
+Four things behave differently:
+
+- Requests made with Laravel's HTTP client now carry `traceparent` and `tracestate` headers, and a request that arrives with them continues that trace. Set `OBSERVE_PROPAGATE=false` to keep things as they were, or `outgoing` on a service that strangers can call. An application that registers its own `Client` adds [the hook](#one-trace-across-services) to it.
+- With `OBSERVE_SAMPLE_RATE` below `1`, which executions are kept is now decided by the trace, not by counting. The share is the same, a request and its jobs are kept together, and over a few executions the share is less even than it was.
+- In the search, `pod` is now the pod a process runs in. It used to be another name for `instance`, which still goes by `host` and `hostname`.
+- An execution's JSON has a `service`, and the dashboard's addresses carry `service=` when it shows more than its own application.
 
 ### From 0.2 to 0.3
 
@@ -496,6 +678,8 @@ Observe is not a port of one PHP package. It covers ground that Laravel for PHP 
 | The `viewTelescope` and `viewPulse` gates | `ObserveConfig::allow`, or `OBSERVE_TOKEN` |
 | Pulse's slow requests, slow queries, slow jobs and slow outgoing requests cards | The Slow queries and Slow functions pages, and each page's list sorted by 95th percentile or total time, with every operation counted, not only the slow ones |
 | Pulse's exceptions card | The Errors page |
+| Pulse's servers card | The Instances page: every process with its processor time and memory, against its container's limits |
+| Nightwatch's and Pulse's view of several applications | `OBSERVE_MODE`: every service records into one database, and one dashboard shows them all |
 | Pulse's `Pulse::record` for your own measurements | Not yet. See [What comes next](#what-comes-next) |
 | Nightwatch's timeline of a single request, job or command | The Traces page, and each execution's waterfall |
 | Nightwatch's exceptions and issue tracking | The Errors page, with the states open, resolved and ignored |
@@ -508,10 +692,10 @@ Request bodies, headers and session data, which Telescope can show, are not reco
 
 Observe records, shows, and points at what to fix; it does not yet act on its own. Planned, in this order:
 
-- Many services in one place: each pod of each microservice records to a shared store, one dashboard reads them all, and a trace follows a request from service to service. The same crate, set to record, to show, or to do both as it does today
-- A database of its own, and Elasticsearch or MongoDB as the store, with a page for searching what is in them
+- Elasticsearch and MongoDB as the store, beside the SQL databases, and a page for searching everything that is in it
+- Deep monitoring of each process: its threads, open files, database connections and running tasks, and how much memory each request, job and function takes, so that growing memory points at the code that keeps it
 - Query plans: `EXPLAIN` for a statement from its page, to confirm an index before you add it
-- A page per user, releases compared before and after, runtime figures per process, and counters and gauges of your own
+- A page per user, releases compared before and after, and counters and gauges of your own
 - Alerts, service level objectives, and rules about how production should behave
 - Page views, Web Vitals and JavaScript errors from the browser, tied to the server's traces
 - A server for coding agents to read all of it

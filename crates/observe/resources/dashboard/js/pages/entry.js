@@ -8,8 +8,10 @@ import { clockMillis, dayTime, duration, methodAndName, plural } from '../core/f
 import { waterfall } from '../charts/waterfall.js';
 import { graph } from '../charts/graph.js';
 import { sequence } from '../charts/sequence.js';
+import { traceFlow } from '../charts/flow.js';
 import { KINDS, KIND_NOUNS, badge, facts, notice, outcomeBadge, panel } from '../ui/parts.js';
 import { kqlTest, searchBar, tooLong } from '../ui/search.js';
+import { config } from '../core/state.js';
 import { entriesTable } from './operation.js';
 
 /** The ways to look at what an execution did. */
@@ -64,6 +66,27 @@ function also(field, value, title) {
   return h('a', { href: href('/traces', { q: kqlTest(field, value) }), title }, value);
 }
 
+/** Where the process that ran an execution runs: its pod, and what the pod is in. */
+function placeFacts(place) {
+  if (!place) return [];
+  const around = [
+    place.namespace ? ['namespace', place.namespace, 'Search the executions in this namespace'] : null,
+    place.cluster ? ['cluster', place.cluster, 'Search the executions in this cluster'] : null,
+    place.node ? ['node', place.node, 'Search the executions on this machine'] : null,
+  ].filter(Boolean);
+  if (!place.pod && !around.length) return [];
+  return [
+    [
+      'Ran in',
+      [
+        place.pod ? also('pod', place.pod, 'Search the executions in this pod') : null,
+        place.pod && place.container ? h('span.muted', ` (${place.container})`) : null,
+        around.map(([field, value, title], index) => [index || place.pod ? ', ' : null, h('span.muted', `${field} `), also(field, value, title)]),
+      ],
+    ],
+  ];
+}
+
 function logLine(log, startedAt) {
   const level = LEVEL_STATE[log.level] ? badge(LEVEL_STATE[log.level], log.level.toLowerCase()) : h('span.tag', log.level.toLowerCase());
   const fields = Object.entries(log.fields || {});
@@ -79,6 +102,7 @@ export function entry({ outlet, shell, params, query }) {
   shell.title([{ label: 'Traces', path: '/traces' }, { label: 'Loading' }]);
 
   let fall = null;
+  let flow = null;
   let drawn = null;
   let latest = null;
   const state = {
@@ -235,7 +259,9 @@ export function entry({ outlet, shell, params, query }) {
               data.path ? ['Path', h('span.mono', data.path)] : null,
               // What else this user did, what else ran there, what else that release ran: a search away.
               ['User', data.user ? also('user', data.user, 'Search the executions of this user') : 'Not signed in'],
+              config.others && data.service ? ['Service', data.service] : null,
               data.instance ? ['Instance', also('instance', data.instance, 'Search the executions on this instance')] : null,
+              ...placeFacts(data.place),
               data.release ? ['Release', also('release', data.release, 'Search the executions of this release')] : null,
               ...threadFacts(data),
               ['Trace', h('span', h('span.mono', also('trace', data.trace_id, 'Search every execution on this trace')), ' ', copyButton(data.trace_id, 'Copy'))],
@@ -264,8 +290,30 @@ export function entry({ outlet, shell, params, query }) {
         viewHost,
       );
 
-      const related = (data.related || []).length
-        ? h('section.panel', h('div.panel-head', h('div', h('h2', 'On the same trace'), h('p', 'What started this, and what this started.'))), h('div.panel-flush', entriesTable(data.related)))
+      // A trace that passed through other services says which service ran each part.
+      const elsewhere = (data.related || []).some((other) => other.service && other.service !== data.service);
+      if (flow) flow.destroy();
+      flow = (data.related || []).length ? traceFlow(data) : null;
+      const related = flow
+        ? h(
+            'section.panel',
+            h(
+              'div.panel-head',
+              h(
+                'div',
+                h('h2', 'On the same trace'),
+                h(
+                  'p',
+                  elsewhere
+                    ? `Every execution that was kept of this trace, across the ${flow.services} services it passed through. A whole line is a request, a dashed one work that waited in a queue.`
+                    : 'Every execution that was kept of this trace: what started this, and what this started.',
+                  data.related_cut ? ' The first 200 are shown.' : '',
+                  elsewhere ? ' Each service reads its own clock, so times a few milliseconds apart may be out of order.' : '',
+                ),
+              ),
+            ),
+            h('div.panel-flush', flow.node, entriesTable(data.related, undefined, { services: elsewhere })),
+          )
         : null;
 
       const logs = (data.logs || []).length
@@ -281,6 +329,7 @@ export function entry({ outlet, shell, params, query }) {
     destroy() {
       stop();
       if (fall) fall.destroy();
+      if (flow) flow.destroy();
     },
   };
 }

@@ -609,3 +609,117 @@ async fn a_search_finds_what_ran_in_a_pod_a_namespace_or_a_cluster() -> laravel:
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_dashboard_clears_out_what_a_service_that_is_gone_left_behind() -> laravel::Result<()> {
+    let _turn = TURN.lock().await;
+    let run = service("run").replace(' ', "-");
+    let (gone, alive) = (format!("{run} Gone"), format!("{run} Alive"));
+    let store = store_url();
+
+    migrate_store(&store).await;
+
+    for name in [&gone, &alive] {
+        let app = service_application(name, &store)
+            .with_env("OBSERVE_MODE", "record")
+            .create();
+        let _recording = laravel_observe::testing::record(&app).await?;
+
+        app.get("/ping").await.assert_ok();
+        app.get("/ping").await.assert_ok();
+        app.tick("observe:flush").await?;
+    }
+
+    let dashboard = service_application(&format!("{run} Dashboard"), &store)
+        .with_env("OBSERVE_MODE", "dashboard")
+        .with_env("OBSERVE_SERVICES", format!("{run}*"))
+        .create();
+    let kept = async |name: &str| {
+        let name = name.to_owned();
+
+        dashboard
+            .scope(async || {
+                let of = |table: &'static str| {
+                    let name = name.clone();
+
+                    async move {
+                        db::connection("observe")?
+                            .table(table)
+                            .filter(col("application").eq(name.as_str()))
+                            .count()
+                            .await
+                    }
+                };
+
+                laravel::Result::<(u64, u64, u64)>::Ok((
+                    of("observe_entries").await?,
+                    of("observe_logs").await?,
+                    of("observe_instances").await?,
+                ))
+            })
+            .await
+    };
+
+    // Ten days pass for what both recorded. One of the two was last heard from then, the
+    // other a moment ago.
+    let now = Timestamp::now();
+    let long_ago = Timestamp::from_second(now.as_second() - 10 * 86_400).expect("a moment");
+    dashboard
+        .scope(async || {
+            let store = db::connection("observe")?;
+            let both = || col("application").is_in([gone.as_str(), alive.as_str()]);
+
+            store
+                .table("observe_entries")
+                .filter(both())
+                .update(values! { started_at: long_ago })
+                .await?;
+            store
+                .table("observe_entry_details")
+                .filter(both())
+                .update(values! { started_at: long_ago })
+                .await?;
+            store
+                .table("observe_logs")
+                .filter(both())
+                .update(values! { logged_at: long_ago })
+                .await?;
+
+            for (name, seen) in [(&gone, long_ago), (&alive, now)] {
+                store
+                    .table("observe_instances")
+                    .filter(col("application").eq(name.as_str()))
+                    .update(values! { seen_at: seen })
+                    .await?;
+            }
+
+            laravel::Result::<()>::Ok(())
+        })
+        .await?;
+
+    assert_eq!(kept(&gone).await?, (2, 2, 1));
+    assert_eq!(kept(&alive).await?, (2, 2, 1));
+
+    let cleared = dashboard.command("observe:prune").await;
+    cleared.assert_successful();
+    cleared.assert_output_contains("Cleared 2 executions, 2 log lines");
+
+    assert_eq!(
+        kept(&gone).await?,
+        (0, 0, 0),
+        "nobody else clears for a service that records no more"
+    );
+    assert_eq!(
+        kept(&alive).await?,
+        (2, 2, 1),
+        "a service that records clears its own, by its own settings"
+    );
+
+    // The hourly tick does the same as the command.
+    dashboard.tick("observe:prune").await?;
+    assert_eq!(kept(&alive).await?, (2, 2, 1));
+
+    common::forget(&dashboard, &[gone.as_str(), alive.as_str()]).await?;
+
+    Ok(())
+}

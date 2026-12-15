@@ -80,11 +80,12 @@ export function overview({ outlet, shell }) {
     (signal) => get('/findings', {}, signal),
     (found) => {
       const line = (path, text, tally) => h('a', { href: href(path) }, h('span', text), h('span.num', tally ? badge('warning', count(tally)) : h('span.muted', '0')));
-      const quiet = !found.queries.flagged && !found.functions.flagged;
+      const growing = (found.memory || {}).flagged || 0;
+      const quiet = !found.queries.flagged && !found.functions.flagged && !growing;
       fill(
         findingsHost,
         quiet
-          ? h('div.panel-body', badge('good', 'Nothing stands out'), h('p.muted', { style: { 'margin-top': '0.375rem' } }, 'No statement is slow, heavy or repeated, and no function is slow or keeps a thread.'))
+          ? h('div.panel-body', badge('good', 'Nothing stands out'), h('p.muted', { style: { 'margin-top': '0.375rem' } }, 'No statement is slow, heavy or repeated, no function is slow or keeps a thread, and no process keeps taking more memory.'))
           : h(
               'div.findings',
               line('/slow-queries', 'Slow statements', found.queries.slow),
@@ -92,6 +93,7 @@ export function overview({ outlet, shell }) {
               line('/slow-queries', 'Statements run once per row', found.queries.repeated),
               line('/functions', 'Slow functions and handlers', found.functions.slow),
               line('/functions', 'Functions and handlers that block the runtime', found.functions.blocking),
+              line('/instances', 'Processes whose memory keeps growing', growing),
             ),
       );
     },

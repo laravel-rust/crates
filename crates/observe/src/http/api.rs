@@ -15,6 +15,7 @@ use crate::record::histogram::{BOUNDS, RANGES, range_of};
 use crate::record::ids::now_micros;
 use crate::record::model::{Breakdown, Kind, SpanRecord};
 use crate::store::Observe;
+use crate::store::instances;
 use crate::store::read::{
     self, EntryFilter, EntryRow, ErrorRow, LogFilter, OperationRow, Order, Scope, Series, Sums,
     Window,
@@ -157,6 +158,11 @@ pub(super) fn problem(status: u16, message: &str) -> Response {
     Response::new(Json(json!({ "message": message }))).with_status(status)
 }
 
+/// A problem the dashboard knows by name, to say more about it than its message does.
+fn named_problem(status: u16, message: &str, code: &str) -> Response {
+    Response::new(Json(json!({ "message": message, "code": code }))).with_status(status)
+}
+
 /// Stop a request that may not see the dashboard, or that comes before the tables exist.
 pub(super) async fn refuse(
     observe: &Observe,
@@ -200,16 +206,19 @@ pub(super) async fn admit(
 pub(super) async fn service_of(observe: &Observe, asked: Option<&str>) -> Result<String, Response> {
     match plain(asked) {
         Some(name) if observe.config.shows(&name) => Ok(name),
-        Some(_) => Err(problem(
+        Some(_) => Err(named_problem(
             404,
             "This dashboard doesn't show a service of that name.",
+            "unknown-service",
         )),
         None if observe.config.records() => Ok(observe.application().to_owned()),
         None => match read::services().await {
             Ok(services) => services
                 .into_iter()
                 .find(|name| observe.config.shows(name))
-                .ok_or_else(|| problem(404, "No service has recorded anything yet.")),
+                .ok_or_else(|| {
+                    named_problem(404, "No service has recorded anything yet.", "no-service")
+                }),
             Err(_) => Err(problem(503, "The list of services could not be read.")),
         },
     }
@@ -964,11 +973,27 @@ pub async fn entry(
         .map(entry_json)
         .collect();
 
+    // Where the process that ran it runs, when the process said.
+    let place = match &row.instance {
+        Some(instance) => instances::named(application, instance).await?.map(|at| {
+            json!({
+                "role": at.role,
+                "cluster": at.cluster,
+                "namespace": at.namespace,
+                "pod": at.pod,
+                "container": at.container,
+                "node": at.node,
+            })
+        }),
+        None => None,
+    };
+
     let mut body = entry_json(&row);
     merge(
         &mut body,
         json!({
             "instance": row.instance,
+            "place": place,
             "release": row.release,
             "typical": { "p50": usual.percentile(0.5), "p95": usual.percentile(0.95), "count": usual.count },
             "error": error,

@@ -3,7 +3,7 @@
 import { h, fill, copyButton } from '../core/dom.js';
 import { duration, percent } from '../core/format.js';
 import { niceTicks } from '../core/scale.js';
-import { KIND_COLORS, KIND_LABELS, badge, facts, sql } from '../ui/parts.js';
+import { KIND_COLORS, KIND_LABELS, answerLink, answeredBy, badge, facts, sql } from '../ui/parts.js';
 
 /** Order spans parent-first by start time and note how deep each one sits. */
 export function arrange(spans) {
@@ -61,6 +61,8 @@ export function waterfall(entry, { selected = null } = {}) {
   // A stretch on a thread this long, in microseconds, held up the runtime.
   const blocking = (entry.blocking_ms || 0) * 1000;
   const spans = arrange(entry.spans);
+  // The requests it made that another service answered, each with the span that made it.
+  const answered = answeredBy(entry, spans, (entry.related || []).filter((other) => other.parent === entry.id));
   const logsBySpan = new Map();
   for (const log of entry.logs || []) {
     if (!logsBySpan.has(log.span)) logsBySpan.set(log.span, []);
@@ -107,7 +109,16 @@ export function waterfall(entry, { selected = null } = {}) {
     const row = h(
       'button.wf-row',
       { type: 'button', 'aria-expanded': 'false' },
-      h('span.wf-name', { style: { 'padding-left': `${span.depth * 14}px` } }, h('i.wf-kind', { style: { background: color } }), h('span', { title: span.name }, span.name), span.failed ? badge('critical', 'Failed') : null, blocking && span.stall >= blocking ? badge('critical', 'Blocked') : null),
+      h(
+        'span.wf-name',
+        { style: { 'padding-left': `${span.depth * 14}px` } },
+        h('i.wf-kind', { style: { background: color } }),
+        h('span', { title: span.name }, span.name),
+        // A request another service answered says which one: its details lead there.
+        answered.has(span.id) && answered.get(span.id).service !== entry.service ? h('span.tag', { title: `Answered by ${answered.get(span.id).service}` }, answered.get(span.id).service) : null,
+        span.failed ? badge('critical', 'Failed') : null,
+        blocking && span.stall >= blocking ? badge('critical', 'Blocked') : null,
+      ),
       h(
         'span.wf-track',
         h('span.wf-bar', { dataset: { failed: String(Boolean(span.failed)) }, style: { ...place, background: color } }),
@@ -124,7 +135,7 @@ export function waterfall(entry, { selected = null } = {}) {
       }
       row.setAttribute('aria-expanded', String(expand));
       slot.hidden = !expand;
-      if (expand && !slot.firstChild) fill(slot, spanDetail(span, total, blocking));
+      if (expand && !slot.firstChild) fill(slot, spanDetail(span, total, blocking), answerLink(answered.get(span.id), entry.service));
       open = expand ? { row, slot, id: span.id } : null;
     };
     row.addEventListener('click', toggle);

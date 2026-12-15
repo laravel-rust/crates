@@ -2,6 +2,46 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.4.0
+
+Several services in one place: every pod of every service records into one database, one dashboard shows them all, and a trace follows a request from service to service.
+
+### Added
+
+- Three modes, set with `OBSERVE_MODE`. `standalone` records and serves the dashboard, as before, and is the default. `record` only records, for the pods of a service. `dashboard` only serves, for the one application people open to look at all of them.
+- A database of Observe's own: `OBSERVE_DATABASE_URL` names it, or `OBSERVE_DB_CONNECTION` a connection the application defines. Observe's tables are then kept there and not in the application's database, and the new `observe:migrate` command creates them and brings them up to date. A single application can use it too.
+- A dashboard shows every service that records into its database, one at a time, chosen from a list at the head of the navigation. `OBSERVE_SERVICES` limits which. An application that records can show other services beside its own data the same way.
+- The **Services** page: each service with its requests, server errors, response times, job runs, open errors and how many of its processes are up, and a map and a table of which service calls which.
+- The **Instances** page: every process of a service, under its cluster and namespace, with its pod, container, node, role (server, queue worker, command) and release, whether it is up or when it was last heard from, what it ran, and the processor time and memory it used against its container's limits. On Linux.
+- Memory that keeps growing is pointed out: a process whose memory climbs along a line to the end of the window, by a tenth and 8 MB at least, and gives none of it back. The page says how fast it grows and when it reaches its limit. What a process takes when it starts is not counted, and neither is memory that is given back. It is counted on the overview and beside the Instances link.
+- Where a process runs: `OBSERVE_CLUSTER`, `OBSERVE_NAMESPACE`, `OBSERVE_POD`, `OBSERVE_CONTAINER` and `OBSERVE_NODE`. In Kubernetes the pod and the namespace are found without them, and OpenTelemetry's `OTEL_RESOURCE_ATTRIBUTES` is read when it is set.
+- A trace across services. Requests made with Laravel's HTTP client carry `traceparent` and `tracestate` headers (W3C Trace Context), and a request that arrives with them continues that trace, under the request, job or command that made the call. `OBSERVE_PROPAGATE` is `true`, `outgoing` (send, and continue nothing: for a service strangers can call) or `false`. A service traced by something else that speaks the standard is on the same trace. `laravel_observe::propagate` is the hook for a `Client` an application registers or builds itself.
+- **On the same trace** now draws the whole trace: every execution that was kept of it, in every service the dashboard shows, with a lifeline for each service and a link to each execution. In the waterfall, the graph and the sequence of an execution, a request another service answered names that service and leads to what it did.
+- Search fields for where something ran, on executions and log lines: `pod`, `container`, `namespace` (or `ns`), `cluster`, `node` and `role`.
+- An execution says where it ran: its pod, container, namespace, cluster and node, each a link to the executions that ran there.
+- A dashboard that only serves clears out the old data of services that have recorded nothing for two hours, which nobody else would.
+- In the JSON API: `service` on every call, `GET /observe/api/services`, `GET /observe/api/instances`, an execution's `service`, `place` and `related_cut`, and `memory` among the findings.
+
+### Changed
+
+- With `OBSERVE_SAMPLE_RATE` below `1`, which ordinary executions are kept is decided by their trace, so a request, the jobs it dispatched and the requests it made to other services are kept together or not at all, and services with the same rate keep the same traces. It used to be every so-manyth execution of a process.
+- In the search, `pod` is the pod a process runs in. It used to be another name for `instance`, which still goes by `host` and `hostname`.
+- The dashboard's addresses carry `service=` when it shows more than the application itself.
+
+### Fixed
+
+- In the sequence view, the name of a call the application makes to its own code could run past the right edge of the drawing when the execution talked to nothing else.
+
+### Upgrading
+
+Two tables are new. Run your migrations after you upgrade, with `--force` in production:
+
+```shell
+laravel migrate --force
+```
+
+Requests made with Laravel's HTTP client now carry two headers with random identifiers. Set `OBSERVE_PROPAGATE=false` if they must not. An application that registers its own `Client` adds `.before_sending(laravel_observe::propagate)` to it to send them.
+
 ## 0.3.1
 
 Corrections from installing 0.3.0 in a new application by its README.

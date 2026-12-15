@@ -17,14 +17,17 @@ To install and configure the package, start with [its README](../README.md). Eve
 7. [Traces](traces.md): one execution as a waterfall, a graph or a sequence, and the jobs it dispatched
 8. [Logs](logs.md)
 9. [Searching](search.md): the search bar of every list, the Kibana Query Language, and what each list is searched by
-10. [Who may open the dashboard](access.md): the sign-in page and the closed page
-11. [When something looks wrong](troubleshooting.md)
+10. [Several services, one dashboard](services.md): choosing a service, the Services page and its map, the processes of a service, memory that keeps growing, and one trace across services
+11. [Who may open the dashboard](access.md): the sign-in page and the closed page
+12. [When something looks wrong](troubleshooting.md)
 
 ## Every screen at a glance
 
 | Screen | Address | Guide |
 | --- | --- | --- |
 | Overview | `/observe` | [Finding your way around](tour.md) |
+| Services | `/observe/services` | [Several services](services.md#the-services-page) |
+| Instances | `/observe/instances` | [Several services](services.md#the-instances-page) |
 | Requests, Jobs, Commands, Scheduled tasks | `/observe/requests`, `/jobs`, `/commands`, `/schedule` | [Activity](activity.md) |
 | One route, job, command or task | `/observe/requests/{id}` and so on | [Activity](activity.md#the-page-of-one-route) |
 | Queries, Outgoing requests, Cache, Redis, Mail, Views, Your spans | `/observe/queries`, `/outgoing`, `/cache`, `/redis`, `/mail`, `/views`, `/spans` | [Where the time goes](time-spent.md) |
@@ -37,7 +40,7 @@ To install and configure the package, start with [its README](../README.md). Eve
 | The search bar of every list | `?q=` on each of them | [Searching](search.md) |
 | Sign-in and closed pages | `/observe/login` | [Access](access.md) |
 
-The pictures in this guide come from a small shop built on Laravel Rust, with traffic sent to it for twenty minutes: product pages, a search, a cart, a checkout that sends an email from a job, a report on a table without the index it needs, and an invoice that renders a PDF on the request's thread.
+The pictures in this guide come from a small shop built on Laravel Rust, with traffic sent to it for twenty minutes: product pages, a search, a cart, a checkout that sends an email from a job, a report on a table without the index it needs, and an invoice that renders a PDF on the request's thread. The pictures of several services come from four copies of it that call each other.
 
 ## Author
 

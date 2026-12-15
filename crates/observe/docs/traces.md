@@ -16,7 +16,7 @@ Select an execution to open it.
 
 ![One execution](images/trace.png)
 
-At the top, what it was and how it went: the route, job or command, its outcome, its duration, when it ran, for whom, in which release and on which instance, and how long it kept a thread. The user, the instance, the release and the trace are links: each opens the Traces page searched for the executions that share it.
+At the top, what it was and how it went: the route, job or command, its outcome, its duration, when it ran, for whom, in which release, on which instance and in which pod, and how long it kept a thread. The user, the instance, the pod with its namespace and cluster, the release and the trace are links: each opens the Traces page searched for the executions that share it.
 
 Below, everything it did, in one of three views. The tabs at the top of the panel change the view, the arrow keys move between them, and the address remembers the one you chose. A span you selected stays selected when you change the view.
 
@@ -58,7 +58,11 @@ A job runs later, often in another process. It still joins the trace of the requ
 
 ![A job on the trace of the request that dispatched it](images/trace-job.png)
 
-The job's page names what started it and lists the other executions on its trace, with links both ways. A job that dispatches another job passes the trace on. To list a whole trace, search the Traces page for `trace:` and its identifier. To list what one execution dispatched, search for `parent:` and that execution's identifier.
+The job's page names what started it. Under the views, **On the same trace** draws the whole trace, from the request to the last job, and lists its executions, with links both ways. A job that dispatches another job passes the trace on. To list a whole trace, search the Traces page for `trace:` and its identifier. To list what one execution dispatched, search for `parent:` and that execution's identifier.
+
+## A request that asks another service
+
+A request made with Laravel's HTTP client takes its trace along, and a service that records with Observe too continues it. The drawing under the views then has a lifeline for each service, and the waterfall, the graph and the sequence name the service that answered each request. [One trace across services](services.md#one-trace-across-services) shows it.
 
 ## When something failed
 

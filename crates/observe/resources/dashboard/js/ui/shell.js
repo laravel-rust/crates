@@ -2,14 +2,21 @@
 
 import { h, s, fill, icon } from '../core/dom.js';
 import { get } from '../core/api.js';
-import { config, PRESETS, getRange, onRange, setLive, setPreset, toggleTheme } from '../core/state.js';
-import { href } from '../core/router.js';
+import { config, PRESETS, getRange, nameTab, onRange, onService, pinService, seen, serviceName, setLive, setPreset, setService, toggleTheme } from '../core/state.js';
+import { href, navigate } from '../core/router.js';
 import { dayTime } from '../core/format.js';
 import { tape } from './tape.js';
 
-// Sections marked `kind` are shown once the application has recorded that kind of work.
+// Sections marked `kind` are shown once the application has recorded that kind of work, and
+// those marked `others` when the dashboard shows more services than the application itself.
 const SECTIONS = [
-  { items: [{ path: '/', label: 'Overview' }] },
+  {
+    items: [
+      { path: '/', label: 'Overview' },
+      { path: '/services', label: 'Services', others: true },
+      { path: '/instances', label: 'Instances', finding: 'memory' },
+    ],
+  },
   {
     heading: 'Activity',
     items: [
@@ -72,7 +79,7 @@ export function shell(root) {
         section.items.map((item) => {
           // A finding carries how many things stand out in the window, once that is known.
           const tally = item.finding ? h('span.nav-count', { hidden: true }) : null;
-          const link = h('a.nav-link', { href: href(item.path), hidden: Boolean(item.kind) }, item.label, tally);
+          const link = h('a.nav-link', { href: href(item.path), hidden: Boolean(item.kind) || (Boolean(item.others) && !config.others) }, item.label, tally);
           links.push({ link, item, tally });
           return link;
         }),
@@ -98,13 +105,38 @@ export function shell(root) {
     ? h('form', { method: 'post', action: `${config.base}/logout` }, h('input', { type: 'hidden', name: '_token', value: config.csrf || '' }), h('button.btn.btn-quiet', { type: 'submit' }, 'Sign out'))
     : null;
 
+  // Which service the pages are about, when the dashboard shows more than one. Choosing
+  // another one keeps the section: its list, since what was open belongs to the service left.
+  const picker = h('select', { id: 'service-picker' });
+  const pickerField = h('label.field.service-picker', { hidden: true, for: 'service-picker' }, h('span.sr-only', 'Service'), picker);
+  picker.addEventListener('change', () => {
+    const [section, detail] = location.pathname.slice(config.base.length).split('/').filter(Boolean);
+    if (detail) navigate(href(`/${section}`, { service: picker.value }));
+    else setService(picker.value);
+  });
+
+  // Whose data is shown, and by whom when that is another application.
+  const about = h('div');
+  const paintAbout = () => {
+    nameTab();
+    const name = serviceName();
+    const own = config.mode !== 'dashboard' && name === config.app;
+    fill(
+      about,
+      h('div.rail-app', name),
+      own ? [config.env ? h('div', config.env) : null, config.release ? h('div', `Release ${config.release}`) : null] : h('div', `Shown by ${config.app}`),
+    );
+  };
+  paintAbout();
+
   const rail = h(
     'aside.rail',
     h('a.brand', { href: href('/'), 'aria-label': 'Observe overview' }, logo(), h('span.brand-name', 'Observe')),
+    pickerField,
     nav,
     h(
       'div.rail-foot',
-      h('div', h('div.rail-app', config.app), config.env ? h('div', config.env) : null, config.release ? h('div', `Release ${config.release}`) : null),
+      about,
       themeButton,
       signOut,
       config.version ? h('div', `laravel-observe ${config.version}`) : null,
@@ -127,9 +159,38 @@ export function shell(root) {
   } catch {
     // Nothing remembered, or storage is unavailable: the answer below decides.
   }
+  // The services there are to choose from, with the one in view chosen.
+  const offer = () => {
+    const names = [...seen.services];
+    const current = serviceName();
+    if (seen.app && !names.includes(seen.app)) names.unshift(seen.app);
+    // One service is nothing to choose from, unless it is not the one in view.
+    pickerField.hidden = names.length < 2 && !(names.length === 1 && names[0] !== current);
+    fill(picker, names.map((name) => h('option', { value: name, selected: name === current }, name)));
+    picker.value = names.includes(current) ? current : names[0] || '';
+  };
+
+  // A dashboard with no data of its own has nothing to ask for until a service has
+  // recorded: what is drawn around the pages waits for the first one, and so do the pages.
+  let answered;
+  let found;
+  const ready = new Promise((resolve) => {
+    answered = resolve;
+  });
+  const service = new Promise((resolve) => {
+    found = resolve;
+  });
+
   const reveal = async () => {
     try {
       const meta = await get('/meta');
+      seen.app = meta.app;
+      seen.services = meta.services || [];
+      // The service the server chose is the one in view from here on, by name.
+      if (config.mode === 'dashboard') pinService(seen.app);
+      if (seen.app) found();
+      offer();
+      paintAbout();
       show(meta.kinds);
       try {
         localStorage.setItem('observe-kinds', JSON.stringify(meta.kinds));
@@ -138,10 +199,23 @@ export function shell(root) {
       }
     } catch {
       // The pages say what is wrong; the navigation just stays as it is.
+    } finally {
+      answered();
     }
   };
   reveal();
   setInterval(reveal, 60_000);
+  // While it waits for its first service, a dashboard looks again every few seconds.
+  const looking = setInterval(() => {
+    if (seen.app || config.mode !== 'dashboard') clearInterval(looking);
+    else reveal();
+  }, 5_000);
+  // Another service has its own kinds of work, and its own name at the foot.
+  onService(() => {
+    offer();
+    paintAbout();
+    reveal();
+  });
 
   // How many statements and functions stand out in the window that is shown.
   const tallyUp = async () => {
@@ -160,9 +234,13 @@ export function shell(root) {
       // Without the tally the links still lead to the pages.
     }
   };
-  tallyUp();
-  setInterval(tallyUp, 60_000);
-  onRange(tallyUp);
+  const tallies = () => {
+    tallyUp();
+    setInterval(tallyUp, 60_000);
+    onRange(tallyUp);
+  };
+  if (config.mode === 'dashboard') service.then(tallies);
+  else tallies();
 
   const title = h('div.topbar-title');
   const presets = h('div.seg', { role: 'group', 'aria-label': 'Time window' });
@@ -180,7 +258,7 @@ export function shell(root) {
     fill(customNote, range.preset ? null : `${dayTime(range.from)} to ${dayTime(range.to)}`);
     // On paper the buttons are gone: the sheet says in words what it shows.
     const preset = PRESETS.find((item) => item.key === range.preset);
-    fill(printed, `${config.app}, ${preset ? `the ${preset.words}` : 'the window'} from ${dayTime(range.from)} to ${dayTime(range.to)}`);
+    fill(printed, `${serviceName()}, ${preset ? `the ${preset.words}` : 'the window'} from ${dayTime(range.from)} to ${dayTime(range.to)}`);
     const live = Boolean(range.live && range.preset);
     liveButton.setAttribute('aria-pressed', String(live));
     liveButton.title = live ? 'Updating every few seconds. Press to pause.' : 'Paused. Press to follow new activity.';
@@ -195,10 +273,15 @@ export function shell(root) {
   const main = h('div.main', h('header.topbar', title, h('div.topbar-tools', customNote, presets, liveButton)), printed, tapeHost, outlet);
 
   fill(root, h('div.app', rail, main));
-  tape(tapeHost);
+  if (config.mode === 'dashboard') service.then(() => tape(tapeHost));
+  else tape(tapeHost);
 
   return {
     outlet,
+    /** Settled once the server has said which services there are, or could not. */
+    ready,
+    /** Settled once there is a service to show. */
+    service,
     /** Mark the current section in the navigation. */
     navigated(path) {
       for (const { link, item } of links) {
@@ -211,7 +294,7 @@ export function shell(root) {
     /** Set the page heading. Earlier crumbs are links; the last one is the heading. */
     title(crumbs) {
       const last = crumbs[crumbs.length - 1];
-      document.title = `${last.label} - ${config.app} - Observe`;
+      nameTab(last.label);
       fill(
         title,
         h(

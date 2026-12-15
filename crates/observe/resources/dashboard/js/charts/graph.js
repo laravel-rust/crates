@@ -3,8 +3,7 @@
 
 import { h, s, fill } from '../core/dom.js';
 import { duration, methodAndName, percent, plural } from '../core/format.js';
-import { href } from '../core/router.js';
-import { KIND_COLORS, KIND_LABELS, KIND_NOUNS, badge, facts, outcomeBadge } from '../ui/parts.js';
+import { KIND_COLORS, KIND_LABELS, KIND_NOUNS, answeredBy, badge, entryHref, facts, outcomeBadge } from '../ui/parts.js';
 import { arrange, spanDetail } from './waterfall.js';
 
 const NODE_H = 48;
@@ -134,13 +133,25 @@ export function graph(entry, { selected = null } = {}) {
   const root = nodes[0];
   const depth = Math.max(...nodes.map((node) => node.column));
 
-  // Executions this one dispatched hang off its first box, below everything it did itself.
+  // A request another service answered stands to the right of the box of the span that
+  // made it: one box for what a box of one span led to. A box of several spans stands for
+  // several requests, and is left as it is.
+  const answered = answeredBy(entry, spans, dispatched);
   const others = [];
+  const beside = new Set();
+  for (const node of nodes) {
+    const answer = node.spans.length === 1 ? answered.get(node.spans[0].id) : null;
+    if (!answer || node.children.length) continue;
+    others.push({ other: answer, column: node.column + 1, row: node.row, from: node });
+    beside.add(answer.id);
+  }
+  // What else it handed on hangs off its first box, below everything it did itself.
+  const below = dispatched.filter((other) => !beside.has(other.id));
   if (dispatcher && root) others.push({ other: dispatcher, column: 0, row: root.row, from: null });
-  dispatched.forEach((other, index) => others.push({ other, column: (root ? root.column : 0) + 1, row: rows + index, from: root }));
+  below.forEach((other, index) => others.push({ other, column: (root ? root.column : 0) + 1, row: rows + index, from: root }));
 
-  const lastRow = Math.max(rows, rows + dispatched.length) - 1;
-  const lastColumn = Math.max(depth, dispatched.length ? (root ? root.column : 0) + 1 : 0);
+  const lastRow = Math.max(rows, rows + below.length) - 1;
+  const lastColumn = Math.max(depth, ...others.map((item) => item.column));
   const width = x(lastColumn) + NODE_W + PAD;
   const height = y(Math.max(0, lastRow)) + NODE_H + PAD;
 
@@ -195,17 +206,23 @@ export function graph(entry, { selected = null } = {}) {
   });
 
   for (const { other, column, row, from } of others) {
+    // A request is called, everything else is dispatched. What another service ran says so.
+    const called = (from ? other.kind : entry.kind) === 'request';
+    const away = other.service && entry.service && other.service !== entry.service;
+    const name = methodAndName(other.method, other.name)[1];
+    const did = from ? (called ? 'Called' : 'Dispatched') : called ? 'Called this' : 'Dispatched this';
+    const told = from ? (called ? 'called from here' : 'dispatched from here') : called ? 'that called this' : 'that dispatched this';
     canvas.appendChild(
       h(
         'a.graph-node.graph-other',
         {
-          href: href(`/traces/${other.id}`),
+          href: entryHref(other),
           // The box is too small to say all of it.
-          title: `${methodAndName(other.method, other.name)[1]}: ${(KIND_NOUNS[other.kind] || other.kind).toLowerCase()} ${from ? 'dispatched from here' : 'that dispatched this'}, took ${duration(other.duration)}`,
+          title: `${name}: ${(KIND_NOUNS[other.kind] || other.kind).toLowerCase()} ${away ? `of ${other.service} ` : ''}${told}, took ${duration(other.duration)}`,
           style: { left: `${x(column)}px`, top: `${y(row)}px`, width: `${NODE_W}px`, height: `${NODE_H}px`, '--kind': 'var(--ink-3)' },
         },
-        h('span.graph-name', methodAndName(other.method, other.name)[1]),
-        h('span.graph-meta', h('span', from ? 'Dispatched' : 'Dispatched this'), h('span.muted', duration(other.duration)), outcomeBadge(other)),
+        h('span.graph-name', away ? [h('b.graph-count', other.service), name] : name),
+        h('span.graph-meta', h('span', did), h('span.muted', duration(other.duration)), outcomeBadge(other)),
       ),
     );
   }

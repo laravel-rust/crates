@@ -996,10 +996,13 @@ pub async fn findings(
             .count()
     };
 
+    let growing = crate::store::instances::growing(service.as_str(), &window).await?;
+
     let mut body = window_json(&window);
     merge(
         &mut body,
         json!({
+            "memory": { "flagged": growing },
             "queries": {
                 "flagged": count(Statement::flagged),
                 "slow": count(|statement| statement.slow),

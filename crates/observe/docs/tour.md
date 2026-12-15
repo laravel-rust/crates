@@ -13,7 +13,7 @@ The overview is the first page and the one to come back to. From the top:
 - **Requests and response time** over the window, as charts.
 - **The slowest and the busiest routes.** Slowest by 95th percentile, busiest by calls. Each row opens the route's page.
 - **Where request time goes**: how the time of all requests splits between database statements, outgoing requests, cache, mail, your own spans and the handlers' own code.
-- **What stands out**: how many statements are slow, heavy or run once per row, and how many functions and handlers are slow or block the runtime. Each line leads to the [Slow queries](slow-queries.md) or the [Slow functions](slow-functions.md) page.
+- **What stands out**: how many statements are slow, heavy or run once per row, how many functions and handlers are slow or block the runtime, and how many processes keep taking more memory. Each line leads to the [Slow queries](slow-queries.md), the [Slow functions](slow-functions.md) or the [Instances](services.md#the-instances-page) page.
 - **Open errors**, the most recent first.
 
 ## The window, the tape and Live
@@ -32,12 +32,13 @@ Every list has a search bar that reads the Kibana Query Language: `status >= 500
 
 The sections down the left are grouped by what they are for:
 
+- **Overview** and **Instances**, the processes the application runs in, with a count beside it when the memory of one keeps growing. A dashboard that shows several services has **Services** between them, and a list above the navigation to choose the service in view. [Several services, one dashboard](services.md) is the page about those.
 - **Activity**: Requests, Jobs, Commands and Scheduled tasks. Ticks, Background tasks and Workflows appear once your application runs one.
 - **Where time goes**: Queries, Outgoing requests, Cache, Redis, Mail, Views and Your spans. Each appears once your application uses it.
 - **Findings**: Slow queries and Slow functions, each with the number of things it flags in the window.
 - **Investigate**: Errors, Traces and Logs.
 
-At the bottom: the application's name, its environment and release, the switch between the light and the dark theme, and **Sign out** when you signed in with a token.
+At the bottom: the application's name, its environment and release, the switch between the light and the dark theme, and **Sign out** when you signed in with a token. A dashboard that shows another service names that service there, and the application that shows it.
 
 ![The overview in the dark theme](images/overview-dark.png)
 

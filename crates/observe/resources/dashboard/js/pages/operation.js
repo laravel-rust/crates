@@ -7,7 +7,7 @@ import { count, dayTime, duration, methodAndName, percent } from '../core/format
 import { durationTicks } from '../core/scale.js';
 import { timeBars, timeLines } from '../charts/time.js';
 import { distribution, distributionTable, segments } from '../charts/shape.js';
-import { DARK_INK, KINDS, KIND_COLORS, KIND_LABELS, chartPanel, dataTable, durationValue, notice, outcomeBadge, panel, sql, stat } from '../ui/parts.js';
+import { DARK_INK, KINDS, KIND_COLORS, KIND_LABELS, chartPanel, dataTable, durationValue, entryHref, notice, outcomeBadge, panel, sql, stat } from '../ui/parts.js';
 import { adviceList, repeatedNote, runsIn, runsWhat } from '../ui/findings.js';
 import { kqlTest } from '../ui/search.js';
 import { DURATION_SERIES, REQUEST_SERIES, chartData } from './overview.js';
@@ -27,12 +27,17 @@ const ORDERS = [
 ];
 
 /** The table of single executions shared by this page and the trace search. */
-export function entriesTable(rows, empty) {
+/**
+ * A list of executions. `services` adds a column that says which service ran each: for
+ * the executions of one trace, which can pass through several.
+ */
+export function entriesTable(rows, empty, { services = false } = {}) {
   return dataTable({
     rows,
     empty,
     columns: [
-      { key: 'started', label: 'Started', cell: (row) => h('a', { href: href(`/traces/${row.id}`), style: { 'text-decoration': 'none', 'font-weight': '500' } }, dayTime(row.started_at, true)) },
+      { key: 'started', label: 'Started', cell: (row) => h('a', { href: entryHref(row), style: { 'text-decoration': 'none', 'font-weight': '500' } }, dayTime(row.started_at, true)) },
+      ...(services ? [{ key: 'service', label: 'Service', cell: (row) => row.service || h('span.muted', '–') }] : []),
       { key: 'name', label: 'What', cell: (row) => { const [method, name] = methodAndName(row.method, row.name); return method ? [h('span.method', method), row.path || name] : name; } },
       { key: 'outcome', label: 'Outcome', cell: (row) => outcomeBadge(row) },
       { key: 'duration', label: 'Took', num: true, cell: (row) => duration(row.duration) },

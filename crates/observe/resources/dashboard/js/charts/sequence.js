@@ -3,8 +3,7 @@
 
 import { h, s, fill } from '../core/dom.js';
 import { duration, methodAndName, percent, plural } from '../core/format.js';
-import { href } from '../core/router.js';
-import { KIND_COLORS, KIND_LABELS, facts } from '../ui/parts.js';
+import { KIND_COLORS, KIND_LABELS, answerLink, answeredBy, entryHref, facts } from '../ui/parts.js';
 import { arrange, spanDetail } from './waterfall.js';
 
 const GUTTER = 76;
@@ -18,9 +17,15 @@ const CALLERS = { request: 'Client', job: 'Queue', command: 'Console', schedule:
 
 const DATABASES = { sqlite: 'SQLite', postgresql: 'PostgreSQL', postgres: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB' };
 
-/** The lifeline a span's work happens on, when it is something other than the application's own code. */
-function partyOf(span) {
+/**
+ * The lifeline a span's work happens on, when it is something other than the application's
+ * own code. A request that another service answered is on that service's lifeline,
+ * whatever host it was sent to: `elsewhere` says which service that is, if any.
+ */
+function partyOf(span, elsewhere) {
   const attrs = span.attrs || {};
+  const service = elsewhere(span);
+  if (service) return { key: `service:${service}`, label: service, kind: 'outgoing' };
   switch (span.kind) {
     case 'query': {
       const system = String(attrs['db.system.name'] || '').toLowerCase();
@@ -55,12 +60,14 @@ function fit(text, width) {
  * The steps of an execution, in the order they started. Calls of the same thing that
  * follow each other without anything in between are one step that says how often it ran.
  */
-function steps(spans) {
+function steps(spans, answered, elsewhere) {
   const found = [];
   for (const span of spans.slice(1)) {
-    const party = partyOf(span);
+    const party = partyOf(span, elsewhere);
     const last = found[found.length - 1];
-    if (last && last.kind === span.kind && last.name === span.name && last.depth === span.depth && (last.party ? last.party.key : null) === (party ? party.key : null)) {
+    // A request another service answered stands on its own: it leads somewhere.
+    const alone = answered.has(span.id) || (last && last.spans.some((earlier) => answered.has(earlier.id)));
+    if (!alone && last && last.kind === span.kind && last.name === span.name && last.depth === span.depth && (last.party ? last.party.key : null) === (party ? party.key : null)) {
       last.spans.push(span);
       last.total += span.duration;
       last.failed += span.failed ? 1 : 0;
@@ -96,18 +103,41 @@ export function sequence(entry, { selected = null } = {}) {
   const spans = arrange(entry.spans);
   const related = entry.related || [];
   const dispatcher = entry.parent ? related.find((other) => other.id === entry.parent) : null;
-  const dispatched = related.filter((other) => other.parent === entry.id);
-  const list = steps(spans);
+  const started = related.filter((other) => other.parent === entry.id);
+  // The requests it made that another service answered, each with the span that made it.
+  const answered = answeredBy(entry, spans, started);
+  const answers = new Set([...answered.values()].map((other) => other.id));
+  // What it handed on that no span of its own stands for: jobs, and requests whose span
+  // was not found among those that were kept.
+  const dispatched = started.filter((other) => !answers.has(other.id));
+  // A trace that passed through other services names each of them, this one too.
+  const away = (other) => Boolean(other.service && entry.service && other.service !== entry.service);
+  const crosses = related.some(away);
+  // The service that answered a span's request, when it is another one than this.
+  const elsewhere = (span) => {
+    const answer = answered.get(span.id);
+    return answer && away(answer) ? answer.service : null;
+  };
+  const list = steps(spans, answered, elsewhere);
   const [method, name] = methodAndName(entry.method, entry.name);
+  // Where what was handed on goes: to the service that ran it, or to the queue.
+  const toOf = (other) => (other.kind === 'request' && away(other) ? `service:${other.service}` : 'queue');
 
   // The lifelines: who started it, the application, then everything it called, in the
   // order it first called them.
   const parties = [
-    { key: 'caller', label: dispatcher ? methodAndName(dispatcher.method, dispatcher.name)[1] : CALLERS[entry.kind] || 'Caller', kind: 'other' },
-    { key: 'app', label: 'Application', kind: entry.kind },
+    {
+      key: 'caller',
+      label: dispatcher ? (away(dispatcher) ? dispatcher.service : methodAndName(dispatcher.method, dispatcher.name)[1]) : CALLERS[entry.kind] || 'Caller',
+      kind: 'other',
+    },
+    { key: 'app', label: crosses && entry.service ? entry.service : 'Application', kind: entry.kind },
   ];
   for (const step of list) if (step.party && !parties.some((party) => party.key === step.party.key)) parties.push(step.party);
-  if (dispatched.length && !parties.some((party) => party.key === 'queue')) parties.push({ key: 'queue', label: 'Queue', kind: 'job' });
+  for (const other of dispatched) {
+    const key = toOf(other);
+    if (!parties.some((party) => party.key === key)) parties.push(key === 'queue' ? { key, label: 'Queue', kind: 'job' } : { key, label: other.service, kind: 'outgoing' });
+  }
   const column = (key) => parties.findIndex((party) => party.key === key);
 
   const host = h('div.seq-scroll', { tabindex: '0', role: 'group', 'aria-label': 'What the execution called, from top to bottom' });
@@ -119,9 +149,22 @@ export function sequence(entry, { selected = null } = {}) {
   // Every row of the diagram: the call that started the execution, each step, what it
   // dispatched, and its answer.
   const messages = [
-    { from: 'caller', to: 'app', label: entry.kind === 'request' ? `${method || ''} ${entry.path || name}`.trim() : name, at: 0, plain: true },
-    ...list.map((step) => ({ step, from: 'app', to: step.party ? step.party.key : 'app', label: step.name, at: step.start })),
-    ...dispatched.map((other) => ({ other, from: 'app', to: 'queue', label: `Dispatches ${methodAndName(other.method, other.name)[1]}`, at: null })),
+    // What started it has a page of its own when it was kept: the row leads there.
+    { other: dispatcher, from: 'caller', to: 'app', label: entry.kind === 'request' ? `${method || ''} ${entry.path || name}`.trim() : name, at: 0, plain: true },
+    ...list.map((step) => {
+      // A request another service answered is named by what it asked for, as that service
+      // names it. One the application answered itself keeps the name of its span.
+      const answer = step.spans.length === 1 ? answered.get(step.spans[0].id) : null;
+      const asked = answer && away(answer) ? `${answer.method || ''} ${answer.path || methodAndName(answer.method, answer.name)[1]}`.trim() : step.name;
+      return { step, answer, from: 'app', to: step.party ? step.party.key : 'app', label: asked, at: step.start };
+    }),
+    ...dispatched.map((other) => ({
+      other,
+      from: 'app',
+      to: toOf(other),
+      label: `${other.kind === 'request' ? 'Calls' : 'Dispatches'} ${methodAndName(other.method, other.name)[1]}${other.kind !== 'request' && away(other) ? `, run by ${other.service}` : ''}`,
+      at: null,
+    })),
     {
       from: 'app',
       to: 'caller',
@@ -199,7 +242,8 @@ export function sequence(entry, { selected = null } = {}) {
         const indent = step ? Math.min(3, Math.max(0, step.depth - 1)) * 10 : 0;
         group.appendChild(s('path', { class: 'seq-line', d: `M${cx} ${mid - 8} h${22 + indent} v14 h-${16 + indent}`, 'marker-end': 'url(#seq-arrow)', 'data-failed': String(failed), style: { '--kind': KIND_COLORS[step ? step.kind : 'other'] || KIND_COLORS.other } }));
         // Its name gives way to what it took, which is the shorter of the two.
-        const room = Math.max(each * (parties.length - from) - 44 - indent, 80);
+        // No further than the drawing goes: the lifeline may be the last one.
+        const room = Math.max(Math.min(each * (parties.length - from), width - cx) - 44 - indent, 80);
         const label = s('text', { class: 'seq-label', x: cx + 30 + indent, y: mid + 3 }, fit(said, room - took.length * 6.4 - 12));
         label.appendChild(s('title', said));
         if (took) label.appendChild(s('tspan', { class: 'seq-took', dx: 8, 'data-failed': String(failed) }, took));
@@ -231,7 +275,7 @@ export function sequence(entry, { selected = null } = {}) {
 
       if (message.other) {
         // What was dispatched has a trace page of its own.
-        const anchor = s('a', { href: href(`/traces/${message.other.id}`) });
+        const anchor = s('a', { href: entryHref(message.other) });
         anchor.appendChild(group);
         svg.appendChild(anchor);
       } else {
@@ -245,7 +289,7 @@ export function sequence(entry, { selected = null } = {}) {
           group.setAttribute('aria-expanded', String(expand));
           open = expand ? { group, step } : null;
           carried = null;
-          fill(detailHost, expand ? h('div.graph-detail', h('h3', said), many ? groupDetail(step, total) : spanDetail(step.spans[0], total, blocking)) : null);
+          fill(detailHost, expand ? h('div.graph-detail', h('h3', said), many ? groupDetail(step, total) : spanDetail(step.spans[0], total, blocking), answerLink(message.answer, entry.service)) : null);
         };
         group.addEventListener('click', toggle);
         group.addEventListener('keydown', (event) => {
@@ -291,7 +335,7 @@ export function sequence(entry, { selected = null } = {}) {
     if (step) {
       const many = step.spans.length > 1;
       open = { group: null, step };
-      fill(detailHost, h('div.graph-detail', h('h3', many ? `${step.spans.length}× ${step.name}` : step.name), many ? groupDetail(step, total) : spanDetail(step.spans[0], total, blocking)));
+      fill(detailHost, h('div.graph-detail', h('h3', many ? `${step.spans.length}× ${step.name}` : step.name), many ? groupDetail(step, total) : spanDetail(step.spans[0], total, blocking), many ? null : answerLink(answered.get(step.spans[0].id), entry.service)));
     }
   }
 

@@ -114,8 +114,14 @@ async fn flush_tick(observe: Inject<Observe>) -> laravel::Result<()> {
 async fn prune_tick(observe: Inject<Observe>) -> laravel::Result<()> {
     observe
         .stored(async {
-            if observe.has_tables().await && prune::lease(&observe).await? {
-                prune::prune(&observe).await?;
+            if !observe.has_tables().await {
+                return Ok(());
+            }
+
+            for service in prune::cleared(&observe).await? {
+                if prune::lease(&observe, &service).await? {
+                    prune::prune_service(&observe, &service).await?;
+                }
             }
 
             Ok(())
@@ -167,8 +173,14 @@ impl ServiceProvider for ObserveServiceProvider {
         app.instance(Observe::new(Arc::clone(&recorder), config));
 
         // An application that only serves the dashboard records nothing of its own: no
-        // layer listens, and there is nothing to write.
+        // layer listens, and there is nothing to write. It still clears out, once an hour,
+        // what services left behind that record no more.
         if !records {
+            app.ticks()
+                .every(1.hour(), prune_tick)
+                .name("observe:prune")
+                .jitter(5.minutes());
+
             return;
         }
 

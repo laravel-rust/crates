@@ -2,7 +2,7 @@
 // load its data again when the window changes.
 
 import { h, fill } from './dom.js';
-import { config, onRange, onRefresh, rangeQuery, syncFromUrl, writeUrl } from './state.js';
+import { adoptService, config, nameTab, onRange, onRefresh, rangeQuery, setService, syncFromUrl, writeUrl } from './state.js';
 
 const routes = [];
 let outlet = null;
@@ -106,6 +106,8 @@ export function navigate(target, { replace = false } = {}) {
   saveScroll();
   if (replace) history.replaceState(null, '', target);
   else history.pushState(null, '', target);
+  // A link to something another service ran says which service: that one comes into view.
+  adoptService();
   // A link may have been drawn before the window last changed: the window in view stays.
   writeUrl();
   render();
@@ -154,11 +156,33 @@ function untitled(word) {
   const heading = document.querySelector('.topbar h1');
   if (!heading || heading.textContent !== 'Loading') return;
   heading.textContent = word;
-  document.title = document.title.replace(/^Loading/, word);
+  nameTab(word);
 }
 
 function failure(error, retry) {
   const denied = error.status === 401 || error.status === 403;
+  const code = error.body && error.body.code;
+  if (code === 'no-service') {
+    // A dashboard that only serves has nothing of its own to show: it waits for a service.
+    untitled('Waiting');
+    return h(
+      'div.notice',
+      { role: 'status' },
+      h('h2', 'No service has recorded anything yet'),
+      h('p', 'This dashboard shows what other applications record. Start one with ', h('code', 'OBSERVE_MODE=record'), ' and the same database as this dashboard, and it appears here a few seconds after its first request.'),
+      h('button.btn', { type: 'button', onclick: retry }, 'Look again'),
+    );
+  }
+  if (code === 'unknown-service') {
+    untitled('Not shown');
+    return h(
+      'div.notice',
+      { role: 'alert' },
+      h('h2', 'This dashboard does not show that service'),
+      h('p', 'The address names a service this dashboard was not told to show, or one that has recorded nothing. The services it shows are in the list at the top of the navigation.'),
+      h('button.btn', { type: 'button', onclick: () => setService(null) }, 'Show a service it has'),
+    );
+  }
   if (error.status === 404) {
     // Trying again cannot bring back what is no longer kept.
     untitled('Not found');

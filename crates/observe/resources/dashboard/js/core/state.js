@@ -10,8 +10,12 @@ function readConfig() {
   }
 }
 
-/** Values the server wrote into the page: base path, application name, environment, version. */
-export const config = { base: '/observe', app: 'Application', env: '', version: '', ...readConfig() };
+/**
+ * Values the server wrote into the page: base path, application name, environment, version,
+ * whether the application records and serves (`standalone`) or only serves (`dashboard`),
+ * and whether the dashboard may show other services than the application itself.
+ */
+export const config = { base: '/observe', app: 'Application', env: '', version: '', mode: 'standalone', others: false, ...readConfig() };
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -32,6 +36,16 @@ const range = { preset: '1h', from: null, to: null, live: true };
 const rangeListeners = new Set();
 const refreshListeners = new Set();
 
+// The service the pages are about. A dashboard that shows several services shows one at a
+// time, and the address says which. Without one in the address it is the application's own
+// data, or for a dashboard that records nothing the first service there is: the server
+// says which that is, and `seen` remembers what it said.
+const scope = { service: null };
+const serviceListeners = new Set();
+
+/** What the server last said about the services: the one in view and all it shows. */
+export const seen = { app: null, services: [] };
+
 /** The longest window an address may ask for. The tape never offers more than a month. */
 const LONGEST = 366 * DAY;
 
@@ -41,6 +55,7 @@ const LONGEST = 366 * DAY;
  */
 function readUrl() {
   const query = new URLSearchParams(location.search);
+  scope.service = (query.get('service') || '').trim() || null;
   const from = Number(query.get('from') || NaN);
   const to = Number(query.get('to') || NaN);
   if (Number.isSafeInteger(from) && Number.isSafeInteger(to) && from > 0 && to > from && to - from <= LONGEST && to < 8.64e15) {
@@ -51,9 +66,10 @@ function readUrl() {
   Object.assign(range, { preset: PRESETS.some((p) => p.key === preset) ? preset : '1h', from: null, to: null, live: query.get('live') !== '0' });
 }
 
-/** The query string that carries the window from one view to the next. */
+/** The query string that carries the service and the window from one view to the next. */
 export function rangeQuery() {
   const query = new URLSearchParams();
+  if (scope.service) query.set('service', scope.service);
   if (range.preset) {
     query.set('range', range.preset);
     if (!range.live) query.set('live', '0');
@@ -64,10 +80,10 @@ export function rangeQuery() {
   return query.toString();
 }
 
-/** Put the window into the address, in place of whatever the address said about it. */
+/** Put the service and the window into the address, in place of whatever the address said about them. */
 export function writeUrl() {
   const query = new URLSearchParams(location.search);
-  for (const key of ['range', 'from', 'to', 'live']) query.delete(key);
+  for (const key of ['service', 'range', 'from', 'to', 'live']) query.delete(key);
   for (const [key, value] of new URLSearchParams(rangeQuery())) query.set(key, value);
   history.replaceState(history.state, '', `${location.pathname}?${query}${location.hash}`);
 }
@@ -83,17 +99,82 @@ function changed() {
  */
 export function syncFromUrl() {
   const before = JSON.stringify(range);
+  const service = scope.service;
   readUrl();
-  if (JSON.stringify(range) !== before) for (const listener of rangeListeners) listener(getRange());
+  if (scope.service !== service) for (const listener of serviceListeners) listener(scope.service);
+  if (JSON.stringify(range) !== before || scope.service !== service) for (const listener of rangeListeners) listener(getRange());
+}
+
+/** The service in the address, or null while the server decides which one is shown. */
+export function getService() {
+  return scope.service;
+}
+
+/** The name of the service in view, as far as it is known: for headings and sentences. */
+export function serviceName() {
+  return scope.service || seen.app || config.app;
+}
+
+// What the page in view is called, to name the browser's tab after it and the service.
+let pageLabel = null;
+
+/** Name the tab after the page and the service in view. Without a label, the page keeps its name. */
+export function nameTab(label) {
+  if (label !== undefined) pageLabel = label;
+  if (pageLabel !== null) document.title = `${pageLabel} - ${serviceName()} - Observe`;
+}
+
+/** Look at another service. Every view loads again, as it does for another window. */
+export function setService(name) {
+  const next = name || null;
+  if (next === scope.service) return;
+  scope.service = next;
+  for (const listener of serviceListeners) listener(next);
+  changed();
+}
+
+/**
+ * Take the service from the address a link led to: a link to an execution of another
+ * service says so itself. An address that names none keeps the service in view.
+ */
+export function adoptService() {
+  const named = (new URLSearchParams(location.search).get('service') || '').trim();
+  if (!named || named === scope.service) return;
+  scope.service = named;
+  for (const listener of serviceListeners) listener(named);
+  // What is drawn around the pages follows the window and the service alike.
+  for (const listener of rangeListeners) listener(getRange());
+}
+
+/**
+ * Say in the address which service is in view, when the server chose it: the first there
+ * is, for a dashboard with no data of its own. A new service with an earlier name then
+ * changes nothing for whoever is looking, or was sent the address.
+ */
+export function pinService(name) {
+  if (!name || scope.service) return;
+  scope.service = name;
+  writeUrl();
+}
+
+/** Called when another service comes into view. */
+export function onService(listener) {
+  serviceListeners.add(listener);
+  return () => serviceListeners.delete(listener);
 }
 
 export function getRange() {
   return { ...range };
 }
 
-/** Parameters to send with every API call so all views agree on the window. */
+/** Parameters to send with every API call so all views agree on the service and the window. */
 export function rangeParams() {
-  return range.preset ? { range: range.preset } : { from: range.from, to: range.to };
+  return { ...serviceParams(), ...(range.preset ? { range: range.preset } : { from: range.from, to: range.to }) };
+}
+
+/** The service alone, for a call that is about no window. */
+export function serviceParams() {
+  return scope.service ? { service: scope.service } : {};
 }
 
 /** The window in plain words for sentences: "the last hour", or two timestamps. */

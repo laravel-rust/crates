@@ -2,11 +2,19 @@
 
 [Back to the guide](README.md)
 
-**The dashboard says its tables are missing, or older than this version.** Run your migrations: `laravel migrate`, with `--force` in production. Until you do, your application runs as usual and Observe records nothing.
+**The dashboard says its tables are missing, or older than this version.** Run your migrations: `laravel migrate`, with `--force` in production. Until you do, your application runs as usual and Observe records nothing. With a database of Observe's own (`OBSERVE_DATABASE_URL` or `OBSERVE_DB_CONNECTION`), the command is `laravel observe:migrate`, and the dashboard names it.
 
 **The dashboard is empty.** What was recorded is written every few seconds (`OBSERVE_FLUSH_SECONDS`), so wait a moment. Check that `ObserveServiceProvider` is registered in the application that does the work: a queue worker or a scheduler that runs without it records nothing. Check `OBSERVE_ENABLED`, and that the paths and commands you expect aren't in `OBSERVE_IGNORE_PATHS` or `OBSERVE_IGNORE_COMMANDS`. Look at the window: a new application has nothing in the last 24 hours to compare with.
 
 **It answers 403 in production.** That is the dashboard being closed. Set `OBSERVE_TOKEN`, or give an `allow` rule. See [Who may open the dashboard](access.md).
+
+**A service is missing from the dashboard.** It appears once it has recorded something into the database the dashboard reads: check that both have the same `OBSERVE_DATABASE_URL`, that the service runs with `OBSERVE_MODE=record` or `standalone`, and that `OBSERVE_SERVICES` of the dashboard, if it is set, names it. Two services with the same `APP_NAME` are one service: give them different names, or set `OBSERVE_APPLICATION`.
+
+**A request to another service starts a new trace there.** The trace goes along with requests made through Laravel's HTTP client. An application that registers a `Client` of its own adds `.before_sending(laravel_observe::propagate)` to it. Check `OBSERVE_PROPAGATE` on both sides: `false` sends nothing, and `outgoing` or `false` continues nothing. A proxy between the two has to pass the `traceparent` and `tracestate` headers on.
+
+**Both ends of a call are recorded, and the trace shows only one.** Single executions are kept by trace, so the two services keep the same traces when they have the same `OBSERVE_SAMPLE_RATE`. A service that keeps a smaller share has gaps.
+
+**The Instances page shows no processor time or memory.** They are read from `/proc`, which is there on Linux. A process is pointed out for growing memory after half an hour of readings, in a window of an hour or more.
 
 **My spans don't show.** Add `tracing` to your application with `cargo add tracing`. Spans at `trace` level are not recorded, and a span with the same name in the same module is one function, however many places open it.
 

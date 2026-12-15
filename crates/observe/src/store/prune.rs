@@ -41,8 +41,8 @@ fn seconds(at: i64) -> Timestamp {
 
 /// Try to become the one process that clears out old data for a while. Several servers and
 /// workers share one database; folding the same hour twice would count it twice.
-pub(crate) async fn lease(observe: &Observe) -> laravel::Result<bool> {
-    let name = format!("prune:{}", observe.application());
+pub(crate) async fn lease(observe: &Observe, application: &str) -> laravel::Result<bool> {
+    let name = format!("prune:{application}");
     let name = name.chars().take(64).collect::<String>();
     let now = now_micros() / 1_000_000;
 
@@ -258,9 +258,64 @@ async fn forget_operations(application: &str, created_before: Timestamp) -> lara
     Ok(removed)
 }
 
-/// Clear out everything that is older than the settings say, and fold old minutes into hours.
+/// How long a service has to be silent before a dashboard clears its old data for it, in
+/// seconds. A service that records clears its own once an hour.
+const ABANDONED: i64 = 2 * 3_600;
+
+impl Pruned {
+    fn add(&mut self, more: Self) {
+        self.entries += more.entries;
+        self.logs += more.logs;
+        self.figures += more.figures;
+        self.hours_folded += more.hours_folded;
+        self.errors += more.errors;
+        self.operations += more.operations;
+    }
+}
+
+/// The services whose old data this application clears. One that records clears its own.
+/// A dashboard that records nothing clears for the services it shows that no process
+/// records for any more: a service that was renamed or taken away leaves nobody else to.
+pub(crate) async fn cleared(observe: &Observe) -> laravel::Result<Vec<String>> {
+    if observe.config.records() {
+        return Ok(vec![observe.application().to_owned()]);
+    }
+
+    let now = now_micros() / 1_000_000;
+    let mut names = Vec::new();
+
+    for name in read::services().await? {
+        if !observe.config.shows(&name) {
+            continue;
+        }
+
+        let heard: Option<Timestamp> = db::table("observe_instances")
+            .filter(col("application").eq(name.as_str()))
+            .max("seen_at")
+            .await?;
+
+        if heard.is_none_or(|at| at.as_second() < now - ABANDONED) {
+            names.push(name);
+        }
+    }
+
+    Ok(names)
+}
+
+/// Clear out what is too old of every service this application clears for.
 pub(crate) async fn prune(observe: &Observe) -> laravel::Result<Pruned> {
-    let application = observe.application();
+    let mut pruned = Pruned::default();
+
+    for service in cleared(observe).await? {
+        pruned.add(prune_service(observe, &service).await?);
+    }
+
+    Ok(pruned)
+}
+
+/// Clear out everything of a service that is older than the settings say, and fold its old
+/// minutes into hours.
+pub(crate) async fn prune_service(observe: &Observe, application: &str) -> laravel::Result<Pruned> {
     let now = now_micros() / 1_000_000;
     let kept = seconds(now - i64::from(observe.config.kept_days()) * 86_400);
     let history = now - i64::from(observe.config.history_kept_days()) * 86_400;

@@ -65,6 +65,9 @@ pub async fn observe_migrate(
 ///
 /// The server and the queue workers do this by themselves once an hour. Run the command
 /// when neither is running for long, or after lowering `OBSERVE_KEEP_DAYS`.
+///
+/// An application that records clears its own data. One that only serves the dashboard
+/// clears the data of the services it shows that no process records for any more.
 #[command("observe:prune")]
 pub async fn observe_prune(console: &mut Console) -> laravel::Result<()> {
     let observe = match laravel::resolve::<Observe>().await {
