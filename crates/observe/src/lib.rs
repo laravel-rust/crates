@@ -5,6 +5,7 @@ mod command;
 mod config;
 mod error;
 mod http;
+mod kql;
 mod provider;
 mod record;
 mod store;

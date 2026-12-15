@@ -124,8 +124,8 @@ impl Window {
         slots
     }
 
-    /// The chart slot a rollup row (by its second) falls in.
-    fn slot_of(&self, second: i64) -> usize {
+    /// The chart slot a second falls in: a rollup row's, or the one a log line was written in.
+    pub(crate) fn slot_of(&self, second: i64) -> usize {
         let first = self.from.div_euclid(self.slot * 1_000) * self.slot;
 
         usize::try_from((second - first).div_euclid(self.slot)).unwrap_or(0)
@@ -357,6 +357,42 @@ pub(crate) async fn series(scope: &Scope<'_>, window: &Window) -> laravel::Resul
 
         if let Some(slot) = series.slots.get_mut(window.slot_of(slice.bucket)) {
             slot.add(&slice.sums);
+        }
+    }
+
+    Ok(series)
+}
+
+/// The figures of some operations of one kind, slot by slot: what a list shows once a
+/// search has narrowed it down.
+pub(crate) async fn series_of(
+    scope: &Scope<'_>,
+    window: &Window,
+    operations: &[i64],
+) -> laravel::Result<Series> {
+    let mut selected = vec![db::Selection::from("bucket")];
+    selected.extend(summed());
+
+    let mut series = Series {
+        totals: Sums::default(),
+        slots: vec![Sums::default(); window.slots().len()],
+    };
+
+    for chunk in operations.chunks(200) {
+        let slices: Vec<Slice> = scope
+            .rows(window)
+            .filter(col("operation_id").is_in(chunk.to_vec()))
+            .select(selected.clone())
+            .group_by(["bucket"])
+            .get()
+            .await?;
+
+        for slice in slices {
+            series.totals.add(&slice.sums);
+
+            if let Some(slot) = series.slots.get_mut(window.slot_of(slice.bucket)) {
+                slot.add(&slice.sums);
+            }
         }
     }
 
@@ -701,23 +737,6 @@ pub(crate) async fn operation(application: &str, id: i64) -> laravel::Result<Opt
         .await
 }
 
-/// The operations of one kind whose name or detail contains some text.
-pub(crate) async fn search_operations(
-    application: &str,
-    kind: Kind,
-    text: &str,
-) -> laravel::Result<Vec<i64>> {
-    db::table("observe_operations")
-        .filter(
-            col("application").eq(application)
-                & col("kind").eq(kind.as_str())
-                & (col("name").contains(text) | col("detail").contains(text)),
-        )
-        .limit(2_000)
-        .pluck("id")
-        .await
-}
-
 /// An execution's row.
 #[derive(Debug, Clone, db::FromRow)]
 pub(crate) struct EntryRow {
@@ -783,24 +802,23 @@ pub(crate) struct EntryFilter {
     pub(crate) error: Option<i64>,
     pub(crate) trace: Option<String>,
     pub(crate) user: Option<String>,
-    pub(crate) search: Option<String>,
     pub(crate) failed: bool,
     /// At least this long, in microseconds.
     pub(crate) longer_than: Option<i64>,
+    /// What a search asks of them.
+    pub(crate) matching: Option<db::Condition>,
 }
 
 fn moment(milliseconds: i64) -> Timestamp {
     Timestamp::from_millisecond(milliseconds).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
-/// Single executions that match, in a window.
-pub(crate) async fn entries(
+/// The condition a list of executions puts on the table.
+fn entries_wanted(
     application: &str,
     window: Option<&Window>,
     filter: &EntryFilter,
-    order: Order,
-    limit: u64,
-) -> laravel::Result<Vec<EntryRow>> {
+) -> db::Condition {
     let mut wanted = col("application").eq(application);
 
     if let Some(window) = window {
@@ -829,12 +847,6 @@ pub(crate) async fn entries(
         wanted &= col("user_key").eq(user.as_str());
     }
 
-    if let Some(search) = &filter.search {
-        wanted &= col("name").contains(search.as_str())
-            | col("path").contains(search.as_str())
-            | col("error").contains(search.as_str());
-    }
-
     if filter.failed {
         wanted &= col("failed").eq(true);
     }
@@ -843,11 +855,29 @@ pub(crate) async fn entries(
         wanted &= col("duration").ge(duration);
     }
 
+    if let Some(matching) = &filter.matching {
+        wanted &= matching.clone();
+    }
+
+    wanted
+}
+
+/// Single executions that match, in a window: `limit` of them, after the first `offset`.
+pub(crate) async fn entries(
+    application: &str,
+    window: Option<&Window>,
+    filter: &EntryFilter,
+    order: Order,
+    limit: u64,
+    offset: u64,
+) -> laravel::Result<Vec<EntryRow>> {
     let query = db::table("observe_entries")
         .select(ENTRY_COLUMNS)
-        .filter(wanted)
-        .limit(limit);
+        .filter(entries_wanted(application, window, filter))
+        .limit(limit)
+        .offset(offset);
 
+    // Always down to the row, so that a later page starts where the one before it ended.
     match order {
         Order::Latest => {
             query
@@ -856,8 +886,26 @@ pub(crate) async fn entries(
                 .get()
                 .await
         }
-        Order::Slowest => query.order_by(col("duration").desc()).get().await,
+        Order::Slowest => {
+            query
+                .order_by(col("duration").desc())
+                .order_by(col("id").desc())
+                .get()
+                .await
+        }
     }
+}
+
+/// How many single executions match, in a window.
+pub(crate) async fn count_entries(
+    application: &str,
+    window: Option<&Window>,
+    filter: &EntryFilter,
+) -> laravel::Result<u64> {
+    db::table("observe_entries")
+        .filter(entries_wanted(application, window, filter))
+        .count()
+        .await
 }
 
 /// The longest execution that was kept, among those that match.
@@ -946,19 +994,12 @@ const ERROR_COLUMNS: [&str; 12] = [
 pub(crate) async fn errors(
     application: &str,
     state: Option<&str>,
-    search: Option<&str>,
     limit: u64,
 ) -> laravel::Result<Vec<ErrorRow>> {
     let mut wanted = col("application").eq(application);
 
     if let Some(state) = state {
         wanted &= col("state").eq(state);
-    }
-
-    if let Some(search) = search {
-        wanted &= col("type_name").contains(search)
-            | col("message").contains(search)
-            | col("location").contains(search);
     }
 
     db::table("observe_errors")
@@ -1051,19 +1092,15 @@ pub(crate) struct LogRow {
 pub(crate) struct LogFilter {
     /// This level and more severe ones: 1 is an error, 5 a trace line.
     pub(crate) level: Option<i64>,
-    pub(crate) search: Option<String>,
     pub(crate) entry: Option<String>,
     /// Only lines older than the line with this identifier.
     pub(crate) before: Option<i64>,
+    /// What a search asks of them.
+    pub(crate) matching: Option<db::Condition>,
 }
 
-/// Log lines that match, newest first.
-pub(crate) async fn logs(
-    application: &str,
-    window: Option<&Window>,
-    filter: &LogFilter,
-    limit: u64,
-) -> laravel::Result<Vec<LogRow>> {
+/// The condition a list of log lines puts on the table.
+fn logs_wanted(application: &str, window: Option<&Window>, filter: &LogFilter) -> db::Condition {
     let mut wanted = col("application").eq(application);
 
     if let Some(window) = window {
@@ -1076,12 +1113,6 @@ pub(crate) async fn logs(
         wanted &= col("level").le(level);
     }
 
-    if let Some(search) = &filter.search {
-        wanted &= col("message").contains(search.as_str())
-            | col("target").contains(search.as_str())
-            | col("fields").contains(search.as_str());
-    }
-
     if let Some(entry) = &filter.entry {
         wanted &= col("entry_uid").eq(entry.as_str());
     }
@@ -1090,6 +1121,20 @@ pub(crate) async fn logs(
         wanted &= col("id").lt(before);
     }
 
+    if let Some(matching) = &filter.matching {
+        wanted &= matching.clone();
+    }
+
+    wanted
+}
+
+/// Log lines that match, newest first.
+pub(crate) async fn logs(
+    application: &str,
+    window: Option<&Window>,
+    filter: &LogFilter,
+    limit: u64,
+) -> laravel::Result<Vec<LogRow>> {
     db::table("observe_logs")
         .select([
             "id",
@@ -1101,10 +1146,39 @@ pub(crate) async fn logs(
             "fields",
             "logged_at",
         ])
-        .filter(wanted)
+        .filter(logs_wanted(application, window, filter))
         .order_by(col("id").desc())
         .limit(limit)
         .get()
+        .await
+}
+
+/// The level and the moment of the log lines that match, newest first: what a chart of
+/// them needs, and nothing else.
+pub(crate) async fn log_marks(
+    application: &str,
+    window: &Window,
+    filter: &LogFilter,
+    limit: u64,
+) -> laravel::Result<Vec<(i64, Timestamp)>> {
+    db::table("observe_logs")
+        .select((col("level"), col("logged_at")))
+        .filter(logs_wanted(application, Some(window), filter))
+        .order_by(col("id").desc())
+        .limit(limit)
+        .get()
+        .await
+}
+
+/// How many log lines match, in a window.
+pub(crate) async fn count_logs(
+    application: &str,
+    window: &Window,
+    filter: &LogFilter,
+) -> laravel::Result<u64> {
+    db::table("observe_logs")
+        .filter(logs_wanted(application, Some(window), filter))
+        .count()
         .await
 }
 

@@ -8,6 +8,9 @@ use laravel::routing::Params;
 use serde_json::{Map, Value, json};
 
 use super::gate;
+use super::search::{ErrorRecord, LogRecord, OperationRecord, refused};
+use crate::kql::schema::{ERRORS, EXECUTIONS, LOGS, OPERATIONS};
+use crate::kql::{self, Dialect, KqlError, Plan, Schema};
 use crate::record::histogram::{BOUNDS, RANGES, range_of};
 use crate::record::ids::now_micros;
 use crate::record::model::{Breakdown, Kind, SpanRecord};
@@ -20,6 +23,23 @@ use crate::store::read::{
 /// How many operations a page of the list shows.
 const PER_PAGE: usize = 50;
 
+/// How many executions a list shows at a time, and how far down a list goes.
+const ENTRIES_SHOWN: u64 = 50;
+const ENTRIES_REACH: u64 = 5_000;
+
+/// How many log lines a list shows at a time.
+const LINES_SHOWN: usize = 200;
+
+/// How many lines a search of the logs looks through for a chart: the lines the database
+/// found for it, and the lines that have to be matched one by one.
+const LINES_CHARTED: u64 = 20_000;
+const LINES_MATCHED: u64 = 4_000;
+const LINES_PAGE: u64 = 500;
+
+/// How many error groups a search looks through.
+const ERRORS_SEARCHED: u64 = 1_000;
+const ERRORS_SHOWN: usize = 200;
+
 /// How many characters of a filter are used. Nothing that is looked for is longer, and a
 /// search term is matched against every row of the window.
 const SEARCH_LIMIT: usize = 200;
@@ -30,6 +50,14 @@ pub struct View {
     range: Option<String>,
     from: Option<i64>,
     to: Option<i64>,
+    /// A search, in Kibana Query Language.
+    q: Option<String>,
+    /// The reader's time zone, in minutes east of UTC, for dates a search writes without one.
+    tz: Option<i32>,
+    /// How many rows of a list to pass over, for the rows after the first ones.
+    offset: Option<u64>,
+    /// Whether to count every row a list could show.
+    total: Option<bool>,
     kind: Option<String>,
     sort: Option<String>,
     dir: Option<String>,
@@ -60,6 +88,22 @@ impl View {
     fn search(&self) -> Option<String> {
         plain(self.search.as_deref())
     }
+
+    /// What the view searches a list for: its query, checked against the list's fields.
+    /// A link from before the lists took queries carries plain text instead, which is
+    /// looked for as it is.
+    pub(super) fn plan(&self, schema: &'static Schema) -> Result<Option<Plan>, KqlError> {
+        // No zone is further from UTC than fourteen hours.
+        let context = kql::Context {
+            now: now(),
+            offset_minutes: self.tz.unwrap_or(0).clamp(-14 * 60, 14 * 60),
+        };
+
+        match kql::compile(self.q.as_deref(), schema, context)? {
+            Some(plan) => Ok(Some(plan)),
+            None => Ok(self.search().map(|text| Plan::phrase(&text, schema))),
+        }
+    }
 }
 
 /// A filter as it may go to the database: without the NUL characters PostgreSQL refuses,
@@ -89,7 +133,7 @@ fn found<T: Default>(result: laravel::Result<T>, filtered: bool) -> laravel::Res
 
 /// Whether text has the shape of an execution's identifier. One that hasn't names nothing,
 /// and need not be looked for.
-fn is_uid(text: &str) -> bool {
+pub(super) fn is_uid(text: &str) -> bool {
     text.len() == 26 && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
@@ -97,7 +141,7 @@ pub(super) fn answer(value: Value) -> Response {
     Response::new(Json(value))
 }
 
-fn problem(status: u16, message: &str) -> Response {
+pub(super) fn problem(status: u16, message: &str) -> Response {
     Response::new(Json(json!({ "message": message }))).with_status(status)
 }
 
@@ -386,7 +430,7 @@ pub async fn overview(
             .collect()
     };
 
-    let latest: Vec<Value> = read::errors(application, Some("open"), None, 5)
+    let latest: Vec<Value> = read::errors(application, Some("open"), 5)
         .await?
         .iter()
         .map(|error| {
@@ -476,27 +520,40 @@ pub async fn operations(
         kind,
         operation: None,
     };
-    let summary = read::series(&scope, &window).await?;
+    let plan = match view.plan(&OPERATIONS) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(refused(&error)),
+    };
+    let mut summary = read::series(&scope, &window).await?;
     let mut rows = read::by_operation(&scope, &window).await?;
+    let mut names = std::collections::HashMap::new();
 
-    if let Some(text) = view.search() {
-        let matching: std::collections::HashSet<i64> = found(
-            read::search_operations(application, kind, &text).await,
-            true,
-        )?
-        .into_iter()
-        .collect();
-        rows.retain(|(id, _, _)| matching.contains(id));
+    // A search reads every operation's name, and the figures above the list become those
+    // of the operations it finds.
+    if let Some(plan) = &plan {
+        let all: Vec<i64> = rows.iter().map(|(id, _, _)| *id).collect();
+        names = found(read::operations_by_id(application, &all).await, true)?;
+        rows.retain(|(id, sums, last)| {
+            names.get(id).is_some_and(|row| {
+                plan.matches(&OperationRecord {
+                    row,
+                    sums,
+                    last: *last,
+                })
+            })
+        });
+
+        let matching: Vec<i64> = rows.iter().map(|(id, _, _)| *id).collect();
+        summary = read::series_of(&scope, &window, &matching).await?;
     }
 
     // Sorting by name needs every name; the other orders only need the page's.
     let sort = view.sort.as_deref().unwrap_or("total");
-    let all: Vec<i64> = rows.iter().map(|(id, _, _)| *id).collect();
-    let mut names = if sort == "name" {
-        read::operations(application, &all).await?
-    } else {
-        std::collections::HashMap::new()
-    };
+
+    if sort == "name" && plan.is_none() {
+        let all: Vec<i64> = rows.iter().map(|(id, _, _)| *id).collect();
+        names = read::operations_by_id(application, &all).await?;
+    }
 
     rows.sort_by(|left, right| {
         let ordering = compare(sort, left, right, &names).then(left.0.cmp(&right.0));
@@ -517,7 +574,7 @@ pub async fn operations(
         .collect();
     let ids: Vec<i64> = shown.iter().map(|(id, _, _)| *id).collect();
 
-    if sort != "name" {
+    if sort != "name" && plan.is_none() {
         names = read::operations(application, &ids).await?;
     }
 
@@ -543,6 +600,7 @@ pub async fn operations(
             "total": total,
             "page": page,
             "per": PER_PAGE,
+            "searched": plan.is_some(),
             "rows": listed,
         }),
     );
@@ -639,6 +697,10 @@ pub async fn entries(
         return Ok(stopped);
     }
 
+    let plan = match view.plan(&EXECUTIONS) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(refused(&error)),
+    };
     let order = view.order.as_deref().unwrap_or("latest");
     let filter = EntryFilter {
         kind: view.kind.as_deref().and_then(Kind::parse),
@@ -646,9 +708,12 @@ pub async fn entries(
         error: view.error,
         trace: plain(view.trace.as_deref()),
         user: plain(view.user.as_deref()),
-        search: view.search(),
         failed: order == "failed" || view.failed == Some(true),
         longer_than: view.min.filter(|minimum| *minimum > 0),
+        // Every field of an execution is a column, so the database answers the search whole.
+        matching: plan
+            .as_ref()
+            .map(|plan| plan.to_sql(Dialect::current()).condition),
     };
     // A trace is looked up wherever it is, not only inside the window.
     let window = filter.trace.is_none().then(|| view.window());
@@ -657,15 +722,65 @@ pub async fn entries(
     } else {
         Order::Latest
     };
-    let filtered = filter.search.is_some() || filter.user.is_some() || filter.trace.is_some();
-    let rows = found(
-        read::entries(observe.application(), window.as_ref(), &filter, order, 50).await,
+    let filtered = plan.is_some() || filter.user.is_some() || filter.trace.is_some();
+    let application = observe.application();
+    let offset = view.offset.unwrap_or(0).min(ENTRIES_REACH);
+    // One row more than is shown says whether there are more.
+    let mut rows = found(
+        read::entries(
+            application,
+            window.as_ref(),
+            &filter,
+            order,
+            ENTRIES_SHOWN + 1,
+            offset,
+        )
+        .await,
         filtered,
     )?;
+    let shown = usize::try_from(ENTRIES_SHOWN).unwrap_or(usize::MAX);
+    let more = rows.len() > shown && offset < ENTRIES_REACH;
+    rows.truncate(shown);
 
-    Ok(answer(
-        json!({ "rows": rows.iter().map(entry_json).collect::<Vec<_>>() }),
-    ))
+    let total = if view.total == Some(true) {
+        Some(found(
+            read::count_entries(application, window.as_ref(), &filter).await,
+            filtered,
+        )?)
+    } else {
+        None
+    };
+
+    Ok(answer(json!({
+        "rows": rows.iter().map(entry_json).collect::<Vec<_>>(),
+        "more": more,
+        "total": total,
+    })))
+}
+
+/// An execution's spans with the execution itself at their head, so that they are one tree.
+/// `own_stall` says whether the execution's longest stretch on a thread was its own: it is
+/// only known to be when no span under it had a longer one.
+pub(super) fn spans_of(row: &EntryRow, spans: Vec<SpanRecord>, own_stall: bool) -> Vec<SpanRecord> {
+    let mut all = vec![SpanRecord {
+        id: 0,
+        parent: None,
+        kind: Kind::parse(&row.kind).unwrap_or(Kind::Span),
+        name: row.name.clone(),
+        start: 0,
+        duration: u64::try_from(row.duration).unwrap_or(0),
+        failed: row.failed,
+        busy: u64::try_from(row.busy).unwrap_or(0),
+        stall: if own_stall {
+            u64::try_from(row.stall).unwrap_or(0)
+        } else {
+            0
+        },
+        attrs: Map::new(),
+    }];
+    all.extend(spans);
+
+    all
 }
 
 /// `GET {path}/api/entries/{entry}`: one execution with what it did.
@@ -719,26 +834,7 @@ pub async fn entry(
         _ => Value::Null,
     };
 
-    // The execution itself heads its own spans, so the dashboard draws one tree.
-    let mut spans = vec![SpanRecord {
-        id: 0,
-        parent: None,
-        kind: Kind::parse(&row.kind).unwrap_or(Kind::Span),
-        name: row.name.clone(),
-        start: 0,
-        duration: u64::try_from(row.duration).unwrap_or(0),
-        failed: row.failed,
-        busy: u64::try_from(row.busy).unwrap_or(0),
-        // The execution's own longest stretch is only known when no span under it had a
-        // longer one.
-        stall: if detail.stall_span.is_none() {
-            u64::try_from(row.stall).unwrap_or(0)
-        } else {
-            0
-        },
-        attrs: Map::new(),
-    }];
-    spans.extend(detail.spans);
+    let spans = spans_of(&row, detail.spans, detail.stall_span.is_none());
 
     let logs: Vec<Value> = detail
         .logs
@@ -765,6 +861,7 @@ pub async fn entry(
         },
         Order::Latest,
         25,
+        0,
     )
     .await?
     .iter()
@@ -833,44 +930,71 @@ pub async fn errors(
         kind: Kind::Error,
         operation: None,
     };
+    let plan = match view.plan(&ERRORS) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(refused(&error)),
+    };
+    // A search that names a state looks in every state, whichever one is selected.
     let state = match view.state.as_deref() {
+        _ if plan.as_ref().is_some_and(|plan| plan.mentions("state")) => None,
         Some("resolved") => Some("resolved"),
         Some("ignored") => Some("ignored"),
         Some("all") => None,
         _ => Some("open"),
     };
 
-    let search = view.search();
-    let groups = found(
-        read::errors(application, state, search.as_deref(), 200).await,
-        search.is_some(),
-    )?;
-    let summary = read::series(&scope, &window).await?;
+    let mut groups = read::errors(
+        application,
+        state,
+        if plan.is_some() {
+            ERRORS_SEARCHED
+        } else {
+            ERRORS_SHOWN as u64
+        },
+    )
+    .await?;
+    let mut summary = read::series(&scope, &window).await?;
     let seen: std::collections::HashMap<i64, Sums> = read::by_operation(&scope, &window)
         .await?
         .into_iter()
         .map(|(id, sums, _)| (id, sums))
         .collect();
+    let count_of = |group: &ErrorRow| seen.get(&group.operation_id).map_or(0, |sums| sums.count);
+
+    // The chart above the list counts what the search finds.
+    if let Some(plan) = &plan {
+        groups.retain(|group| {
+            plan.matches(&ErrorRecord {
+                row: group,
+                count: count_of(group),
+            })
+        });
+
+        let matching: Vec<i64> = groups.iter().map(|group| group.operation_id).collect();
+        summary = read::series_of(&scope, &window, &matching).await?;
+    }
+
+    // Errors that happened in the window come first, the most frequent on top.
+    groups.sort_by_key(|group| std::cmp::Reverse(count_of(group)));
+    let matched = groups.len();
+    groups.truncate(ERRORS_SHOWN);
+
     let operations: Vec<i64> = groups.iter().map(|group| group.operation_id).collect();
     let mut sparks = read::counts(&scope, &window, &operations).await?;
-
-    let mut rows: Vec<Value> = groups
+    let rows: Vec<Value> = groups
         .iter()
         .map(|group| {
             let mut row = error_json(group);
             merge(
                 &mut row,
                 json!({
-                    "count": seen.get(&group.operation_id).map_or(0, |sums| sums.count),
+                    "count": count_of(group),
                     "spark": sparks.remove(&group.operation_id).unwrap_or_default(),
                 }),
             );
             row
         })
         .collect();
-
-    // Errors that happened in the window come first, the most frequent on top.
-    rows.sort_by_key(|row| std::cmp::Reverse(row["count"].as_u64().unwrap_or(0)));
 
     let mut body = window_json(&window);
     merge(
@@ -879,6 +1003,8 @@ pub async fn errors(
             "state": state.unwrap_or("all"),
             "series": { "t": window.slots(), "count": summary.slots.iter().map(|slot| slot.count).collect::<Vec<_>>() },
             "total": summary.totals.count,
+            "searched": plan.is_some(),
+            "matched": matched,
             "rows": rows,
         }),
     );
@@ -923,6 +1049,7 @@ pub async fn error(
         },
         Order::Latest,
         50,
+        0,
     )
     .await?;
 
@@ -1013,39 +1140,166 @@ pub async fn logs(
 
     let application = observe.application();
     let window = view.window();
+    let plan = match view.plan(&LOGS) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(refused(&error)),
+    };
+    let sql = plan.as_ref().map(|plan| plan.to_sql(Dialect::current()));
+    // A search of a line's own fields is only narrowed down by the database: each line it
+    // finds is matched here.
+    let recheck = plan
+        .as_ref()
+        .filter(|_| sql.as_ref().is_some_and(|sql| !sql.exact));
     let filter = LogFilter {
         level: view.level.as_deref().and_then(level_number),
-        search: view.search(),
         entry: plain(view.entry.as_deref()),
         before: view.before,
+        matching: sql.map(|sql| sql.condition),
     };
+    let filtered = plan.is_some() || filter.entry.is_some();
     // The lines of one execution are shown whenever it ran.
     let within = filter.entry.is_none().then_some(&window);
-    let rows = found(
-        read::logs(application, within, &filter, 200).await,
-        filter.search.is_some() || filter.entry.is_some(),
-    )?;
+    let mut rows: Vec<read::LogRow> = Vec::new();
+    let mut more = false;
+    // The line to carry on after, for the lines older than these.
+    let next = match recheck {
+        None => {
+            // One line more than is shown says whether there are older ones.
+            rows = found(
+                read::logs(application, within, &filter, LINES_SHOWN as u64 + 1).await,
+                filtered,
+            )?;
+            more = rows.len() > LINES_SHOWN;
+            rows.truncate(LINES_SHOWN);
+
+            rows.last().map(|row| row.id)
+        }
+        Some(plan) => {
+            let mut after = filter.before;
+
+            'pages: for _ in 0..LINES_MATCHED / LINES_PAGE {
+                let page = found(
+                    read::logs(
+                        application,
+                        within,
+                        &LogFilter {
+                            before: after,
+                            ..filter.clone()
+                        },
+                        LINES_PAGE,
+                    )
+                    .await,
+                    true,
+                )?;
+                more = page.len() as u64 == LINES_PAGE;
+
+                for row in page {
+                    after = Some(row.id);
+
+                    if plan.matches(&LogRecord::new(&row)) {
+                        rows.push(row);
+
+                        if rows.len() == LINES_SHOWN {
+                            more = true;
+                            break 'pages;
+                        }
+                    }
+                }
+
+                if !more {
+                    break;
+                }
+            }
+
+            after
+        }
+    };
 
     // How many lines of each level, slot by slot.
-    let scope = Scope {
-        application,
-        kind: Kind::Log,
-        operation: None,
-    };
-    let levels = read::by_operation(&scope, &window).await?;
-    let ids: Vec<i64> = levels.iter().map(|(id, _, _)| *id).collect();
-    let names = read::operations(application, &ids).await?;
-    let mut counts = read::counts(&scope, &window, &ids).await?;
     let mut series = Map::new();
     let mut totals = Map::new();
+    // Whether the chart counts only the latest of the lines that match.
+    let mut partial = false;
+    let mut matched = None;
 
-    for (id, sums, _) in &levels {
-        if let Some(level) = names.get(id) {
-            series.insert(
-                level.name.clone(),
-                json!(counts.remove(id).unwrap_or_default()),
-            );
-            totals.insert(level.name.clone(), json!(sums.count));
+    if plan.is_some() && filter.entry.is_none() {
+        let charted = LogFilter {
+            before: None,
+            ..filter.clone()
+        };
+        let marks: Vec<(i64, laravel::time::Timestamp)> = match recheck {
+            None => {
+                let marks = found(
+                    read::log_marks(application, &window, &charted, LINES_CHARTED).await,
+                    true,
+                )?;
+                partial = marks.len() as u64 == LINES_CHARTED;
+
+                marks
+            }
+            Some(plan) => {
+                let scanned = found(
+                    read::logs(application, Some(&window), &charted, LINES_MATCHED).await,
+                    true,
+                )?;
+                partial = scanned.len() as u64 == LINES_MATCHED;
+
+                scanned
+                    .iter()
+                    .filter(|row| plan.matches(&LogRecord::new(row)))
+                    .map(|row| (row.level, row.logged_at))
+                    .collect()
+            }
+        };
+        let slots = window.slots().len();
+        let mut by_level: [Vec<u64>; 5] = std::array::from_fn(|_| vec![0; slots]);
+        let mut counted = [0_u64; 5];
+
+        for (level, at) in &marks {
+            let index = usize::try_from((*level).clamp(1, 5) - 1).unwrap_or(4);
+            counted[index] += 1;
+
+            if let Some(slot) =
+                by_level[index].get_mut(window.slot_of(at.as_millisecond().div_euclid(1_000)))
+            {
+                *slot += 1;
+            }
+        }
+
+        for (index, name) in ["error", "warning", "info", "debug", "trace"]
+            .into_iter()
+            .enumerate()
+        {
+            series.insert(name.to_owned(), json!(by_level[index]));
+            totals.insert(name.to_owned(), json!(counted[index]));
+        }
+
+        // When the chart is cut short, the database still knows how many lines there are,
+        // as long as it can answer the search by itself.
+        matched = Some(if partial && recheck.is_none() {
+            found(read::count_logs(application, &window, &charted).await, true)?
+        } else {
+            marks.len() as u64
+        });
+    } else {
+        let scope = Scope {
+            application,
+            kind: Kind::Log,
+            operation: None,
+        };
+        let levels = read::by_operation(&scope, &window).await?;
+        let ids: Vec<i64> = levels.iter().map(|(id, _, _)| *id).collect();
+        let names = read::operations(application, &ids).await?;
+        let mut counts = read::counts(&scope, &window, &ids).await?;
+
+        for (id, sums, _) in &levels {
+            if let Some(level) = names.get(id) {
+                series.insert(
+                    level.name.clone(),
+                    json!(counts.remove(id).unwrap_or_default()),
+                );
+                totals.insert(level.name.clone(), json!(sums.count));
+            }
         }
     }
 
@@ -1073,7 +1327,11 @@ pub async fn logs(
             "series": series,
             "totals": totals,
             "rows": lines,
-            "more": rows.len() == 200,
+            "more": more,
+            "next": next,
+            "searched": plan.is_some(),
+            "matched": matched,
+            "partial": partial,
         }),
     );
 

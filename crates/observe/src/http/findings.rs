@@ -8,8 +8,11 @@ use laravel::http::{Query, Request, Response};
 use serde_json::{Value, json};
 
 use super::api::{View, answer, merge, refuse, window_json};
+use super::search::{named, refused};
 use crate::advise::index::{Role, Verdict, Why, advise};
 use crate::advise::sql::{Shape, shape};
+use crate::kql::schema::{FUNCTIONS, STATEMENTS};
+use crate::kql::{Datum, Record};
 use crate::record::model::{Edge, Kind};
 use crate::record::visit::TEXT_LIMIT;
 use crate::store::Observe;
@@ -102,6 +105,97 @@ impl Statement {
         .into_iter()
         .filter_map(|(set, flag)| set.then_some(flag))
         .collect()
+    }
+}
+
+/// A statement as a search sees it.
+struct StatementRecord<'a> {
+    statement: &'a Statement,
+    row: &'a OperationRow,
+    /// The tables it reads or writes, as far as its text says.
+    tables: Vec<String>,
+    /// The time every statement of the window took together.
+    time: u64,
+}
+
+impl Record for StatementRecord<'_> {
+    fn field(&self, name: &str) -> Datum<'_> {
+        match name {
+            "statement" => Datum::optional(self.row.detail.as_deref()),
+            "name" => Datum::text(&self.row.name),
+            "why" => Datum::Texts(
+                self.statement
+                    .flags()
+                    .into_iter()
+                    .map(std::borrow::Cow::Borrowed)
+                    .collect(),
+            ),
+            "table" => Datum::Texts(
+                self.tables
+                    .iter()
+                    .map(|table| std::borrow::Cow::Borrowed(table.as_str()))
+                    .collect(),
+            ),
+            "calls" => Datum::count(self.statement.sums.count),
+            "median" => self
+                .statement
+                .sums
+                .percentile(0.5)
+                .map_or(Datum::Missing, Datum::count),
+            "p95" => self
+                .statement
+                .sums
+                .percentile(0.95)
+                .map_or(Datum::Missing, Datum::count),
+            "total" => Datum::count(self.statement.sums.duration),
+            "share" => Datum::Number(ratio(self.statement.sums.duration, self.time) * 100.0),
+            _ => Datum::Missing,
+        }
+    }
+}
+
+/// A function or a handler as a search sees it.
+struct FunctionRecord<'a> {
+    row: &'a OperationRow,
+    /// `function`, or the kind of execution a handler answers.
+    kind: &'a str,
+    sums: &'a Sums,
+    flags: Vec<&'static str>,
+}
+
+impl Record for FunctionRecord<'_> {
+    fn field(&self, name: &str) -> Datum<'_> {
+        // Only a function of the application's own is opened at a place in its source.
+        let (module, location) = if self.kind == "function" {
+            source(self.row.detail.as_deref())
+        } else {
+            (None, None)
+        };
+
+        match name {
+            "function" => named(&self.row.name, self.row.method.as_deref()),
+            "module" => Datum::optional(module),
+            "location" => Datum::optional(location),
+            "kind" => Datum::text(self.kind),
+            "why" => Datum::Texts(
+                self.flags
+                    .iter()
+                    .map(|flag| std::borrow::Cow::Borrowed(*flag))
+                    .collect(),
+            ),
+            "calls" => Datum::count(self.sums.count),
+            "median" => self
+                .sums
+                .percentile(0.5)
+                .map_or(Datum::Missing, Datum::count),
+            "p95" => self
+                .sums
+                .percentile(0.95)
+                .map_or(Datum::Missing, Datum::count),
+            "total" => Datum::count(self.sums.duration),
+            "blocked" => Datum::count(self.sums.stalls),
+            _ => Datum::Missing,
+        }
     }
 }
 
@@ -452,13 +546,39 @@ pub async fn slow_queries(
         count(Statement::repeated),
     );
 
+    let plan = match view.plan(&STATEMENTS) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(refused(&error)),
+    };
     let mut flagged: Vec<Statement> = all.into_iter().filter(Statement::flagged).collect();
+    let ids: Vec<i64> = flagged.iter().map(|statement| statement.id).collect();
+    let rows = read::operations_by_id(application, &ids).await?;
+
+    if let Some(plan) = &plan {
+        flagged.retain(|statement| {
+            rows.get(&statement.id).is_some_and(|row| {
+                let mut tables = Vec::new();
+
+                if let Some(shape) = row.detail.as_deref().and_then(shape) {
+                    table_names(&shape, &mut tables);
+                }
+
+                plan.matches(&StatementRecord {
+                    statement,
+                    row,
+                    tables,
+                    time,
+                })
+            })
+        });
+    }
+
     flagged.sort_by(|a, b| b.sums.duration.cmp(&a.sums.duration).then(a.id.cmp(&b.id)));
+    let matched = flagged.len();
     let more = flagged.len().saturating_sub(LISTED);
     flagged.truncate(LISTED);
 
     let ids: Vec<i64> = flagged.iter().map(|statement| statement.id).collect();
-    let rows = read::operations_by_id(application, &ids).await?;
     let mut run_in = callers(application, &window, &ids).await?;
     let quote = quote();
 
@@ -556,6 +676,8 @@ pub async fn slow_queries(
                 "indexes": indexes.len(),
                 "more": more,
             },
+            "searched": plan.is_some(),
+            "matched": matched,
             "rows": listed,
             "indexes": indexes,
         }),
@@ -702,17 +824,37 @@ pub async fn functions(
     let slow = all.iter().filter(|function| function.slow).count();
     let blocking = all.iter().filter(|function| function.blocking()).count();
 
+    let plan = match view.plan(&FUNCTIONS) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(refused(&error)),
+    };
+    let ids: Vec<i64> = all.iter().map(|function| function.id).collect();
+    let rows = read::operations_by_id(application, &ids).await?;
+
+    if let Some(plan) = &plan {
+        all.retain(|function| {
+            rows.get(&function.id).is_some_and(|row| {
+                plan.matches(&FunctionRecord {
+                    row,
+                    kind: "function",
+                    sums: &function.sums,
+                    flags: function.flags(),
+                })
+            })
+        });
+    }
+
     all.sort_by(|a, b| {
         b.flagged()
             .cmp(&a.flagged())
             .then(b.sums.duration.cmp(&a.sums.duration))
             .then(a.id.cmp(&b.id))
     });
+    let matched = all.len();
     let more = all.len().saturating_sub(LISTED);
     all.truncate(LISTED);
 
     let ids: Vec<i64> = all.iter().map(|function| function.id).collect();
-    let rows = read::operations_by_id(application, &ids).await?;
     let mut called_in = callers(application, &window, &ids).await?;
     let listed: Vec<Value> = all
         .iter()
@@ -742,12 +884,25 @@ pub async fn functions(
         .collect();
 
     let mut handlers = handlers_of(&observe, &window).await?;
+    let ids: Vec<i64> = handlers.iter().map(|handler| handler.id).collect();
+    let rows = read::operations_by_id(application, &ids).await?;
+
+    if let Some(plan) = &plan {
+        handlers.retain(|handler| {
+            rows.get(&handler.id).is_some_and(|row| {
+                plan.matches(&FunctionRecord {
+                    row,
+                    kind: handler.kind.as_str(),
+                    sums: &handler.sums,
+                    flags: handler.flags(),
+                })
+            })
+        });
+    }
+
     handlers.sort_by(|a, b| b.own.cmp(&a.own).then(a.id.cmp(&b.id)));
     let handlers_found = handlers.len();
     handlers.truncate(LISTED);
-
-    let ids: Vec<i64> = handlers.iter().map(|handler| handler.id).collect();
-    let rows = read::operations_by_id(application, &ids).await?;
     let handlers: Vec<Value> = handlers
         .iter()
         .filter_map(|handler| {
@@ -783,6 +938,8 @@ pub async fn functions(
                 "handlers": handlers_found,
                 "more": more,
             },
+            "searched": plan.is_some(),
+            "matched": matched,
             "functions": listed,
             "handlers": handlers,
         }),

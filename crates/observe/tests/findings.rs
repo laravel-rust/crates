@@ -205,6 +205,21 @@ async fn written(app: &Application) -> laravel::Result<()> {
     app.tick("observe:flush").await
 }
 
+/// A query as an address carries it.
+fn encoded(text: &str) -> String {
+    let mut encoded = String::new();
+
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+
+    encoded
+}
+
 fn rows<'body>(body: &'body Value, list: &str) -> &'body Vec<Value> {
     body[list]
         .as_array()
@@ -273,6 +288,37 @@ async fn a_statement_that_runs_once_per_row_is_found_with_where_it_runs(
             || flags(row).contains(&"repeated")),
         "{found}"
     );
+
+    // The list is searched by what stands out, by table and by the statement's text.
+    for (query, expected) in [
+        ("why: repeated", 1),
+        ("why: slow", 0),
+        ("why: (repeated or heavy) and table: notes", 1),
+        ("table: tasks", 0),
+        ("table: NOTES and calls: 12", 1),
+        ("statement: title and not statement: owner", 1),
+        ("statement: \"where `id` = ?\"", 1),
+        ("name: SELECT*", 1),
+        ("name: INSERT*", 0),
+        ("share > 0 and total < 30s", 1),
+        ("title", 1),
+    ] {
+        let searched = json_of(
+            &app,
+            &format!("/observe/api/slow-queries?q={}", encoded(query)),
+        )
+        .await;
+
+        assert_eq!(
+            rows(&searched, "rows").len(),
+            expected,
+            "`{query}`: {searched}"
+        );
+        assert_eq!(searched["searched"], true);
+        assert_eq!(searched["matched"], expected, "`{query}`");
+        // What stands out in the window is counted whatever the search finds.
+        assert_eq!(searched["summary"]["repeated"], 1);
+    }
 
     // The statement's own page says the same, and names the index that serves it.
     let id = per_row["id"].as_i64().expect("an operation id");
@@ -463,6 +509,56 @@ async fn functions_that_are_slow_or_keep_a_thread_are_found(
             .all(|row| row["name"] != "GET /render"),
         "{found}"
     );
+
+    // Functions and handlers are searched together, by name, by place and by what stands out.
+    for (query, functions, handlers) in [
+        ("why: blocking", vec!["render_pdf"], vec!["GET /crunch"]),
+        (
+            "why: slow and not why: blocking",
+            vec!["load_lines"],
+            vec![],
+        ),
+        ("function: render_*", vec!["render_pdf"], vec![]),
+        ("function: render?pdf", vec![], vec![]),
+        ("function: /crunch", vec![], vec!["GET /crunch"]),
+        ("kind: function", vec!["load_lines", "render_pdf"], vec![]),
+        ("kind: request", vec![], vec!["GET /crunch"]),
+        (
+            "location: *findings.rs*",
+            vec!["load_lines", "render_pdf"],
+            vec![],
+        ),
+        (
+            "blocked >= 3 and calls: 3",
+            vec!["render_pdf"],
+            vec!["GET /crunch"],
+        ),
+        (
+            "p95 > 30ms and kind: function",
+            vec!["load_lines", "render_pdf"],
+            vec![],
+        ),
+        ("crunch", vec![], vec!["GET /crunch"]),
+        ("nothing_like_it", vec![], vec![]),
+    ] {
+        let searched = json_of(
+            &app,
+            &format!("/observe/api/functions?q={}", encoded(query)),
+        )
+        .await;
+        let names = |list: &str| -> Vec<String> {
+            let mut names: Vec<String> = rows(&searched, list)
+                .iter()
+                .filter_map(|row| row["name"].as_str().map(str::to_owned))
+                .collect();
+            names.sort();
+            names
+        };
+
+        assert_eq!(names("functions"), functions, "`{query}`");
+        assert_eq!(names("handlers"), handlers, "`{query}`");
+        assert_eq!(searched["summary"]["functions"], 2);
+    }
 
     // A single run says where the thread was kept.
     let runs = json_of(&app, "/observe/api/entries?kind=request&order=slowest").await;

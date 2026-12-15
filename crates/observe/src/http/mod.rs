@@ -8,6 +8,7 @@ use crate::ObserveConfig;
 pub(crate) mod api;
 pub(crate) mod findings;
 pub(crate) mod gate;
+pub(crate) mod search;
 pub(crate) mod shell;
 
 /// Add the dashboard's routes under the configured path.
@@ -36,6 +37,8 @@ pub(crate) fn register(app: &mut Registrar, config: &ObserveConfig) {
         route.get(&at("/api/operations/{operation}"), api::operation);
         route.get(&at("/api/entries"), api::entries);
         route.get(&at("/api/entries/{entry}"), api::entry);
+        route.get(&at("/api/entries/{entry}/spans"), search::spans);
+        route.get(&at("/api/fields"), search::fields);
         route.get(&at("/api/errors"), api::errors);
         route.get(&at("/api/errors/{error}"), api::error);
         route.post(&at("/api/errors/{error}"), api::update_error);
