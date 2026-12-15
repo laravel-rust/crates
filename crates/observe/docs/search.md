@@ -88,7 +88,13 @@ The **Syntax** button shows the same tables in the dashboard, for the list you a
 | `trace` | keyword | The trace it belongs to. | `trace_id`, `trace.id` |
 | `id` | keyword | The execution's identifier. | `execution`, `uid` |
 | `parent` | keyword | The execution that dispatched this one. | `dispatched_by` |
-| `instance` | keyword | The server, container or pod it ran on. | `host`, `hostname`, `pod` |
+| `instance` | keyword | The process that ran it, by the name it records under. | `host`, `hostname` |
+| `pod` | keyword | The pod it ran in: pod: checkout-\*. |  |
+| `container` | keyword | The container it ran in. |  |
+| `namespace` | keyword | The namespace of its pod. | `ns` |
+| `cluster` | keyword | The cluster it ran in. |  |
+| `node` | keyword | The machine it ran on. |  |
+| `role` | keyword | The kind of process that ran it: server, worker or command. |  |
 | `release` | keyword | The release of the application that ran it. | `version` |
 | `spans` | number | How many spans it opened. |  |
 | `logs` | number | How many lines it logged. |  |
@@ -109,7 +115,13 @@ A trace or an execution that you name in full, as in `trace: 4bf92f3577b34da6a3c
 | `fields` | text | The line's own fields, as written. |  |
 | `time` | time | When it was written: a date and time, or now-15m. | `@timestamp`, `logged`, `logged_at` |
 | `execution` | keyword | The execution it was written in. | `entry`, `id` |
-| `instance` | keyword | The server, container or pod that wrote it. | `host`, `hostname`, `pod` |
+| `instance` | keyword | The process that wrote it, by the name it records under. | `host`, `hostname` |
+| `pod` | keyword | The pod that wrote it: pod: checkout-\*. |  |
+| `container` | keyword | The container that wrote it. |  |
+| `namespace` | keyword | The namespace of its pod. | `ns` |
+| `cluster` | keyword | The cluster it was written in. |  |
+| `node` | keyword | The machine it was written on. |  |
+| `role` | keyword | The kind of process that wrote it: server, worker or command. |  |
 | `fields.…` | any | A line's own fields, like fields.order: 349 or fields.order: \*. | |
 <!-- /fields:logs -->
 

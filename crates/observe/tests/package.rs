@@ -720,6 +720,13 @@ async fn old_data_is_cleared_and_old_figures_are_folded_into_hours(
             db::table("observe_logs")
                 .update(values! { logged_at: long_ago })
                 .await?;
+            // The process that recorded them was last heard from then, too.
+            db::table("observe_instances")
+                .update(values! { seen_at: long_ago })
+                .await?;
+            db::table("observe_instance_rollups")
+                .update(values! { bucket: col("bucket") - 10 * 86_400 })
+                .await?;
 
             laravel::Result::<(u64, u64)>::Ok((
                 db::table("observe_rollups")
@@ -770,6 +777,17 @@ async fn old_data_is_cleared_and_old_figures_are_folded_into_hours(
     assert_eq!(minutes, 0);
     assert!(hours > 0);
     assert_eq!((entries, details, logs), (0, 0, 0));
+
+    // A process that has been silent for as long is forgotten, with what it did.
+    let processes = app
+        .scope(async || {
+            laravel::Result::<(u64, u64)>::Ok((
+                db::table("observe_instances").count().await?,
+                db::table("observe_instance_rollups").count().await?,
+            ))
+        })
+        .await?;
+    assert_eq!(processes, (0, 0));
 
     // The figures say the same as before, now from the hourly rows.
     let folded = json_of(

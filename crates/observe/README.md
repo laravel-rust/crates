@@ -531,6 +531,8 @@ The tests run on SQLite. To run them on PostgreSQL, MySQL or MariaDB too, name a
 LARAVEL_OBSERVE_TEST_DATABASE_URL=postgres://app:secret@127.0.0.1:5432/observe_tests cargo test -p laravel-observe
 ```
 
+The tests of a database of Observe's own keep its tables in a second database, named after the first with `_store` at its end. Create it before you run them: `observe_tests_store` for the address above.
+
 The dashboard is plain HTML, CSS and JavaScript modules in `resources/dashboard`, embedded as they are. In a debug build Laravel reads them from disk, so you can edit them while your application runs.
 
 ## Changelog

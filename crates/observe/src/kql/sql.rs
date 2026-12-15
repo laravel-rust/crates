@@ -219,6 +219,12 @@ impl Compiler<'_> {
 
     /// One test on one column, as a condition that is never unknown.
     fn test(&mut self, field: &Field, test: &Test) -> Condition {
+        // Where a process runs is no column of the row. A plan is settled before it gets
+        // here; one that was not finds nothing, which is safer than finding everything.
+        if field.placed {
+            return never();
+        }
+
         let column = || col(field.column);
         let textual = matches!(field.kind, FieldType::Text | FieldType::Keyword);
         let present = |condition: Condition| {
@@ -260,6 +266,7 @@ impl Compiler<'_> {
             Test::Contains(pattern) => present(self.like(field, pattern, Reach::Inside)),
             Test::Between(range) => present(Self::between(field, range)),
             Test::Is(flag) => present(column().eq(*flag)),
+            Test::Among(names) => present(column().is_in(names.clone())),
             // Only a row's own fields are tested loosely, and those aren't columns.
             Test::Loose(_) => {
                 self.exact = false;

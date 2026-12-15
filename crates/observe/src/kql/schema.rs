@@ -64,6 +64,10 @@ pub(crate) struct Field {
     pub(crate) after_method: bool,
     /// Whether a value written without a field searches this one.
     pub(crate) bare: bool,
+    /// Whether the field says where the row's process runs: its pod, its namespace. A row
+    /// only has its instance's name; the instances that fit a test are looked up, and the
+    /// test becomes one of the row's instance. `column` is the instance's own column.
+    pub(crate) placed: bool,
     pub(crate) about: &'static str,
     /// Values worth suggesting.
     pub(crate) values: &'static [&'static str],
@@ -80,6 +84,7 @@ impl Field {
             stored: Stored::AnyCase,
             after_method: false,
             bare: false,
+            placed: false,
             about,
             values: &[],
         }
@@ -112,6 +117,12 @@ impl Field {
 
     const fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    const fn placed(mut self) -> Self {
+        self.placed = true;
+        self.nullable = true;
         self
     }
 
@@ -183,6 +194,8 @@ impl Schema {
 }
 
 use FieldType::{Bool, Duration, Keyword, Level, Number, Status, Text, Time};
+
+const ROLES: &[&str] = &["server", "worker", "command"];
 
 const KINDS: &[&str] = &[
     "request",
@@ -291,10 +304,24 @@ pub(crate) static EXECUTIONS: Schema = Schema {
         Field::new(
             "instance",
             Keyword,
-            "The server, container or pod it ran on.",
+            "The process that ran it, by the name it records under.",
         )
-        .aliases(&["host", "hostname", "pod"])
+        .aliases(&["host", "hostname"])
         .nullable(),
+        Field::new("pod", Keyword, "The pod it ran in: pod: checkout-*.").placed(),
+        Field::new("container", Keyword, "The container it ran in.").placed(),
+        Field::new("namespace", Keyword, "The namespace of its pod.")
+            .aliases(&["ns"])
+            .placed(),
+        Field::new("cluster", Keyword, "The cluster it ran in.").placed(),
+        Field::new("node", Keyword, "The machine it ran on.").placed(),
+        Field::new(
+            "role",
+            Keyword,
+            "The kind of process that ran it: server, worker or command.",
+        )
+        .values(ROLES)
+        .placed(),
         Field::new(
             "release",
             Keyword,
@@ -368,10 +395,24 @@ pub(crate) static LOGS: Schema = Schema {
         Field::new(
             "instance",
             Keyword,
-            "The server, container or pod that wrote it.",
+            "The process that wrote it, by the name it records under.",
         )
-        .aliases(&["host", "hostname", "pod"])
+        .aliases(&["host", "hostname"])
         .nullable(),
+        Field::new("pod", Keyword, "The pod that wrote it: pod: checkout-*.").placed(),
+        Field::new("container", Keyword, "The container that wrote it.").placed(),
+        Field::new("namespace", Keyword, "The namespace of its pod.")
+            .aliases(&["ns"])
+            .placed(),
+        Field::new("cluster", Keyword, "The cluster it was written in.").placed(),
+        Field::new("node", Keyword, "The machine it was written on.").placed(),
+        Field::new(
+            "role",
+            Keyword,
+            "The kind of process that wrote it: server, worker or command.",
+        )
+        .values(ROLES)
+        .placed(),
     ],
 };
 

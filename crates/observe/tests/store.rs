@@ -16,8 +16,8 @@ use serde_json::Value;
 
 laravel::db::migrations!(fn migrations = "tests/fixtures/store/migrations");
 
-/// On a database server every test of this file keeps Observe's tables in the one database
-/// the tests are given, so they take turns at creating them.
+/// On a database server every test of this file keeps Observe's tables in one database, so
+/// they take turns at creating them.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn hello(Params(name): Params<String>) -> laravel::Result<String> {
@@ -43,11 +43,9 @@ fn service(of: &str) -> String {
     )
 }
 
-/// A database beside the application's, for Observe alone: a file of its own on SQLite, and
-/// on a server the database the tests are given. The application itself runs on another,
-/// which Laravel makes for each thread of the tests.
+/// A database beside the application's, for Observe alone.
 fn store_url() -> String {
-    common::database_url("observe-store")
+    common::store_url()
 }
 
 /// Create Observe's tables in a store the way a deployment does: from an application of its
@@ -523,10 +521,160 @@ async fn one_dashboard_shows_every_service_that_records_into_the_store() -> lara
                 "observe_logs",
                 "observe_errors",
                 "observe_edges",
+                "observe_instances",
+                "observe_instance_rollups",
             ] {
                 db::connection("observe")?
                     .table(table)
                     .filter(col("application").is_in([orders.as_str(), billing.as_str()]))
+                    .delete()
+                    .await?;
+            }
+
+            Ok::<_, laravel::Error>(())
+        })
+        .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_search_finds_what_ran_in_a_pod_a_namespace_or_a_cluster() -> laravel::Result<()> {
+    let _turn = TURN.lock().await;
+    let orders = service("Orders");
+    let store = store_url();
+
+    migrate_store(&store).await;
+
+    // Three processes of one service: two pods in one namespace, a third in another cluster.
+    let pods = [
+        ("orders-a", "shop", "eu-1", 2),
+        ("orders-b", "shop", "eu-1", 1),
+        ("orders-c", "shop-canary", "us-1", 4),
+    ];
+
+    for (pod, namespace, cluster, requests) in pods {
+        let app = service_application(&orders, &store)
+            .with_env("OBSERVE_MODE", "record")
+            .with_env("OBSERVE_INSTANCE", format!("{pod}:1"))
+            .with_env("OBSERVE_POD", pod)
+            .with_env("OBSERVE_NAMESPACE", namespace)
+            .with_env("OBSERVE_CLUSTER", cluster)
+            .with_env("OBSERVE_CONTAINER", "app")
+            .create();
+        let _recording = laravel_observe::testing::record(&app).await?;
+
+        for _ in 0..requests {
+            app.get("/ping").await.assert_ok();
+        }
+
+        app.tick("observe:flush").await?;
+    }
+
+    let dashboard = service_application("Dashboard", &store)
+        .with_env("OBSERVE_MODE", "dashboard")
+        .with_env("OBSERVE_SERVICES", orders.as_str())
+        .create();
+    let found = async |list: &str, query: &str| -> Value {
+        let service = orders.replace(' ', "%20");
+        let query: String = query.bytes().map(|byte| format!("%{byte:02X}")).collect();
+
+        body_of(
+            &dashboard,
+            &format!("/observe/api/{list}?service={service}&total=1&q={query}"),
+        )
+        .await
+    };
+    let executions = async |query: &str| found("entries", query).await["total"].clone();
+    let lines = async |query: &str| {
+        found("logs", query).await["rows"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or_default()
+    };
+
+    assert_eq!(executions("kind: request").await, 7);
+    assert_eq!(executions("namespace: shop").await, 3);
+    assert_eq!(executions("namespace: shop*").await, 7);
+    assert_eq!(executions("pod: orders-c").await, 4);
+    assert_eq!(executions("pod: (orders-a or orders-b)").await, 3);
+    assert_eq!(executions("cluster: us-1 and status: 200").await, 4);
+    assert_eq!(executions("not cluster: us-1").await, 3);
+    assert_eq!(executions("container: app and not pod: orders-a").await, 5);
+    assert_eq!(executions("namespace: staging").await, 0);
+    assert_eq!(executions("namespace: staging or pod: orders-b").await, 1);
+    assert_eq!(
+        executions("role: command").await,
+        7,
+        "a test's process is no server"
+    );
+    assert_eq!(executions("instance: orders-a:1").await, 2);
+
+    assert_eq!(lines("namespace: shop").await, 3);
+    assert_eq!(lines("cluster: us-1 and message: ping").await, 4);
+    assert_eq!(lines("not pod: orders-c").await, 3);
+
+    // The three are listed as instances of the service, each with what it ran.
+    let listed = body_of(
+        &dashboard,
+        &format!(
+            "/observe/api/instances?service={}",
+            orders.replace(' ', "%20")
+        ),
+    )
+    .await;
+    assert_eq!(listed["summary"]["instances"], 3, "{listed}");
+    let ran: Vec<(String, u64)> = listed["rows"]
+        .as_array()
+        .map(|rows| {
+            let mut ran: Vec<(String, u64)> = rows
+                .iter()
+                .map(|row| {
+                    (
+                        row["pod"].as_str().unwrap_or_default().to_owned(),
+                        row["requests"]["count"].as_u64().unwrap_or_default(),
+                    )
+                })
+                .collect();
+            ran.sort();
+            ran
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        ran,
+        [
+            ("orders-a".to_owned(), 2),
+            ("orders-b".to_owned(), 1),
+            ("orders-c".to_owned(), 4)
+        ]
+    );
+
+    let services = body_of(&dashboard, "/observe/api/services").await;
+    assert_eq!(
+        services["rows"].as_array().map(Vec::len),
+        Some(1),
+        "{services}"
+    );
+    assert_eq!(services["rows"][0]["name"], orders.as_str());
+    assert_eq!(services["rows"][0]["own"], false);
+    assert_eq!(services["rows"][0]["instances"], 3);
+    assert_eq!(services["rows"][0]["requests"]["count"], 7);
+
+    dashboard
+        .scope(async || {
+            for table in [
+                "observe_operations",
+                "observe_rollups",
+                "observe_entries",
+                "observe_entry_details",
+                "observe_logs",
+                "observe_edges",
+                "observe_instances",
+                "observe_instance_rollups",
+            ] {
+                db::connection("observe")?
+                    .table(table)
+                    .filter(col("application").eq(orders.as_str()))
                     .delete()
                     .await?;
             }

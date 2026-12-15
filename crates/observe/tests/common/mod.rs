@@ -12,6 +12,10 @@
 //! Laravel gives every thread of the tests a database of its own beside that one, named
 //! after it (`observe_tests_1`, `observe_tests_2`), and empties it before each test. The
 //! user in the address needs leave to create those.
+//!
+//! The tests of a database of Observe's own (`tests/store.rs`) keep its tables in a second
+//! database, named after the first with `_store` at its end: `observe_tests_store`. On a
+//! server it has to exist before the tests run. On SQLite it is another file.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -53,4 +57,22 @@ pub fn database_url(name: &str) -> String {
             NEXT.fetch_add(1, Ordering::SeqCst)
         )
     })
+}
+
+/// The address of a database beside the application's, for Observe alone. On SQLite it is a
+/// file of its own for every call. On a server it is the database named after the one the
+/// tests are given, with `_store` at its end.
+#[allow(dead_code)]
+pub fn store_url() -> String {
+    match shared() {
+        Some(url) => {
+            let (address, options) = match url.split_once('?') {
+                Some((address, options)) => (address.to_owned(), format!("?{options}")),
+                None => (url, String::new()),
+            };
+
+            format!("{address}_store{options}")
+        }
+        None => database_url("observe-store"),
+    }
 }

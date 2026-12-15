@@ -778,7 +778,7 @@ pub async fn entries(
     };
 
     let plan = match view.plan(&EXECUTIONS) {
-        Ok(plan) => plan,
+        Ok(plan) => super::search::settled(plan, service.as_str()).await?,
         Err(error) => return Ok(refused(&error)),
     };
     let order = view.order.as_deref().unwrap_or("latest");
@@ -1238,7 +1238,7 @@ pub async fn logs(
     let application = service.as_str();
     let window = view.window();
     let plan = match view.plan(&LOGS) {
-        Ok(plan) => plan,
+        Ok(plan) => super::search::settled(plan, application).await?,
         Err(error) => return Ok(refused(&error)),
     };
     let sql = plan.as_ref().map(|plan| plan.to_sql(Dialect::current()));

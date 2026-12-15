@@ -924,10 +924,14 @@ fn every_text_column_can_be_searched_for_an_underscore_on_sqlite() {
     // The two lists the database answers a search for.
     for schema in [&EXECUTIONS, &LOGS] {
         for field in schema.fields {
-            if matches!(
-                field.kind,
-                schema::FieldType::Text | schema::FieldType::Keyword
-            ) {
+            // Where a process runs is no column of the row: such a test is settled to the
+            // row's instance before the database is asked.
+            if !field.placed
+                && matches!(
+                    field.kind,
+                    schema::FieldType::Text | schema::FieldType::Keyword
+                )
+            {
                 assert!(
                     SQLITE_LIKE_COLUMNS.contains(&field.column),
                     "{}.{} is missing from sqlite_like",
@@ -999,4 +1003,112 @@ fn routes_paths_and_places_are_written_as_they_are() {
         &EXECUTIONS,
         &checkout()
     ));
+}
+
+#[test]
+fn a_test_of_where_a_process_runs_is_settled_to_the_instances_it_holds_for() {
+    let pod = |name: &'static str, namespace: &'static str, cluster: &'static str, role| {
+        Row::default()
+            .text("pod", name)
+            .text("namespace", namespace)
+            .text("cluster", cluster)
+            .text("role", role)
+    };
+    let pods = [
+        ("checkout-a:1", pod("checkout-a", "shop", "eu-1", "server")),
+        ("checkout-b:1", pod("checkout-b", "shop", "eu-1", "worker")),
+        (
+            "billing-0:1",
+            pod("billing-0", "payments", "us-1", "server"),
+        ),
+        // A process outside Kubernetes says nothing about pods.
+        ("laptop:4242", Row::default().text("role", "command")),
+    ];
+    let instances: Vec<(String, &dyn Record)> = pods
+        .iter()
+        .map(|(name, row)| ((*name).to_owned(), row as &dyn Record))
+        .collect();
+    let ran_on = |query: &str, instance: &'static str| {
+        let asked = plan(query, &EXECUTIONS);
+        assert!(asked.placed(), "`{query}` asks where a process runs");
+
+        asked.settled(&instances).matches(
+            &Row::default()
+                .text("instance", instance)
+                .number("status", 500.0),
+        )
+    };
+
+    assert!(ran_on("namespace: shop", "checkout-a:1"));
+    assert!(ran_on("ns: SHOP", "checkout-b:1"));
+    assert!(!ran_on("namespace: shop", "billing-0:1"));
+    assert!(ran_on("pod: checkout-*", "checkout-b:1"));
+    assert!(!ran_on("pod: checkout-*", "billing-0:1"));
+    assert!(ran_on(
+        "cluster: (eu-1 or us-1) and role: server",
+        "billing-0:1"
+    ));
+    assert!(!ran_on("cluster: eu-1 and role: server", "checkout-b:1"));
+    assert!(ran_on("role: command", "laptop:4242"));
+    assert!(ran_on("not namespace: shop", "billing-0:1"));
+    assert!(!ran_on("not namespace: shop", "checkout-a:1"));
+
+    // A process that names no pod has none, and one nobody has heard of is in no place.
+    assert!(!ran_on("pod: *", "laptop:4242"));
+    assert!(ran_on("not pod: *", "laptop:4242"));
+    assert!(!ran_on("namespace: *", "gone:9"));
+    assert!(ran_on("not namespace: payments", "gone:9"));
+
+    // Where no process runs, nothing ran. The rest of the query still counts.
+    assert!(!ran_on("namespace: staging", "checkout-a:1"));
+    assert!(ran_on("namespace: staging or status: 500", "checkout-a:1"));
+    assert!(!ran_on(
+        "namespace: staging and status: 500",
+        "checkout-a:1"
+    ));
+
+    // A process is named as before, and the lines of a log are found the same way.
+    assert!(!plan("instance: checkout-a:1 and status: 500", &EXECUTIONS).placed());
+    assert!(matches(
+        "host: checkout-a:1",
+        &EXECUTIONS,
+        &Row::default().text("instance", "checkout-a:1")
+    ));
+    assert!(
+        plan("container: app and level: error", &LOGS)
+            .settled(&instances)
+            .matches(
+                &Row::default()
+                    .text("instance", "checkout-a:1")
+                    .number("level", 1.0)
+            )
+            .eq(&false),
+        "no instance names its container, so no line was written in it"
+    );
+    assert!(
+        plan("namespace: payments and level: error", &LOGS)
+            .settled(&instances)
+            .matches(
+                &Row::default()
+                    .text("instance", "billing-0:1")
+                    .number("level", 1.0)
+            )
+    );
+
+    // Once settled, a database answers the whole of it. Left unsettled, it finds nothing.
+    for dialect in [Dialect::Sqlite, Dialect::Backslash] {
+        assert!(
+            plan("namespace: shop and not pod: checkout-b", &EXECUTIONS)
+                .settled(&instances)
+                .to_sql(dialect)
+                .exact
+        );
+    }
+    assert!(
+        !plan("namespace: shop", &EXECUTIONS).matches(
+            &Row::default()
+                .text("instance", "checkout-a:1")
+                .text("namespace", "payments")
+        )
+    );
 }

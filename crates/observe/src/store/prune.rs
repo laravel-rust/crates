@@ -277,6 +277,17 @@ pub(crate) async fn prune(observe: &Observe) -> laravel::Result<Pruned> {
         .filter(col("application").eq(application) & col("bucket").lt(history))
         .delete()
         .await?;
+    // What each process did per minute is kept as long as single executions are, and a
+    // process that has not been heard from for that long is forgotten.
+    let quiet_since = now - i64::from(observe.config.kept_days()) * 86_400;
+    db::table("observe_instance_rollups")
+        .filter(col("application").eq(application) & col("bucket").lt(quiet_since))
+        .delete()
+        .await?;
+    db::table("observe_instances")
+        .filter(col("application").eq(application) & col("seen_at").lt(kept))
+        .delete()
+        .await?;
     let hours_folded = fold(application, now).await?;
     let errors = db::table("observe_errors")
         .filter(col("application").eq(application) & col("last_seen_at").lt(seconds(history)))

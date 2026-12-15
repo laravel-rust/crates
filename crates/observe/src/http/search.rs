@@ -6,9 +6,10 @@ use laravel::routing::Params;
 use serde_json::{Map, Value, json};
 
 use super::api::{View, admit, answer, is_uid, problem, refuse};
-use crate::kql::{self, Datum, KqlError, Record};
+use crate::kql::{self, Datum, KqlError, Plan, Record};
 use crate::record::model::SpanRecord;
 use crate::store::Observe;
+use crate::store::instances::{self, InstanceRow};
 use crate::store::read::{self, ErrorRow, LogRow, OperationRow, Sums};
 
 /// The answer to a query that can't be read: what is wrong with it, and where.
@@ -48,6 +49,41 @@ pub(super) struct OperationRecord<'a> {
     pub(super) sums: &'a Sums,
     /// The second it last ran in.
     pub(super) last: i64,
+}
+
+impl Record for InstanceRow {
+    fn field(&self, name: &str) -> Datum<'_> {
+        match name {
+            "instance" => Datum::text(&self.instance),
+            "pod" => Datum::optional(self.pod.as_deref()),
+            "container" => Datum::optional(self.container.as_deref()),
+            "namespace" => Datum::optional(self.namespace.as_deref()),
+            "cluster" => Datum::optional(self.cluster.as_deref()),
+            "node" => Datum::optional(self.node.as_deref()),
+            "role" => Datum::optional(self.role.as_deref()),
+            _ => Datum::Missing,
+        }
+    }
+}
+
+/// A search with what it asks about where processes run settled: a row knows its instance
+/// by name, and the instances of the service know their pod, namespace and cluster.
+pub(super) async fn settled(plan: Option<Plan>, service: &str) -> laravel::Result<Option<Plan>> {
+    let Some(plan) = plan else {
+        return Ok(None);
+    };
+
+    if !plan.placed() {
+        return Ok(Some(plan));
+    }
+
+    let rows = instances::known(service).await?;
+    let records: Vec<(String, &dyn Record)> = rows
+        .iter()
+        .map(|row| (row.instance.clone(), row as &dyn Record))
+        .collect();
+
+    Ok(Some(plan.settled(&records)))
 }
 
 impl Record for OperationRecord<'_> {

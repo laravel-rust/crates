@@ -73,6 +73,9 @@ pub(crate) enum Test {
     Is(bool),
     /// A value of the row's own fields, which may be text, a number or true and false.
     Loose(Loose),
+    /// The value is one of these, letter for letter: the instances a test of where a
+    /// process runs was settled to.
+    Among(Vec<String>),
 }
 
 /// Two bounds; either may be open.
@@ -357,6 +360,7 @@ impl Test {
                 values::number(text).is_some_and(|number| range.holds(number))
             }
             (Self::Is(wanted), Datum::Bool(flag)) => wanted == flag,
+            (Self::Among(names), Datum::Text(text)) => names.iter().any(|name| name == text),
             (Self::Loose(loose), Datum::Text(text)) => loose.pattern.matches_whole(text),
             (Self::Loose(loose), Datum::Texts(texts)) => {
                 texts.iter().any(|text| loose.pattern.matches_whole(text))
@@ -414,6 +418,54 @@ impl Node {
         }
     }
 
+    /// Whether any test is about where a row's process runs.
+    fn placed(&self) -> bool {
+        match self {
+            Self::Or(parts) | Self::And(parts) => parts.iter().any(Self::placed),
+            Self::Not(inner) => inner.placed(),
+            Self::Test(Place::Field(field), _) => field.placed,
+            Self::Test(..) => false,
+        }
+    }
+
+    /// Turn every test of where a row's process runs into a test of the row's instance:
+    /// one of the instances the test holds for.
+    fn settled(self, instance: &'static Field, instances: &[(String, &dyn Record)]) -> Self {
+        match self {
+            Self::Or(parts) => Self::Or(
+                parts
+                    .into_iter()
+                    .map(|part| part.settled(instance, instances))
+                    .collect(),
+            ),
+            Self::And(parts) => Self::And(
+                parts
+                    .into_iter()
+                    .map(|part| part.settled(instance, instances))
+                    .collect(),
+            ),
+            Self::Not(inner) => Self::Not(Box::new(inner.settled(instance, instances))),
+            Self::Test(Place::Field(field), test) if field.placed => {
+                let mut names: Vec<String> = instances
+                    .iter()
+                    .filter(|(_, record)| test.holds(&record.field(field.name)))
+                    .map(|(name, _)| name.clone())
+                    .collect();
+
+                names.sort();
+                names.dedup();
+
+                if names.is_empty() {
+                    // No instance fits: no row does.
+                    Self::Or(Vec::new())
+                } else {
+                    Self::Test(Place::Field(instance), Test::Among(names))
+                }
+            }
+            other @ Self::Test(..) => other,
+        }
+    }
+
     fn mentions(&self, name: &str) -> bool {
         match self {
             Self::Or(parts) | Self::And(parts) => parts.iter().any(|part| part.mentions(name)),
@@ -463,6 +515,30 @@ impl Plan {
                     .collect(),
             ),
             schema,
+        }
+    }
+
+    /// Whether the query asks where a row's process runs: its pod, its namespace. Rows
+    /// don't say; [`settled`](Self::settled) has to look the instances up first.
+    pub(crate) fn placed(&self) -> bool {
+        self.root.placed()
+    }
+
+    /// The same query with every test of where a process runs settled to the instances it
+    /// holds for. Each instance comes with the name rows know it by.
+    pub(crate) fn settled(self, instances: &[(String, &dyn Record)]) -> Self {
+        let Some(instance) = self
+            .schema
+            .fields
+            .iter()
+            .find(|field| field.name == "instance")
+        else {
+            return self;
+        };
+
+        Self {
+            root: self.root.settled(instance, instances),
+            schema: self.schema,
         }
     }
 

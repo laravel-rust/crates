@@ -77,6 +77,17 @@ pub(crate) async fn alive(application: &str, window: &Window) -> laravel::Result
         .await
 }
 
+/// Every instance of a service there is a row for, the one heard from last first.
+pub(crate) async fn known(application: &str) -> laravel::Result<Vec<InstanceRow>> {
+    db::table("observe_instances")
+        .select(COLUMNS)
+        .filter(col("application").eq(application))
+        .order_by(col("seen_at").desc())
+        .limit(LISTED * 4)
+        .get()
+        .await
+}
+
 /// What an instance ran of one kind, or used, in a window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Total {
