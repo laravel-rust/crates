@@ -110,8 +110,10 @@ export function serviceMap(services, calls) {
       const y2 = port(call.to, 'in', call);
       const mid = (x1 + x2) / 2;
       d = `M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`;
-      // How many, where the line comes in: every line ends in a place of its own.
-      label = { x: x2 - 14, y: y2 - 6, anchor: 'end' };
+      // How many, where the line comes in: every line ends in a place of its own. The
+      // number sits beside the line's end, on the side the line does not come from: a
+      // line that comes down into its box would run through a number above it.
+      label = { x: x2 - 14, y: y1 < y2 - 1 ? y2 + 15 : y2 - 6, anchor: 'end' };
     } else {
       // Back to the left, or to a box in the same column: out of the bottom of one box,
       // under the boxes, and up into the bottom of the other.

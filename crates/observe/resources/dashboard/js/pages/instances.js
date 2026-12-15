@@ -5,7 +5,7 @@ import { h, s, fill } from '../core/dom.js';
 import { get } from '../core/api.js';
 import { href, live } from '../core/router.js';
 import { ago, bytes, count, dayTime, duration, plural, span } from '../core/format.js';
-import { linear } from '../core/scale.js';
+import { byteTicks, linear } from '../core/scale.js';
 import { rangeWords, serviceName } from '../core/state.js';
 import { timeLines } from '../charts/time.js';
 import { badge, chartPanel, dataTable, failureCell, notice, panel, stat } from '../ui/parts.js';
@@ -156,10 +156,17 @@ function lead(data) {
       h('p.lead-note', 'A process says that it is alive every half minute while it runs, and is listed here from its first sign.'),
     ];
   }
-  const all = summary.up === summary.instances;
+  const { instances: ran, up } = summary;
+  const ofService = `of ${serviceName()} that ran in ${words}`;
+  let said;
+  if (ran === 1) said = `The one process ${ofService} is ${up ? 'up' : 'silent'}.`;
+  else if (up === ran) said = `All ${count(ran)} processes ${ofService} are up.`;
+  else if (!up) said = `None of the ${count(ran)} processes ${ofService} is up.`;
+  else said = `${count(up)} of the ${count(ran)} processes ${ofService} ${up === 1 ? 'is' : 'are'} up.`;
+  const keeps = ran === 1 ? 'It keeps' : summary.growing === 1 ? 'One keeps' : `${count(summary.growing)} keep`;
   return [
-    h('p.lead', `${all ? `All ${plural(summary.instances, 'process', 'processes')}` : `${summary.up} of ${plural(summary.instances, 'process', 'processes')}`} of ${serviceName()} that ran in ${words} ${summary.instances === 1 && all ? 'is' : 'are'} up.`),
-    summary.growing ? h('p.lead-note', `${summary.growing === 1 ? 'One keeps' : `${summary.growing} keep`} taking more memory without giving it back.`) : null,
+    h('p.lead', said),
+    summary.growing ? h('p.lead-note', `${keeps} taking more memory without giving it back.`) : null,
   ];
 }
 
@@ -170,7 +177,7 @@ export function instances({ outlet, shell }) {
   const statsHost = h('div.stats');
   const growingHost = h('div');
   const tableHost = h('div');
-  const memory = chartPanel({ title: 'Memory', make: (el) => timeLines(el, { format: bytes }), format: bytes, mark: 'line' });
+  const memory = chartPanel({ title: 'Memory', make: (el) => timeLines(el, { format: bytes, ticks: byteTicks }), format: bytes, mark: 'line' });
   // What the figure is, once and where it is first read.
   const OWN = 'Its heap and its stacks: what a process asked for and has not given back. The files it has mapped are left out.';
 

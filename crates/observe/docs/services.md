@@ -62,9 +62,9 @@ Processor time and memory are read on Linux, and the limits are those of the con
 
 A process whose memory only grows is pointed out in a panel of its own:
 
-> billing-5b8d6-m3n7v has gained 135.8 MB in 44 minutes, 185.2 MB an hour, and has not given any of it back.
+> billing-5b8d6-m3n7v has gained 163.3 MB in 1 hour, 163.3 MB an hour, and has not given any of it back. At this rate it reaches its limit of 6 GB in about 36 hours.
 
-When the process has a limit, the sentence goes on to say when it reaches it at this rate. The same process is counted on the overview, under **What stands out**, and beside the Instances link in the navigation.
+The last sentence is there when the process has a limit. The same process is counted on the overview, under **What stands out**, and beside the Instances link in the navigation.
 
 A process is pointed out when the memory it holds of its own climbs along a line to the end of the window, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings, so look at an hour or more. What a process takes when it starts is not counted, and memory that climbs and is given back is not pointed out: that is use, not loss.
 

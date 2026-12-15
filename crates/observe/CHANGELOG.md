@@ -31,6 +31,8 @@ Several services in one place: every pod of every service records into one datab
 ### Fixed
 
 - In the sequence view, the name of a call the application makes to its own code could run past the right edge of the drawing when the execution talked to nothing else.
+- The bar of the minute that is passing was cut by the right edge of a chart for part of each minute. A chart over time now spans whole slots, from the start of its first to the end of its last.
+- Pointing at a bar showed the figures of the bar beside it over part of the bar's width.
 
 ### Upgrading
 

@@ -515,7 +515,7 @@ Memory is what a process holds of its own: its heap and its stacks, which is wha
 
 A process whose memory only grows runs out in the end, usually at night. Observe points such a process out on the Instances page, on the overview and beside the Instances link, with how fast it grows and when it reaches its limit:
 
-> billing-5b8d6-m3n7v has gained 96 MB in 44 minutes, 131 MB an hour, and has not given any of it back. At this rate it reaches its limit of 512 MB in about 2 hours.
+> billing-5b8d6-m3n7v has gained 163.3 MB in 1 hour, 163.3 MB an hour, and has not given any of it back. At this rate it reaches its limit of 6 GB in about 36 hours.
 
 A process is pointed out when, in the window you are looking at, the memory it holds of its own climbs along a line to the window's end, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes half an hour of readings. What a process takes when it starts is not counted as growth, and memory that climbs and is given back, as a cache that is cleared does, is not pointed out.
 
@@ -731,7 +731,7 @@ Please report a security issue privately through the **Security** tab of the [re
 
 ## Author
 
-Observe is written and maintained by [Muhammad Usama Riaz](https://www.linkedin.com/in/muhammad-usama-riaz-b0a778b1/).
+Observe is written and maintained by [Muhammad Usama Riaz](https://github.com/muhammad-usama-riaz).
 
 ## License
 

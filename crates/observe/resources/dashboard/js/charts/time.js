@@ -27,7 +27,13 @@ function frame(svg, width, height, data, ticks) {
   const x0 = PAD.left;
   const x1 = width - PAD.right;
   const yBase = height - PAD.bottom;
-  const xScale = linear(data.from, data.to, x0, x1);
+  // The window begins and ends in the middle of a slot, and the figures come by whole
+  // slots. The drawing spans the slots, so the first and the last bar are whole: a scale
+  // from the window's own ends cut the bar of the minute that is passing at the edge.
+  const slots = data.t && data.t.length ? data.t : null;
+  const start = slots ? Math.min(data.from, slots[0]) : data.from;
+  const end = slots ? Math.max(data.to, slots[slots.length - 1] + (data.slot || 0) * 1000) : data.to;
+  const xScale = linear(start, end, x0, x1);
   const labels = s('g', { 'pointer-events': 'none' });
 
   for (const tick of ticks) {
@@ -70,12 +76,11 @@ function logAxis(min, max, yBase, yTop, format) {
   return { y, ticks: values.map((v) => ({ y: y(v), label: format(v) })) };
 }
 
-/** The slot index nearest to a pointer position. */
+/** The index of the slot a pointer position is in. Slots count from the first one's start. */
 function slotAt(data, xScale, offsetX) {
   const time = xScale.invert(offsetX);
-  const index = Math.floor((time - data.from) / (data.slot * 1000));
-  const first = Math.round((data.t[0] - data.from) / (data.slot * 1000));
-  return Math.min(data.t.length - 1, Math.max(0, index - first));
+  const index = Math.floor((time - data.t[0]) / (data.slot * 1000));
+  return Math.min(data.t.length - 1, Math.max(0, index));
 }
 
 function base(container, options, describe) {

@@ -23,6 +23,16 @@ export function niceTicks(max, target = 4, whole = false) {
   return ticks;
 }
 
+/**
+ * Round ticks for an amount of memory: clean numbers of the unit it is written in, which
+ * counts in 1024s. Ticks that are round in bytes read "95.4 MB, 190.7 MB".
+ */
+export function byteTicks(max, target = 3) {
+  if (!(max > 0)) return [0, 1024];
+  const unit = [1024 ** 3, 1024 ** 2, 1024].find((size) => max >= size) || 1;
+  return niceTicks(max / unit, target, unit === 1).map((value) => value * unit);
+}
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
