@@ -24,6 +24,10 @@ Above every page runs **the tape**: the last day, week or month at a glance, wit
 
 A window that ends at now follows new activity every few seconds. Press **Live** to pause it while you read, and again to follow on.
 
+## Searching
+
+Every list has a search bar that reads the Kibana Query Language: `status >= 500 and duration > 1s` on the Traces page, `level >= warn and fields.order: 349` on the Logs page, `p95 > 200ms` on any list of operations. The bar suggests fields and values as you type, and the values in a list add themselves to the search at a click. [Searching](search.md) is the page about it.
+
 ## The navigation
 
 The sections down the left are grouped by what they are for:
@@ -41,7 +45,7 @@ The dashboard starts in the theme your system uses and follows it when it change
 
 ## Tables, keyboards, phones and paper
 
-Every chart can be shown as a table: use the table button in its corner. Every row that leads somewhere is a link, so it opens in a new tab as you'd expect, and the keyboard reaches everything the mouse does.
+Every chart can be shown as a table: use the table button in its corner. Every row that leads somewhere is a link, so it opens in a new tab as you'd expect, and the keyboard reaches what the mouse does. The one shortcut made for a pointer is the pair of buttons beside a value in a list; what they do is write a test into the search bar, which the keyboard does by typing it.
 
 On a phone the sections become one row that scrolls sideways, and lists and waterfalls stack so that nothing needs zooming.
 

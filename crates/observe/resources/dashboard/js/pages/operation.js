@@ -9,6 +9,7 @@ import { timeBars, timeLines } from '../charts/time.js';
 import { distribution, distributionTable, segments } from '../charts/shape.js';
 import { DARK_INK, KINDS, KIND_COLORS, KIND_LABELS, chartPanel, dataTable, durationValue, notice, outcomeBadge, panel, sql, stat } from '../ui/parts.js';
 import { adviceList, repeatedNote, runsIn, runsWhat } from '../ui/findings.js';
+import { kqlTest } from '../ui/search.js';
 import { DURATION_SERIES, REQUEST_SERIES, chartData } from './overview.js';
 
 const WORK_SERIES = [
@@ -67,6 +68,8 @@ export function operation({ outlet, shell, kind, params }) {
 
   const tabs = h('div.tabs', { role: 'tablist' });
   const entriesHost = h('div');
+  // The same executions on the Traces page, where they can be searched further.
+  const inTraces = h('a.btn', { hidden: true }, 'Search them in Traces');
   let order = 'latest';
   let stopEntries = () => {};
 
@@ -99,7 +102,7 @@ export function operation({ outlet, shell, kind, params }) {
     h('div.cols', volume.node, speed.node),
     h('div.cols', panel({ title: 'How durations are spread', tools: spreadToggle, body: [spreadPlot, spreadTable] }), timePanel),
     relationsHost,
-    EXECUTIONS.has(kind) ? h('section.panel', { 'aria-label': 'Single executions' }, h('div.panel-head', h('h2', 'Single executions')), tabs, entriesHost) : null,
+    EXECUTIONS.has(kind) ? h('section.panel', { 'aria-label': 'Single executions' }, h('div.panel-head', h('h2', 'Single executions'), h('div.panel-tools', inTraces)), tabs, entriesHost) : null,
   );
 
   const stop = live(
@@ -109,6 +112,8 @@ export function operation({ outlet, shell, kind, params }) {
       const { totals, previous } = data;
       const op = data.operation;
       shell.title([{ label: meta.title, path: meta.path }, { label: methodAndName(op.method, op.name)[1], method: methodAndName(op.method, op.name)[0] }]);
+      inTraces.href = href('/traces', { q: `kind: ${kind} and ${kqlTest('name', op.name)}` });
+      inTraces.hidden = false;
       const share = totals.count ? totals.failed / totals.count : 0;
       fill(detailHost, op.detail && kind === 'query' ? panel({ title: 'Statement', note: 'Values are replaced with ? before a statement is stored.', tools: copyButton(op.detail, 'Copy statement'), body: sql(op.detail) }) : null);
       fill(

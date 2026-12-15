@@ -1,7 +1,7 @@
 //! The package inside a booted application with a database: what is recorded, what is
 //! written, what the dashboard's API answers, and who may open the dashboard.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
 
 use laravel::db::{self, col, values};
 use laravel::foundation::ApplicationBuilder;
@@ -10,18 +10,6 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_observe::{ObserveConfig, ObserveServiceProvider};
 use serde_json::{Value, json};
-
-/// A database file that no other test of this run uses.
-fn database_url() -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-    format!(
-        "sqlite://{}/observe-{}-{}.sqlite?mode=rwc",
-        env!("CARGO_TARGET_TMPDIR"),
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    )
-}
 
 async fn hello(Params(name): Params<String>) -> laravel::Result<String> {
     let operations = db::table("observe_operations").count().await?;
@@ -54,8 +42,8 @@ fn configure() -> ApplicationBuilder {
             });
         })
         .with_env("APP_NAME", "Storefront")
-        .with_env("DB_CONNECTION", "sqlite")
-        .with_env("DATABASE_URL", database_url())
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("observe"))
         .refresh_database()
 }
 
@@ -606,8 +594,8 @@ async fn before_the_tables_exist_the_dashboard_says_what_to_do() -> laravel::Res
                 route.get("/missing", missing);
             });
         })
-        .with_env("DB_CONNECTION", "sqlite")
-        .with_env("DATABASE_URL", database_url())
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("observe"))
         .with_config(|config, _env| {
             config
                 .section_mut::<ObserveConfig>()

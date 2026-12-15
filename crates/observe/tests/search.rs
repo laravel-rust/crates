@@ -1,25 +1,13 @@
 //! Searching the dashboard's lists with Kibana Query Language, through its API and against
 //! a database.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
 
 use laravel::foundation::ApplicationBuilder;
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
 use laravel_observe::{ObserveConfig, ObserveServiceProvider};
 use serde_json::Value;
-
-/// A database file that no other test of this run uses.
-fn database_url() -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-    format!(
-        "sqlite://{}/observe-search-{}-{}.sqlite?mode=rwc",
-        env!("CARGO_TARGET_TMPDIR"),
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    )
-}
 
 async fn hello(Params(name): Params<String>) -> laravel::Result<String> {
     let known = laravel::db::table("observe_operations").count().await?;
@@ -68,8 +56,8 @@ fn configure() -> ApplicationBuilder {
                 .allow(|_request| async { Ok(true) });
         })
         .with_env("APP_NAME", "Storefront")
-        .with_env("DB_CONNECTION", "sqlite")
-        .with_env("DATABASE_URL", database_url())
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("observe-search"))
         .refresh_database()
 }
 
@@ -729,6 +717,24 @@ async fn the_spans_of_one_execution_are_found(app: Application) -> laravel::Resu
             .collect()
     };
 
+    let system = format!("db.system.name: {}", common::system());
+    let prefixed = format!("attrs.{system}");
+    // The microsecond of the execution in which the statement started.
+    let began = one["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["kind"] == "query"))
+        .and_then(|span| span["start"].as_u64())
+        .expect("when the statement started");
+    let started_within = |microseconds: u64| {
+        if began < microseconds {
+            vec![0, statement]
+        } else {
+            vec![0]
+        }
+    };
+    let at_its_start = format!("start <= {began}us");
+    let after_its_start = format!("start > {began}us");
+
     for (query, expected) in [
         ("kind: query", vec![statement]),
         ("kind: request", vec![0]),
@@ -736,16 +742,21 @@ async fn the_spans_of_one_execution_are_found(app: Application) -> laravel::Resu
         ("statement: \"no such table\"", vec![]),
         ("name: SELECT*", vec![statement]),
         ("observe_operations", vec![statement]),
-        ("db.system.name: sqlite", vec![statement]),
-        ("attrs.db.system.name: sqlite", vec![statement]),
+        (system.as_str(), vec![statement]),
+        (prefixed.as_str(), vec![statement]),
+        ("db.system.name: nosuchdatabase", vec![]),
         ("db.system.name: *", vec![statement]),
         ("duration < 30s", vec![0, statement]),
         ("failed: true", vec![]),
         ("kind: query or kind: request", vec![0, statement]),
         ("not kind: query", vec![0]),
-        // Down to the last digit that is written: in the first microsecond, the first millisecond.
-        ("start: 0us", vec![0]),
-        ("start: 0", vec![0, statement]),
+        // Down to the last digit that is written: `0us` is the first microsecond of the
+        // execution and `0` its first millisecond. When the statement started is up to the
+        // machine, so what is expected is read from the execution itself.
+        ("start: 0us", started_within(1)),
+        ("start: 0", started_within(1_000)),
+        (at_its_start.as_str(), started_within(began + 1)),
+        (after_its_start.as_str(), vec![]),
     ] {
         let found = search(&app, &format!("entries/{uid}/spans"), query).await;
         assert_eq!(matched(&found), expected, "`{query}`");
@@ -847,6 +858,165 @@ async fn a_query_that_cannot_be_read_is_answered_with_what_is_wrong(
     Ok(())
 }
 
+/// The searches the README and the guide give as examples, with the list each is for.
+const EXAMPLES: [(&str, &[&str]); 9] = [
+    (
+        "entries",
+        &[
+            "status >= 500 and duration > 1s",
+            "kind: job and failed: true",
+            "user: taylor@example.com and path: /checkout/*",
+            "trace: 4bf92f3577b34da6a3ce929d0e0e4736",
+            "id: 01M9WQNZ7K00560R1NBN75P6GV",
+            "user: taylor@example.com and duration > 1s",
+            "status: 500",
+            "status >= 500",
+            "duration > 1.5s",
+            "status: 404 or status: 500",
+            "not user: taylor",
+            "kind: job and (failed: true or duration > 30s)",
+            "status: (404 or 500)",
+            "path: /checkout/*",
+            "path: /checkout",
+            "error: \"timed out\"",
+            "user: *",
+            "not user: *",
+            "checkout timeout",
+            "name: /orders",
+            "name: \"GET /orders\"",
+            "error: gateway timed",
+            "status: 5xx",
+            "duration > 200ms",
+            "started: 2026-12-15",
+            "started > \"2026-12-15 10:30\"",
+            "started > 10:30",
+            "started > now-15m",
+            "started > 2026-12-15T10:30:00Z",
+            "failed: true",
+            "name: /products/{slug}",
+        ],
+    ),
+    (
+        "logs",
+        &[
+            "level >= warn and target: app::jobs",
+            "level >= warn and fields.order: 349",
+            "fields.order: 349",
+            "fields.order: *",
+            "level >= warn",
+            "message: \"payment declined\"",
+            "target: app::jobs",
+        ],
+    ),
+    (
+        "operations?kind=request",
+        &["name: /checkout/* and p95 > 200ms", "p95 > 200ms"],
+    ),
+    (
+        "operations?kind=query",
+        &["statement: orders and calls > 100"],
+    ),
+    (
+        "operations?kind=outgoing",
+        &["name: *stripe* and failed > 0"],
+    ),
+    (
+        "errors",
+        &[
+            "type: *HttpError and count > 10",
+            "type: *HttpError",
+            "message: timeout and count > 10",
+            "state: resolved",
+            "location: src/handlers.rs:61",
+        ],
+    ),
+    (
+        "slow-queries",
+        &[
+            "why: repeated",
+            "table: orders",
+            "share > 20 or calls > 1000",
+        ],
+    ),
+    (
+        "functions",
+        &[
+            "why: blocking",
+            "module: app::jobs*",
+            "location: src/handlers.rs* and p95 > 100ms",
+        ],
+    ),
+    (
+        "spans",
+        &[
+            "kind: query and duration > 10ms",
+            "statement: orders",
+            "failed: true or blocked: true",
+            "cache.hit: false",
+            "url: https://api.example.com/v1",
+        ],
+    ),
+];
+
+/// An example that a list can't read is worse than none. Each one here is put to its list,
+/// and must still stand in the README or the guide: one that was reworded there is to be
+/// reworded here. Without those pages, in the published crate, the lists still read them.
+#[laravel::test(app = create)]
+async fn the_examples_of_the_readme_and_the_guide_are_searches_the_lists_read(
+    app: Application,
+) -> laravel::Result<()> {
+    let _recording = recorded(&app).await?;
+    let pages: String = [
+        "README.md",
+        "docs/search.md",
+        "docs/traces.md",
+        "docs/logs.md",
+        "docs/activity.md",
+        "docs/errors.md",
+        "docs/time-spent.md",
+        "docs/slow-queries.md",
+        "docs/slow-functions.md",
+        "docs/tour.md",
+    ]
+    .iter()
+    .filter_map(|page| {
+        std::fs::read_to_string(format!("{}/{page}", env!("CARGO_MANIFEST_DIR"))).ok()
+    })
+    .collect();
+    let guide = pages.contains("# Searching");
+    let all = json_of(&app, "/observe/api/entries").await;
+    let id = all["rows"][0]["id"].as_str().expect("an execution");
+
+    for (list, queries) in EXAMPLES {
+        let list = if list == "spans" {
+            format!("entries/{id}/spans")
+        } else {
+            list.to_owned()
+        };
+
+        for query in queries {
+            let joint = if list.contains('?') { '&' } else { '?' };
+            let response = app
+                .get(format!("/observe/api/{list}{joint}q={}", encoded(query)))
+                .await;
+            let answer: Value = serde_json::from_str(&response.text()).unwrap_or(Value::Null);
+
+            assert!(
+                answer["error"]["start"].is_null(),
+                "`{query}` is not a search of {list}: {}",
+                answer["message"]
+            );
+            response.assert_ok();
+            assert!(
+                !guide || pages.contains(query),
+                "`{query}` is in neither the README nor the guide any more"
+            );
+        }
+    }
+
+    Ok(())
+}
+
 /// The guide's table of what a list is searched by, as `docs/search.md` writes it.
 fn guide_table(list: &Value) -> String {
     let escape = |text: &str| text.replace('|', "\\|").replace('*', "\\*");
@@ -938,8 +1108,8 @@ fn configure_closed() -> Application {
                 .allow(|_request| async { Ok(false) });
         })
         .with_env("APP_NAME", "Storefront")
-        .with_env("DB_CONNECTION", "sqlite")
-        .with_env("DATABASE_URL", database_url())
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("observe-search"))
         .refresh_database()
         .create()
 }

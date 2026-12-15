@@ -130,10 +130,53 @@ pub fn configure() -&gt; ApplicationBuilder {
       </div>
     </section>
 
+    <section class="section wrap" aria-labelledby="search">
+      <h2 id="search">Ask for it in one line</h2>
+      <p class="intro">Every list has a search bar that reads the Kibana Query Language. If you have searched logs in Kibana, you already know how to search Observe: the same fields with a colon, the same <code>and</code>, <code>or</code> and <code>not</code>, the same wildcards.</p>
+      <figure class="shot"><img src="guide/images/search.png" alt="The Traces page searched for status >= 500 or duration > 1s: the bar, the number of executions that match, and the executions themselves."></figure>
+      <div class="table">
+        <table>
+          <thead><tr><th scope="col">On</th><th scope="col">Write</th><th scope="col">To find</th></tr></thead>
+          <tbody>
+            <tr><td>Traces</td><td><code>status &gt;= 500 and duration &gt; 1s</code></td><td>Slow requests that failed</td></tr>
+            <tr><td>Traces</td><td><code>user: taylor@example.com and path: /checkout/*</code></td><td>What one user did in the checkout</td></tr>
+            <tr><td>Logs</td><td><code>level &gt;= warn and fields.order: 349</code></td><td>Every warning and error about one order</td></tr>
+            <tr><td>Requests</td><td><code>name: /checkout/* and p95 &gt; 200ms</code></td><td>Slow routes of the checkout</td></tr>
+            <tr><td>Queries</td><td><code>statement: orders and calls &gt; 100</code></td><td>Busy statements on one table</td></tr>
+            <tr><td>Errors</td><td><code>type: *HttpError and count &gt; 10</code></td><td>Frequent errors of one type</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="requirements">The bar suggests fields and values as you type, says what is wrong with a search it can't read, and remembers your recent ones. A click on a value in a list adds it to the search, and Export saves what you found as a CSV file. <a href="guide/search.html">Searching</a> in the guide has every field of every list.</p>
+    </section>
+
     <section class="section wrap" aria-labelledby="traces">
       <h2 id="traces">One execution, start to finish</h2>
-      <p class="intro">Open any request, job or command as a waterfall of everything it did, with its log lines on the same clock. A job stays on the trace of whatever dispatched it, even when it runs later in another process.</p>
-      <figure class="shot"><img src="assets/art/trace.png" alt="One request as a waterfall: GET /invoice/{order} took 240 ms, and render_invoice_pdf is flagged for blocking a thread for 91 ms without yielding."></figure>
+      <p class="intro">Open any request, job or command and see everything it did, three ways. A job stays on the trace of whatever dispatched it, even when it runs later in another process.</p>
+
+      <div class="finding">
+        <div>
+          <h3>A waterfall, on the execution's own clock</h3>
+          <p>A row for every statement, outgoing request, cache call, email and span of your own, each at the moment it started and as long as it took, with your log lines as ticks on the same clock. A span that held a thread up is marked.</p>
+        </div>
+        <figure class="shot"><img src="assets/art/trace.png" alt="One request as a waterfall: GET /invoice/{order} took 239 ms, and render_invoice_pdf is flagged for blocking a thread for 90 ms without yielding."></figure>
+      </div>
+
+      <div class="finding">
+        <div>
+          <h3>A graph of what called what</h3>
+          <p>An execution from left to right: what it called, and what those called. Calls of the same thing from the same place are one box that says how often it ran, so a statement run once for every row of a list is one box, not a row for each.</p>
+        </div>
+        <figure class="shot"><img src="guide/images/trace-graph.png" alt="A checkout request as a graph: the request on the left; to its right the statements, the call to the payment gateway, the emails and the function it ran; a statement that function ran four times as one box marked 4 times; and the job it dispatched as a dashed box."></figure>
+      </div>
+
+      <div class="finding">
+        <div>
+          <h3>A sequence of its calls</h3>
+          <p>Who the application talked to, in the order it did: a lifeline for the application and one for each database, host, cache and mail server, with an arrow for every call. Search the spans of the execution, and what matches is highlighted in all three views.</p>
+        </div>
+        <figure class="shot"><img src="guide/images/trace-sequence.png" alt="The same checkout request as a sequence diagram: lifelines for the client, the application, the database, the payment gateway, mail and the queue, and an arrow for each call in order, with what it took."></figure>
+      </div>
     </section>
 
     <section class="section wrap" aria-labelledby="yours">

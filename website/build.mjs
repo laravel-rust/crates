@@ -114,6 +114,9 @@ function guideHref(href) {
 
 function docsHref(href) {
   if (href === `${BLOB}/docs/README.md`) return "guide/index.html";
+  // A page of the guide, linked from the README by its address on GitHub.
+  const page = href.startsWith(`${BLOB}/docs/`) ? /^([a-z-]+)\.md(#.*)?$/.exec(href.slice(`${BLOB}/docs/`.length)) : null;
+  if (page && guidePages.some((guide) => guide.slug === page[1])) return `guide/${page[1]}.html${page[2] || ""}`;
   if (href.startsWith(RAW_ART)) return `assets/art/${href.slice(RAW_ART.length)}`;
   if (/^[A-Z]+\.md$/.test(href)) return `${BLOB}/${href}`;
   return href;

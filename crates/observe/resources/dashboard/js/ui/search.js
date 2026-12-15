@@ -365,6 +365,8 @@ export function searchBar({ list, value = '', placeholder, onSearch, tools = nul
   });
   input.addEventListener('blur', close);
   input.addEventListener('keydown', (event) => {
+    // A key that an input method takes to compose a character is not for the suggestions.
+    if (event.isComposing) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (listbox.hidden) {
         suggest();

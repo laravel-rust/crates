@@ -10,6 +10,8 @@ These pages list what your executions do inside them: database statements, outgo
 
 **Queries** lists every statement your application ran, grouped by its text with the values taken out: `select * from orders where id = ?` is one row whatever the id. The figures are the ones of the other lists, and the total time tells you which statements your database spends its time on.
 
+Search these lists like the others: `statement: orders and calls > 100` finds the busy statements that touch a table, `name: *stripe* and failed > 0` the calls to one host that failed. [Searching](search.md) has the rest.
+
 ## The page of one statement
 
 ![The page of one statement](images/statement.png)

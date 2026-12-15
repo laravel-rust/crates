@@ -2,7 +2,8 @@
 //! serve them, and functions that are slow or keep a thread. Inside a booted application
 //! with a database, through the routes the dashboard reads.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
 use std::time::Duration;
 
 use laravel::db::{self, col, values};
@@ -12,18 +13,6 @@ use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
 use laravel_observe::{ObserveConfig, ObserveServiceProvider};
 use serde_json::Value;
-
-/// A database file that no other test of this run uses.
-fn database_url() -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-    format!(
-        "sqlite://{}/findings-{}-{}.sqlite?mode=rwc",
-        env!("CARGO_TARGET_TMPDIR"),
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    )
-}
 
 /// Create the application's own tables: notes with an index on their owner only, and tasks
 /// with an index on owner and creation time.
@@ -162,8 +151,8 @@ fn configure() -> ApplicationBuilder {
             });
         })
         .with_env("APP_NAME", "Notebook")
-        .with_env("DB_CONNECTION", "sqlite")
-        .with_env("DATABASE_URL", database_url())
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("findings"))
         .refresh_database()
 }
 
@@ -226,14 +215,21 @@ fn rows<'body>(body: &'body Value, list: &str) -> &'body Vec<Value> {
         .unwrap_or_else(|| panic!("no list {list} in {body}"))
 }
 
+/// A statement without the quotes around its names, which each database writes its own way.
+fn unquoted(text: &str) -> String {
+    text.replace(['`', '"'], "")
+}
+
 /// The row whose statement contains every one of some pieces of text.
 fn statement<'body>(body: &'body Value, pieces: &[&str]) -> &'body Value {
     rows(body, "rows")
         .iter()
         .find(|row| {
-            row["statement"]
-                .as_str()
-                .is_some_and(|text| pieces.iter().all(|piece| text.contains(piece)))
+            row["statement"].as_str().is_some_and(|text| {
+                let text = unquoted(text);
+
+                pieces.iter().all(|piece| text.contains(&unquoted(piece)))
+            })
         })
         .unwrap_or_else(|| panic!("no statement with {pieces:?} in {body}"))
 }
@@ -289,6 +285,14 @@ async fn a_statement_that_runs_once_per_row_is_found_with_where_it_runs(
         "{found}"
     );
 
+    // A name as this database's statements write it, inside the quotes of a phrase.
+    let id = if common::connection() == "pgsql" {
+        "\\\"id\\\""
+    } else {
+        "`id`"
+    };
+    let phrase = format!("statement: \"where {id} = ?\"");
+
     // The list is searched by what stands out, by table and by the statement's text.
     for (query, expected) in [
         ("why: repeated", 1),
@@ -297,7 +301,7 @@ async fn a_statement_that_runs_once_per_row_is_found_with_where_it_runs(
         ("table: tasks", 0),
         ("table: NOTES and calls: 12", 1),
         ("statement: title and not statement: owner", 1),
-        ("statement: \"where `id` = ?\"", 1),
+        (phrase.as_str(), 1),
         ("name: SELECT*", 1),
         ("name: INSERT*", 0),
         ("share > 0 and total < 30s", 1),
@@ -397,8 +401,8 @@ async fn a_slow_statement_gets_the_index_that_would_serve_it(
     assert_eq!(advice["certain"], true);
     assert_eq!(advice["name"], "notes_owner_created_at_index");
     assert_eq!(
-        advice["sql"],
-        "create index `notes_owner_created_at_index` on `notes` (`owner`, `created_at`)"
+        unquoted(advice["sql"].as_str().unwrap_or_default()),
+        "create index notes_owner_created_at_index on notes (owner, created_at)"
     );
     assert!(
         advice["migration"]

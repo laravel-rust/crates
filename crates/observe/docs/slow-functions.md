@@ -6,6 +6,8 @@
 
 The **Slow functions** page is about your own code: the functions that are slow, the ones that hold a thread up, and the handlers whose own code takes the time.
 
+Both lists of the page are searched by one bar: `why: blocking`, `module: app::jobs*`, `location: src/handlers.rs* and p95 > 100ms`. See [Searching](search.md).
+
 ## Your functions
 
 A function here is a span you open yourself:

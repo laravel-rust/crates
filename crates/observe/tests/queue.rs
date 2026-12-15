@@ -1,7 +1,7 @@
 //! Work that crosses from one execution to another through the queue: a job stays on the
 //! trace of the request that dispatched it, and a failed job is found with its error.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
 
 use laravel::console::{Console, command};
 use laravel::db;
@@ -13,18 +13,6 @@ use laravel_observe::{ObserveConfig, ObserveServiceProvider};
 use serde_json::Value;
 
 laravel::db::migrations!(fn migrations = "tests/app/database/migrations");
-
-/// A database file that no other test of this run uses.
-fn database_url() -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-    format!(
-        "sqlite://{}/queue-{}-{}.sqlite?mode=rwc",
-        env!("CARGO_TARGET_TMPDIR"),
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    )
-}
 
 #[derive(Queueable)]
 struct SendReceipt {
@@ -116,8 +104,8 @@ fn configure() -> ApplicationBuilder {
                 .allow(|_request| async { Ok(true) });
         })
         .with_env("APP_NAME", "Storefront")
-        .with_env("DB_CONNECTION", "sqlite")
-        .with_env("DATABASE_URL", database_url())
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("queue"))
         .with_env("QUEUE_CONNECTION", "database")
         .refresh_database()
 }

@@ -14,6 +14,8 @@ The **Slow queries** page lists the statements worth a look in the window, says 
 
 The sentence at the top counts them, and the navigation shows the same count beside **Slow queries**, so you see it from every page.
 
+Search the list by why a statement stands out, by a table, or by its figures: `why: repeated`, `table: orders`, `share > 20 or calls > 1000`. The sentence at the top keeps counting everything that stands out in the window, and says how many of them the search finds. [Searching](search.md) has the language and the fields.
+
 ## The indexes that would help
 
 The panel at the top gathers the indexes worth adding, the one that would serve the most time first. For each it says:

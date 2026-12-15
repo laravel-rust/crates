@@ -47,8 +47,12 @@ A dashboard with a page for each kind of work your application does, two pages t
 | Slow queries | The statements that are slow, that take a large share of all database time, or that one execution runs again and again (once per row of a list, usually). Each shows where it runs and whether an index serves it, and if none does, the index to add, as SQL and as a line for a migration |
 | Slow functions | Your own functions that are slow or that hold a thread up without letting other work run, and the handlers whose own code, outside the queries and calls they make, takes the time |
 | Errors | Reported errors grouped by type and place, with a state (open, resolved, ignored), how often and how recently each happened, and the executions it happened in. A resolved error that comes back opens again by itself |
-| Traces | A search over single executions by kind, outcome, duration, user, text or trace. Each execution opens as a waterfall of everything it did, with its log lines on the same clock. A job is on the trace of the request, command or scheduled task that dispatched it |
-| Logs | The lines your application logged, filtered by level and text, each linked to the execution it was written in |
+| Traces | Single executions, searched by anything they have: kind, status, duration, user, path, error, trace. Each opens as a waterfall of everything it did with its log lines on the same clock, as a graph of what called what, or as a sequence of its calls. A job is on the trace of the request, command or scheduled task that dispatched it |
+| Logs | The lines your application logged, searched by level, text, module and their own fields, each linked to the execution it was written in |
+
+Every list has a search bar that reads the Kibana Query Language, so `status >= 500 and duration > 1s` or `level >= warn and fields.order: 349` is all it takes to find something. The bar suggests fields and values as you type, says what is wrong with a search it can't read, and remembers your recent ones. The values in a list add themselves to the search at a click, and **Export** saves what you found as a CSV file.
+
+![A search of the executions](https://raw.githubusercontent.com/laravel-rust/crates/main/crates/observe/art/search.png)
 
 Above every page runs the tape: the last day, week or month at a glance, with the window you are looking at marked on it. Drag across it to look at another stretch of time.
 
@@ -227,9 +231,31 @@ Every page reads the same window. Choose a length at the top right, or drag acro
 
 From any list you can go one level down: a route to its own page, an execution to its waterfall, an error to the executions it happened in, a log line to the execution it was written in.
 
-In a waterfall, select a span to see its details. A database span shows its statement, an outgoing request its address and status, a span of your own its fields and where it was opened.
+An execution opens as a waterfall, and the tabs above it show the same execution as a graph of what called what, or as a sequence of its calls. In any of them, select a span to see its details. A database span shows its statement, an outgoing request its address and status, a span of your own its fields and where it was opened.
 
 A job runs later, often in another process, and still it stays on the trace of the request, command or scheduled task that dispatched it. Its waterfall names what started it, and the trace shows them together.
+
+### Searching
+
+Every list has a search bar. It reads the Kibana Query Language:
+
+| On | Write | To find |
+| --- | --- | --- |
+| Traces | `status >= 500 and duration > 1s` | Slow requests that failed |
+| Traces | `kind: job and failed: true` | Job runs that failed |
+| Traces | `user: taylor@example.com and path: /checkout/*` | What one user did in the checkout |
+| Traces | `trace: 4bf92f3577b34da6a3ce929d0e0e4736` | A trace, whenever it ran |
+| Logs | `level >= warn and target: app::jobs` | Warnings and errors from one module |
+| Logs | `fields.order: 349` | Every line about one order |
+| Requests | `name: /checkout/* and p95 > 200ms` | Slow routes of the checkout |
+| Queries | `statement: orders and calls > 100` | Busy statements on one table |
+| Errors | `type: *HttpError and count > 10` | Frequent errors of one type |
+| Slow queries | `why: repeated` | Statements that run once per row |
+| One execution | `kind: query and duration > 10ms` | Its slow statements, highlighted in the waterfall, the graph and the sequence |
+
+A field, a colon and a value; `<`, `<=`, `>` and `>=` for numbers, durations and times; `and`, `or`, `not` and parentheses; `*` for any characters; quotes around a phrase. Words without a field are looked for in names and messages. Routes and Rust paths are written as they are: `name: /products/{slug}`, `target: app::jobs`.
+
+Press **Syntax** beside the bar for the fields of the list you are on, or point at a value in the list and press **+** to search for it. The search is part of the page's address, so a link opens the same search. [Searching](https://github.com/laravel-rust/crates/blob/main/crates/observe/docs/search.md) in the guide has every field of every list, and the same search through the JSON API.
 
 ### Saying who is using the application
 
@@ -411,6 +437,14 @@ The dashboard is a page and a JSON API that your application serves. Its scripts
 
 ## Upgrading
 
+### From 0.2 to 0.3
+
+Version 0.3 changes no table: upgrade the crate and restart.
+
+The filter boxes of the lists are now search bars, and the selects of the Traces page (kind, failed, at least so many milliseconds, user, trace) are fields of its search. Addresses you saved or shared before the upgrade still open: the page rewrites them as the search they stand for.
+
+If you read the dashboard's JSON API yourself: every list takes the search as `q`, and still reads `search` as a phrase to look for. A search longer than 2000 characters is answered with status 422, where 0.2 cut a filter at 200. The list of log lines now covers whole minutes, like the count above it.
+
 ### From 0.1 to 0.2
 
 Version 0.2 adds a table and a few columns. Run your migrations after you upgrade. In production, where Laravel asks before it migrates, add `--force`:
@@ -462,6 +496,7 @@ Observe is not a port of one PHP package. It covers ground that Laravel for PHP 
 | Nightwatch's timeline of a single request, job or command | The Traces page, and each execution's waterfall |
 | Nightwatch's exceptions and issue tracking | The Errors page, with the states open, resolved and ignored |
 | Nightwatch's hosted service | Nothing to sign up for: your database, your application |
+| Kibana's query bar | The search bar of every list, in the same query language |
 
 Request bodies, headers and session data, which Telescope can show, are not recorded.
 
@@ -469,11 +504,13 @@ Request bodies, headers and session data, which Telescope can show, are not reco
 
 Observe records, shows, and points at what to fix; it does not yet act on its own. Planned, in this order:
 
+- Many services in one place: each pod of each microservice records to a shared store, one dashboard reads them all, and a trace follows a request from service to service. The same crate, set to record, to show, or to do both as it does today
+- A database of its own, and Elasticsearch or MongoDB as the store, with a page for searching what is in them
 - Query plans: `EXPLAIN` for a statement from its page, to confirm an index before you add it
 - A page per user, releases compared before and after, runtime figures per process, and counters and gauges of your own
 - Alerts, service level objectives, and rules about how production should behave
 - Page views, Web Vitals and JavaScript errors from the browser, tied to the server's traces
-- One trace across several applications, and a server for coding agents to read all of it
+- A server for coding agents to read all of it
 
 ## Development
 
@@ -482,6 +519,12 @@ The crate lives in the [laravel-rust/crates](https://github.com/laravel-rust/cra
 ```shell
 cargo test -p laravel-observe
 cargo clippy -p laravel-observe --all-targets -- -D warnings
+```
+
+The tests run on SQLite. To run them on PostgreSQL, MySQL or MariaDB too, name a database whose user may create others beside it. Laravel gives every thread of the tests one of its own, named after it:
+
+```shell
+LARAVEL_OBSERVE_TEST_DATABASE_URL=postgres://app:secret@127.0.0.1:5432/observe_tests cargo test -p laravel-observe
 ```
 
 The dashboard is plain HTML, CSS and JavaScript modules in `resources/dashboard`, embedded as they are. In a debug build Laravel reads them from disk, so you can edit them while your application runs.

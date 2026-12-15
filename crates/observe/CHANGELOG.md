@@ -2,6 +2,41 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.3.0
+
+Finding things: a search bar on every list, in the Kibana Query Language, and one execution as a waterfall, a graph or a sequence.
+
+### Added
+
+- A search bar on every list: requests, jobs, commands and the other kinds of work, slow queries, slow functions, errors, traces and logs. It reads the Kibana Query Language: `status >= 500 and duration > 1s`, `kind: job and not user: *`, `path: /checkout/*`, `error: "timed out"`. Fields hold keywords, text, numbers, HTTP statuses, durations, times, levels and true or false, and each is matched as what it is. The charts and the sentence above a list follow the search.
+- The fields of a log line and the attributes of a span are searched by their own names: `fields.order: 349`, `cache.hit: false`.
+- Suggestions under the bar for fields, their values and the words that join tests, worked with the arrow keys; the last eight searches of each list, kept in the browser; and a **Syntax** panel with the fields of the list and examples made of them.
+- A search that can't be read is answered in a sentence, with the place selected in the bar and, for a misspelt field, the name that was probably meant. The list goes on showing the last search that could be read.
+- Two buttons beside a value in a list, to add it to the search or to leave it out. On the Logs page every field of a line has them.
+- **Show more** under the lists of executions and operations, 50 rows at a time up to 500, and **Export**, which saves the rows on the page as a CSV file. A cell that would start like a formula is written as text.
+- The **Graph** view of an execution: what called what, with calls of the same thing from the same place as one box that says how often it ran, and the executions on the same trace beside it.
+- The **Sequence** view of an execution: a lifeline for the application and for each database, host, cache or mail server it called, and its calls in the order they were made.
+- A search among the spans of one execution, which highlights what it finds in the waterfall, the graph and the sequence.
+- A trace or an execution named in full, `trace: 4bf9...` or `id: 01M9...`, is found whenever it ran, not only in the window on screen.
+- Links into the search: an execution's user, instance, release and trace each open the Traces page searched for the executions that share it, and the page of a route, job or command opens its executions there.
+- In the JSON API: `q` on every list, `tz` for the time zone of dates written without one, `limit` on executions and operations, `GET /observe/api/fields` for what each list is searched by, and `GET /observe/api/entries/{id}/spans` for the spans of an execution that match a search.
+
+### Changed
+
+- The selects of the Traces page (kind, failed, at least so many milliseconds, user, trace) are fields of its search. An address from before, with `kind=`, `min=`, `user=`, `trace=` or `search=` in it, opens as the search it stands for.
+- A search may be 2000 characters long, and a longer one is refused instead of cut. A search too long for an address runs like any other and stays out of the address.
+- The list of log lines covers whole minutes, as the count above it always did, so the two agree at the edges of a window.
+- On the Slow queries and Slow functions pages, the sentence at the top counts what stands out in the window whatever is searched for.
+- The trail in the heading keeps to one line, so a long route name no longer moves the page when it arrives on a phone. Fields are 16 pixels on a touch screen, so a phone no longer zooms into them.
+
+### Fixed
+
+- A dashboard opened just after the application started could say that its tables were missing: every request but the first was answered 503 while the first was still looking for them.
+
+### Upgrading
+
+Nothing to migrate. Upgrade the crate and restart.
+
 ## 0.2.0
 
 Pointing at what to fix: slow queries with the indexes they need, slow functions and blocked threads, and jobs on the trace of what dispatched them.

@@ -6,7 +6,7 @@
 
 Every error Laravel reports becomes an occurrence on the **Errors** page: a handler that returns a `500`, a panic, a job that fails, anything you pass to `laravel::report`. Occurrences of one type from one place in your code are one error, whatever their messages say, so a timeout that happens a thousand times is one row with a count of a thousand.
 
-Each row shows the error's type and message, where it was reported, how often it happened in the window, how often over time, and when it was last seen. The list shows the open errors; switch to **Resolved** or **Ignored** to see the others, or search by text.
+Each row shows the error's type and message, where it was reported, how often it happened in the window, how often over time, and when it was last seen. The list shows the open errors; switch to **Resolved** or **Ignored** to see the others. Search it by type, message, place or count, `type: *HttpError` or `message: timeout and count > 10` for example: see [Searching](search.md). A search that names a state, like `state: resolved`, looks in that state.
 
 Responses your application returns on purpose, a `404` from `abort!` or a `422` from validation, are not errors. They are counted as client errors on their route.
 

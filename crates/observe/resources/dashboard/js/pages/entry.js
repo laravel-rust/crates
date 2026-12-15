@@ -9,7 +9,7 @@ import { waterfall } from '../charts/waterfall.js';
 import { graph } from '../charts/graph.js';
 import { sequence } from '../charts/sequence.js';
 import { KINDS, KIND_NOUNS, badge, facts, notice, outcomeBadge, panel } from '../ui/parts.js';
-import { searchBar, tooLong } from '../ui/search.js';
+import { kqlTest, searchBar, tooLong } from '../ui/search.js';
 import { entriesTable } from './operation.js';
 
 /** The ways to look at what an execution did. */
@@ -57,6 +57,11 @@ function threadFacts(entry) {
     ]);
   }
   return facts;
+}
+
+/** A value of an execution as a link to the executions that share it. */
+function also(field, value, title) {
+  return h('a', { href: href('/traces', { q: kqlTest(field, value) }), title }, value);
 }
 
 function logLine(log, startedAt) {
@@ -228,11 +233,12 @@ export function entry({ outlet, shell, params, query }) {
               ['Outcome', outcomeBadge(data)],
               ['Started', dayTime(data.started_at, true)],
               data.path ? ['Path', h('span.mono', data.path)] : null,
-              ['User', data.user || 'Not signed in'],
-              data.instance ? ['Instance', data.instance] : null,
-              data.release ? ['Release', data.release] : null,
+              // What else this user did, what else ran there, what else that release ran: a search away.
+              ['User', data.user ? also('user', data.user, 'Search the executions of this user') : 'Not signed in'],
+              data.instance ? ['Instance', also('instance', data.instance, 'Search the executions on this instance')] : null,
+              data.release ? ['Release', also('release', data.release, 'Search the executions of this release')] : null,
               ...threadFacts(data),
-              ['Trace', h('span', h('span.mono', data.trace_id), ' ', copyButton(data.trace_id, 'Copy'))],
+              ['Trace', h('span', h('span.mono', also('trace', data.trace_id, 'Search every execution on this trace')), ' ', copyButton(data.trace_id, 'Copy'))],
               ...Object.entries(data.attrs || {})
                 .filter(([key]) => key !== 'context')
                 .map(([key, value]) => [ATTR_LABELS[`${data.kind}.${key}`] || ATTR_LABELS[key] || key, h('span.mono', typeof value === 'string' ? value : JSON.stringify(value))]),

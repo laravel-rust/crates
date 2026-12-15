@@ -10,7 +10,7 @@ These are the pages for the work your application does: a request it answers, a 
 
 **Requests** lists every route with its calls, failures, median, 95th percentile and total time in the window. A route is a route, not a path: `/products/{slug}` is one row however many products there are. Requests that matched no route are grouped as `(no route)` by method.
 
-The list starts sorted by total time, because the routes that take the most time in all are usually the ones worth making faster. Select a column's heading to sort by it, and again to turn the order round. Type in the filter box to narrow the list by name. The order and the filter are kept in the address.
+The list starts sorted by total time, because the routes that take the most time in all are usually the ones worth making faster. Select a column's heading to sort by it, and again to turn the order round. Search the list by name or by its figures in the window, `name: /checkout/* and p95 > 200ms` for example: [Searching](search.md) has the language and the fields. The charts above the list then show the operations that match. The order and the search are kept in the address.
 
 Failures are server errors, `500` and up. Client errors such as `404` and `422` are counted apart: they are your application answering as it should.
 
@@ -38,4 +38,4 @@ Select a row to open its page. The page of a job, a command or a task has the sa
 - **Where its time goes**: its time split between statements, outgoing requests, cache, mail, your spans and its own code.
 - **What it runs**: the statements, calls and functions inside it, by the time they took. A statement that runs several times in one call shows how many times, which is where an N+1 shows up.
 - **On a thread**: how much of a call is its own code, how long it keeps a thread, and how often its own code kept a thread too long. See [Slow functions](slow-functions.md).
-- **Single executions**: the latest, the slowest and the failed calls that were kept. Each opens as a [trace](traces.md).
+- **Single executions**: the latest, the slowest and the failed calls that were kept. Each opens as a [trace](traces.md), and **Search them in Traces** opens them all on the Traces page, to search them further.

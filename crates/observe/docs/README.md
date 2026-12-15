@@ -14,10 +14,11 @@ To install and configure the package, start with [its README](../README.md). Eve
 4. [Slow queries and the indexes they need](slow-queries.md)
 5. [Slow functions and blocked threads](slow-functions.md)
 6. [Errors](errors.md)
-7. [Traces](traces.md): one execution as a waterfall, and the jobs it dispatched
+7. [Traces](traces.md): one execution as a waterfall, a graph or a sequence, and the jobs it dispatched
 8. [Logs](logs.md)
-9. [Who may open the dashboard](access.md): the sign-in page and the closed page
-10. [When something looks wrong](troubleshooting.md)
+9. [Searching](search.md): the search bar of every list, the Kibana Query Language, and what each list is searched by
+10. [Who may open the dashboard](access.md): the sign-in page and the closed page
+11. [When something looks wrong](troubleshooting.md)
 
 ## Every screen at a glance
 
@@ -33,6 +34,7 @@ To install and configure the package, start with [its README](../README.md). Eve
 | Errors, and one error | `/observe/errors`, `/observe/errors/{id}` | [Errors](errors.md) |
 | Traces, and one execution | `/observe/traces`, `/observe/traces/{id}` | [Traces](traces.md) |
 | Logs | `/observe/logs` | [Logs](logs.md) |
+| The search bar of every list | `?q=` on each of them | [Searching](search.md) |
 | Sign-in and closed pages | `/observe/login` | [Access](access.md) |
 
 The pictures in this guide come from a small shop built on Laravel Rust, with traffic sent to it for twenty minutes: product pages, a search, a cart, a checkout that sends an email from a job, a report on a table without the index it needs, and an invoice that renders a PDF on the request's thread.
