@@ -32,6 +32,7 @@ This is a community package. It isn't affiliated with, or endorsed by, Laravel.
 - [Development](#development)
 - [Changelog](#changelog)
 - [Security vulnerabilities](#security-vulnerabilities)
+- [Author](#author)
 - [License](#license)
 
 ## What you get
