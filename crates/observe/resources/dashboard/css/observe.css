@@ -586,9 +586,21 @@
     border-color: var(--ink-2);
   }
 
-  .btn:disabled {
+  /* A button that is busy stays where the keyboard can hold it, and says so in this way. */
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
     opacity: 0.55;
     cursor: default;
+  }
+
+  /* Nor does it answer the pointer. */
+  .btn[aria-disabled="true"]:hover {
+    background: var(--surface);
+  }
+
+  .btn-primary[aria-disabled="true"]:hover {
+    background: var(--ink);
+    border-color: var(--ink);
   }
 
   /* While a notice stands in for a page that could not load, the page's frames are put away. */

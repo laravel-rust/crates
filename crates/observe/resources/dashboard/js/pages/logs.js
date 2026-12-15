@@ -67,7 +67,12 @@ export function logs({ outlet, shell, query }) {
   const summary = h('p.search-note');
   const volume = chartPanel({ title: 'Lines logged', make: (el) => timeBars(el, { format: count }), format: count });
   const list = h('div');
-  const older = h('div.table-foot', { hidden: true });
+  // The foot of the list is made once and changed in place. A button that is made again
+  // with every load, or that is disabled while it loads, loses the keyboard's focus: the
+  // reader who pressed it with the keyboard would have to find it again for the next load.
+  const olderSays = h('span');
+  const olderButton = h('button.btn', { type: 'button', onclick: () => loadOlder() });
+  const older = h('div.table-foot', { hidden: true }, olderSays, olderButton);
   let rows = [];
   // Older lines stay on screen only while the search, the level and the window they were loaded for last.
   let olderFor = null;
@@ -100,46 +105,99 @@ export function logs({ outlet, shell, query }) {
 
   fill(outlet, bar.node, summary, volume.node, h('section.panel', h('div.panel-flush', list), older));
 
-  function draw(more) {
-    fill(
-      list,
-      rows.length
-        ? rows.map((row) => line(row, bar))
-        : searched
+  // The node of each line that is on the page, by the line's identifier. A line is drawn
+  // once and stays where it is: drawing every line again for each load of older ones, and
+  // for each refresh of a list that is followed, made a long list slower with every load,
+  // until a page that held some thousands of lines stood still.
+  let drawn = new Map();
+  // The search, level and window those nodes were drawn for: a line links to its execution
+  // with the window in the address, so another window draws it anew.
+  let drawnFor = null;
+
+  function draw() {
+    if (drawnFor !== key()) {
+      drawn = new Map();
+      list.replaceChildren();
+      drawnFor = key();
+    }
+    if (rows.length) {
+      const kept = new Map();
+      let place = list.firstChild;
+      for (const row of rows) {
+        const node = drawn.get(row.id) || line(row, bar);
+        kept.set(row.id, node);
+        if (node === place) place = place.nextSibling;
+        else list.insertBefore(node, place);
+      }
+      // What is left belongs to no line of the list: lines that are gone, or a notice.
+      while (place) {
+        const next = place.nextSibling;
+        place.remove();
+        place = next;
+      }
+      drawn = kept;
+    } else {
+      drawn = new Map();
+      fill(
+        list,
+        searched
           ? notice('No log line matches the search', h('p', 'Widen the window, or change the search.'))
           : notice(
               'No log lines in this window',
               h('p', state.level ? 'Nothing was logged at this level.' : 'Lines your application logs at its log level appear here, tied to the request, job or command they were written in.'),
             ),
-    );
-    older.hidden = !more || !rows.length;
-    fill(
-      older,
-      h('span', failed ? { role: 'alert' } : {}, failed ? 'Older lines could not be loaded.' : `Showing the latest ${plural(rows.length, 'line')}.`),
-      h('button.btn', { type: 'button', disabled: fetching, onclick: loadOlder }, fetching ? 'Loading older lines' : failed ? 'Try again' : 'Load older lines'),
-    );
+      );
+    }
+    drawFoot();
+  }
+
+  function drawFoot() {
+    older.hidden = ended || !rows.length;
+    if (failed) olderSays.setAttribute('role', 'alert');
+    else olderSays.removeAttribute('role');
+    olderSays.textContent = failed ? 'Older lines could not be loaded.' : `Showing the latest ${plural(rows.length, 'line')}.`;
+    olderButton.setAttribute('aria-disabled', String(fetching));
+    olderButton.textContent = fetching ? 'Loading older lines' : failed ? 'Try again' : 'Load older lines';
   }
 
   async function loadOlder() {
     const last = rows[rows.length - 1];
-    if (!last || fetching) return;
+    // Not twice at once, and not while the lines on the page are those of another search
+    // or window whose own lines are still on their way.
+    if (!last || fetching || drawnFor !== key()) return;
     const asked = key();
+    const held = document.activeElement === olderButton;
     fetching = true;
     failed = false;
-    draw(true);
+    drawFoot();
+    let first = null;
     try {
       const data = await get('/logs', { level: state.level, q: bar.shown(), before: after ?? last.id });
       // The search or the window changed meanwhile: these lines belong to another list.
       if (asked !== key()) return;
+      const fresh = data.rows.filter((row) => row.id < last.id);
       olderFor = asked;
-      rows = rows.concat(data.rows.filter((row) => row.id < last.id));
+      rows = rows.concat(fresh);
       after = data.next ?? after;
       ended = !data.more;
+      first = fresh.length ? fresh[0].id : null;
     } catch {
       failed = asked === key();
     } finally {
       fetching = false;
-      if (asked === key()) draw(!ended);
+      if (asked === key()) draw();
+      else drawFoot();
+    }
+    // With the last of the lines the button goes away. If the keyboard was on it, and has
+    // not gone elsewhere meanwhile, the reader carries on from the first of the lines it
+    // brought, not from the top of the page.
+    const at = document.activeElement;
+    if (held && older.hidden && asked === key() && (!at || at === olderButton || at === document.body)) {
+      const node = (first !== null && drawn.get(first)) || list.lastElementChild;
+      if (node) {
+        node.tabIndex = -1;
+        node.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -188,15 +246,14 @@ export function logs({ outlet, shell, query }) {
         if (olderFor === key()) {
           const oldest = data.rows.length ? data.rows[data.rows.length - 1].id : Infinity;
           rows = data.rows.concat(rows.filter((row) => row.id < oldest));
-          draw(!ended);
         } else {
           olderFor = null;
-          ended = false;
+          ended = !data.more;
           failed = false;
           rows = data.rows;
           after = data.next ?? null;
-          draw(data.more);
         }
+        draw();
       },
     );
   }
