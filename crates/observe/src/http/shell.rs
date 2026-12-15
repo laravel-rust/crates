@@ -101,7 +101,11 @@ pub async fn page(observe: Inject<Observe>, request: Request) -> laravel::Result
     let base = observe.config.base();
     let settings = json!({
         "base": base,
+        // The application's own name. A dashboard that records nothing has no data under
+        // it, and shows the services it finds instead.
         "app": observe.application(),
+        "mode": observe.config.mode.as_str(),
+        "others": observe.config.shows_others(),
         "env": config.app.env.as_str(),
         "version": env!("CARGO_PKG_VERSION"),
         "release": observe.config.release,

@@ -373,3 +373,167 @@ async fn two_places_for_the_data_stop_the_application_from_booting() {
 
     app.get("/hello/taylor").await;
 }
+
+async fn ping() -> &'static str {
+    tracing::info!("Answering a ping");
+
+    "pong"
+}
+
+/// An application with no database of its own in play: what it records is committed to the
+/// store like a deployment's, where a test's own transaction would hide it from the others.
+fn service_application(name: &str, store: &str) -> ApplicationBuilder {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(ObserveServiceProvider);
+        })
+        .with_routing(|routing, _config| {
+            routing.web(|route| {
+                route.get("/ping", ping);
+            });
+        })
+        .with_env("APP_NAME", name)
+        .with_env("DB_CONNECTION", common::connection())
+        .with_env("DATABASE_URL", common::database_url("observe-app"))
+        .with_env("OBSERVE_DATABASE_URL", store)
+        .with_config(|config, _env| {
+            config
+                .section_mut::<ObserveConfig>()
+                .allow(|_request| async { Ok(true) });
+        })
+}
+
+async fn body_of(app: &Application, path: &str) -> Value {
+    let response = app.get(path).await;
+    response.assert_ok();
+
+    serde_json::from_str(&response.text())
+        .unwrap_or_else(|error| panic!("{path} did not answer with JSON: {error}"))
+}
+
+fn pings(body: &Value) -> u64 {
+    body["rows"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == "GET /ping"))
+        .and_then(|row| row["count"].as_u64())
+        .unwrap_or_default()
+}
+
+#[laravel::test]
+async fn one_dashboard_shows_every_service_that_records_into_the_store() -> laravel::Result<()> {
+    let _turn = TURN.lock().await;
+    let run = service("run").replace(' ', "-");
+    let (orders, billing) = (format!("{run} Orders"), format!("{run} Billing"));
+    let store = store_url();
+
+    migrate_store(&store).await;
+
+    // Two services record, each under its own name, and neither serves a dashboard.
+    for (name, requests) in [(&orders, 3), (&billing, 1)] {
+        let app = service_application(name, &store)
+            .with_env("OBSERVE_MODE", "record")
+            .create();
+        let _recording = laravel_observe::testing::record(&app).await?;
+
+        for _ in 0..requests {
+            app.get("/ping").await.assert_ok().assert_see("pong");
+        }
+
+        app.tick("observe:flush").await?;
+        app.get("/observe").await.assert_not_found();
+    }
+
+    // A third application serves the dashboard for both, and records nothing of its own.
+    let dashboard = service_application(&format!("{run} Dashboard"), &store)
+        .with_env("OBSERVE_MODE", "dashboard")
+        .with_env("OBSERVE_SERVICES", format!("{run}*"))
+        .create();
+
+    dashboard.get("/ping").await.assert_ok();
+
+    let meta = body_of(&dashboard, "/observe/api/meta").await;
+    assert_eq!(
+        meta["services"],
+        serde_json::json!([billing, orders]),
+        "the services are listed by name, and the dashboard is not one of them: {meta}"
+    );
+    assert_eq!(
+        meta["app"],
+        billing.as_str(),
+        "the first is shown until one is chosen"
+    );
+
+    let of = |name: &str| {
+        format!(
+            "/observe/api/operations?kind=request&service={}",
+            name.replace(' ', "%20")
+        )
+    };
+    assert_eq!(pings(&body_of(&dashboard, &of(&orders)).await), 3);
+    assert_eq!(pings(&body_of(&dashboard, &of(&billing)).await), 1);
+    assert_eq!(
+        pings(&body_of(&dashboard, "/observe/api/operations?kind=request").await),
+        1,
+        "with no service named, the first one is shown"
+    );
+
+    let lines = body_of(
+        &dashboard,
+        &format!("/observe/api/logs?service={}", orders.replace(' ', "%20")),
+    )
+    .await;
+    assert_eq!(lines["rows"].as_array().map(Vec::len), Some(3), "{lines}");
+
+    // A service the dashboard was not told to show stays out of reach, by name too.
+    dashboard
+        .get("/observe/api/operations?kind=request&service=Somebody%20else")
+        .await
+        .assert_not_found()
+        .assert_see("doesn't show a service of that name");
+
+    // An application that records and serves shows its own data, and no other's, until it
+    // is told to.
+    let standalone = service_application(&orders, &store).create();
+    let own = body_of(&standalone, "/observe/api/meta").await;
+    assert_eq!(own["app"], orders.as_str());
+    assert_eq!(own["services"], serde_json::json!([]), "{own}");
+    assert_eq!(
+        pings(&body_of(&standalone, "/observe/api/operations?kind=request").await),
+        3
+    );
+    standalone.get(of(&billing)).await.assert_not_found();
+
+    let widened = service_application(&orders, &store)
+        .with_env("OBSERVE_SERVICES", format!("{run}*"))
+        .create();
+    let both = body_of(&widened, "/observe/api/meta").await;
+    assert_eq!(both["app"], orders.as_str(), "its own data is shown first");
+    assert_eq!(both["services"], serde_json::json!([billing, orders]));
+    assert_eq!(pings(&body_of(&widened, &of(&billing)).await), 1);
+
+    // Leave the store as it was found: nothing here ran in a transaction to roll back.
+    dashboard
+        .scope(async || {
+            for table in [
+                "observe_operations",
+                "observe_rollups",
+                "observe_entries",
+                "observe_entry_details",
+                "observe_logs",
+                "observe_errors",
+                "observe_edges",
+            ] {
+                db::connection("observe")?
+                    .table(table)
+                    .filter(col("application").is_in([orders.as_str(), billing.as_str()]))
+                    .delete()
+                    .await?;
+            }
+
+            Ok::<_, laravel::Error>(())
+        })
+        .await?;
+
+    Ok(())
+}

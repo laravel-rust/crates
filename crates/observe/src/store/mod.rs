@@ -96,6 +96,12 @@ impl Observe {
         &self.recorder.settings.application
     }
 
+    /// Whether a service is this application itself: what it records under its own name.
+    /// An application that only serves the dashboard is none of the services it shows.
+    pub(crate) fn owns(&self, service: &str) -> bool {
+        self.config.records() && service == self.application()
+    }
+
     /// Run work on the database where Observe's tables are: the application's default
     /// connection, or the one the settings name. Everything the work asks the database
     /// without naming a connection goes there.

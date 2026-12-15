@@ -51,6 +51,9 @@ const SEARCH_LIMIT: usize = 200;
 /// What a view of the dashboard asks for. Every part is optional.
 #[laravel::query]
 pub struct View {
+    /// The service the view is about, when the dashboard shows more than its own
+    /// application.
+    pub(super) service: Option<String>,
     range: Option<String>,
     from: Option<i64>,
     to: Option<i64>,
@@ -172,6 +175,41 @@ pub(super) async fn refuse(
     }
 
     Ok(None)
+}
+
+/// Stop a request as [`refuse`] does, and say which service the others are about: the one
+/// they name, when this dashboard shows it, or the application's own.
+pub(super) async fn admit(
+    observe: &Observe,
+    request: Request,
+    asked: Option<&str>,
+) -> laravel::Result<Result<String, Response>> {
+    if let Some(stopped) = refuse(observe, request).await? {
+        return Ok(Err(stopped));
+    }
+
+    Ok(service_of(observe, asked).await)
+}
+
+/// The service a request is about. One that is named has to be among those the dashboard
+/// shows. With none named it is the application itself, or for a dashboard that records
+/// nothing the first service there is.
+pub(super) async fn service_of(observe: &Observe, asked: Option<&str>) -> Result<String, Response> {
+    match plain(asked) {
+        Some(name) if observe.config.shows(&name) => Ok(name),
+        Some(_) => Err(problem(
+            404,
+            "This dashboard doesn't show a service of that name.",
+        )),
+        None if observe.config.records() => Ok(observe.application().to_owned()),
+        None => match read::services().await {
+            Ok(services) => services
+                .into_iter()
+                .find(|name| observe.config.shows(name))
+                .ok_or_else(|| problem(404, "No service has recorded anything yet.")),
+            Err(_) => Err(problem(503, "The list of services could not be read.")),
+        },
+    }
 }
 
 pub(super) fn merge(into: &mut Value, more: Value) {
@@ -296,15 +334,36 @@ fn level_number(name: &str) -> Option<i64> {
 /// # Errors
 ///
 /// Fails when the database can't be read.
-pub async fn meta(observe: Inject<Observe>, request: Request) -> laravel::Result<Response> {
+pub async fn meta(
+    observe: Inject<Observe>,
+    Query(view): Query<View>,
+    request: Request,
+) -> laravel::Result<Response> {
     if let Some(stopped) = refuse(&observe, request).await? {
         return Ok(stopped);
     }
 
-    let (kinds, first) = read::recorded(observe.application()).await?;
+    // What the dashboard may show besides the application's own data, when it shows more.
+    let services: Vec<String> = if observe.config.shows_others() {
+        read::services()
+            .await?
+            .into_iter()
+            .filter(|name| observe.config.shows(name))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // A dashboard that nothing has recorded for yet has no service to speak of. It says so
+    // itself: the answer is still the answer.
+    let service = service_of(&observe, view.service.as_deref()).await.ok();
+    let (kinds, first) = match &service {
+        Some(service) => read::recorded(service).await?,
+        None => (Vec::new(), None),
+    };
 
     Ok(answer(json!({
-        "app": observe.application(),
+        "app": service,
+        "services": services,
         "now": now(),
         "kinds": kinds,
         "since": first.map(|second| second * 1_000),
@@ -323,14 +382,15 @@ pub async fn tape(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
     let window = view.window();
     let around = window.tape(now());
     let scope = |kind| Scope {
-        application: observe.application(),
+        application: service.as_str(),
         kind,
         operation: None,
     };
@@ -391,11 +451,12 @@ pub async fn overview(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
-    let application = observe.application();
+    let application = service.as_str();
     let window = view.window();
     let requests = Scope {
         application,
@@ -516,15 +577,16 @@ pub async fn operations(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
     let Some(kind) = view.kind.as_deref().and_then(Kind::parse) else {
         return Ok(problem(422, "Name the kind of work to list."));
     };
 
-    let application = observe.application();
+    let application = service.as_str();
     let window = view.window();
     let scope = Scope {
         application,
@@ -635,11 +697,12 @@ pub async fn operation(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
-    let application = observe.application();
+    let application = service.as_str();
     let Some(row) = read::operation(application, id).await? else {
         return Ok(problem(
             404,
@@ -693,7 +756,7 @@ pub async fn operation(
     );
     merge(
         &mut body,
-        super::findings::relations(&observe, &row, kind, &window).await?,
+        super::findings::relations(&observe, service.as_str(), &row, kind, &window).await?,
     );
 
     Ok(answer(body))
@@ -709,9 +772,10 @@ pub async fn entries(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
     let plan = match view.plan(&EXECUTIONS) {
         Ok(plan) => plan,
@@ -745,7 +809,7 @@ pub async fn entries(
         Order::Latest
     };
     let filtered = plan.is_some() || filter.user.is_some() || filter.trace.is_some();
-    let application = observe.application();
+    let application = service.as_str();
     let offset = view.offset.unwrap_or(0).min(ENTRIES_REACH);
     let limit = view
         .limit
@@ -818,13 +882,15 @@ pub(super) fn spans_of(row: &EntryRow, spans: Vec<SpanRecord>, own_stall: bool) 
 pub async fn entry(
     observe: Inject<Observe>,
     Params(uid): Params<String>,
+    Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
-    let application = observe.application();
+    let application = service.as_str();
     let found = if is_uid(&uid) {
         read::entry(application, &uid).await?
     } else {
@@ -945,11 +1011,12 @@ pub async fn errors(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
-    let application = observe.application();
+    let application = service.as_str();
     let window = view.window();
     let scope = Scope {
         application,
@@ -1049,11 +1116,12 @@ pub async fn error(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
-    let application = observe.application();
+    let application = service.as_str();
     let Some(group) = read::error(application, id).await? else {
         return Ok(problem(404, "This error was not found."));
     };
@@ -1119,15 +1187,17 @@ struct StateChange {
 pub async fn update_error(
     observe: Inject<Observe>,
     Params(id): Params<i64>,
+    Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
     // Read before the request is handed to the gate, answered after it: who may not come
     // in learns nothing about what a change looks like.
     let change = request.parse::<StateChange>();
 
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
     let change = match change {
         Ok(change) => change,
@@ -1143,7 +1213,7 @@ pub async fn update_error(
         return Ok(problem(422, "An error can be open, resolved or ignored."));
     }
 
-    if !read::set_error_state(observe.application(), id, &change.state).await? {
+    if !read::set_error_state(service.as_str(), id, &change.state).await? {
         return Ok(problem(404, "This error was not found."));
     }
 
@@ -1160,11 +1230,12 @@ pub async fn logs(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
-    let application = observe.application();
+    let application = service.as_str();
     let window = view.window();
     let plan = match view.plan(&LOGS) {
         Ok(plan) => plan,

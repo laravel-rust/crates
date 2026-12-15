@@ -7,7 +7,7 @@ use laravel::container::Inject;
 use laravel::http::{Query, Request, Response};
 use serde_json::{Value, json};
 
-use super::api::{View, answer, merge, refuse, window_json};
+use super::api::{View, admit, answer, merge, window_json};
 use super::search::{named, refused};
 use crate::advise::index::{Role, Verdict, Why, advise};
 use crate::advise::sql::{Shape, shape};
@@ -200,8 +200,11 @@ impl Record for FunctionRecord<'_> {
 }
 
 /// Every statement of a window, and the time all of them took together.
-async fn statements(observe: &Observe, window: &Window) -> laravel::Result<(Vec<Statement>, u64)> {
-    let application = observe.application();
+async fn statements(
+    observe: &Observe,
+    application: &str,
+    window: &Window,
+) -> laravel::Result<(Vec<Statement>, u64)> {
     let scope = Scope {
         application,
         kind: Kind::Query,
@@ -270,7 +273,12 @@ fn verdict_json(verdict: &Verdict, quote: char) -> Value {
 
 /// What the indexes of the tables a statement reads say about it: which index serves it,
 /// which one would, or why none can.
-async fn advice(observe: &Observe, statement: &str) -> Vec<Verdict> {
+async fn advice(observe: &Observe, application: &str, statement: &str) -> Vec<Verdict> {
+    // The tables of another service are in a database this application can't ask.
+    if !observe.owns(application) {
+        return Vec::new();
+    }
+
     let Some(mut shape) = shape(statement) else {
         return Vec::new();
     };
@@ -439,11 +447,11 @@ async fn children(
 /// for a statement the indexes that matter to it.
 pub(super) async fn relations(
     observe: &Observe,
+    application: &str,
     row: &OperationRow,
     kind: Kind,
     window: &Window,
 ) -> laravel::Result<Value> {
-    let application = observe.application();
     let mut body = json!({});
 
     if kind.is_execution() {
@@ -471,7 +479,7 @@ pub(super) async fn relations(
 
         let quote = quote();
         let verdicts = match &row.detail {
-            Some(statement) => advice(observe, statement).await,
+            Some(statement) => advice(observe, application, statement).await,
             None => Vec::new(),
         };
 
@@ -530,13 +538,14 @@ pub async fn slow_queries(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
-    let application = observe.application();
+    let application = service.as_str();
     let window = view.window();
-    let (all, time) = statements(&observe, &window).await?;
+    let (all, time) = statements(&observe, service.as_str(), &window).await?;
     let known = all.len();
     let count =
         |wanted: fn(&Statement) -> bool| all.iter().filter(|statement| wanted(statement)).count();
@@ -594,7 +603,7 @@ pub async fn slow_queries(
             continue;
         };
         let verdicts = match &row.detail {
-            Some(text) if position < ADVISED => advice(&observe, text).await,
+            Some(text) if position < ADVISED => advice(&observe, application, text).await,
             _ => Vec::new(),
         };
 
@@ -715,9 +724,13 @@ impl Function {
 }
 
 /// Every function of a window: the spans the application's own code opened.
-async fn functions_of(observe: &Observe, window: &Window) -> laravel::Result<Vec<Function>> {
+async fn functions_of(
+    observe: &Observe,
+    application: &str,
+    window: &Window,
+) -> laravel::Result<Vec<Function>> {
     let scope = Scope {
-        application: observe.application(),
+        application,
         kind: Kind::Span,
         operation: None,
     };
@@ -760,8 +773,11 @@ impl Handler {
 }
 
 /// The handlers whose own code is slow on average, or keeps a thread.
-async fn handlers_of(observe: &Observe, window: &Window) -> laravel::Result<Vec<Handler>> {
-    let application = observe.application();
+async fn handlers_of(
+    observe: &Observe,
+    application: &str,
+    window: &Window,
+) -> laravel::Result<Vec<Handler>> {
     let slow = observe.config.slow_function_ms.saturating_mul(1_000);
     let mut found = Vec::new();
 
@@ -816,13 +832,14 @@ pub async fn functions(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
-    let application = observe.application();
+    let application = service.as_str();
     let window = view.window();
-    let mut all = functions_of(&observe, &window).await?;
+    let mut all = functions_of(&observe, service.as_str(), &window).await?;
     let known = all.len();
     let slow = all.iter().filter(|function| function.slow).count();
     let blocking = all.iter().filter(|function| function.blocking()).count();
@@ -886,7 +903,7 @@ pub async fn functions(
         })
         .collect();
 
-    let mut handlers = handlers_of(&observe, &window).await?;
+    let mut handlers = handlers_of(&observe, service.as_str(), &window).await?;
     // How many stand out in the window, whatever a search then finds among them.
     let handlers_found = handlers.len();
     let ids: Vec<i64> = handlers.iter().map(|handler| handler.id).collect();
@@ -963,14 +980,15 @@ pub async fn findings(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
     let window = view.window();
-    let (statements, _) = statements(&observe, &window).await?;
-    let functions = functions_of(&observe, &window).await?;
-    let handlers = handlers_of(&observe, &window).await?;
+    let (statements, _) = statements(&observe, service.as_str(), &window).await?;
+    let functions = functions_of(&observe, service.as_str(), &window).await?;
+    let handlers = handlers_of(&observe, service.as_str(), &window).await?;
     let count = |wanted: fn(&Statement) -> bool| {
         statements
             .iter()

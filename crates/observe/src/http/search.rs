@@ -5,7 +5,7 @@ use laravel::http::{Json, Query, Request, Response};
 use laravel::routing::Params;
 use serde_json::{Map, Value, json};
 
-use super::api::{View, answer, is_uid, problem, refuse};
+use super::api::{View, admit, answer, is_uid, problem, refuse};
 use crate::kql::{self, Datum, KqlError, Record};
 use crate::record::model::SpanRecord;
 use crate::store::Observe;
@@ -229,16 +229,17 @@ pub async fn spans(
     Query(view): Query<View>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Some(stopped) = refuse(&observe, request).await? {
-        return Ok(stopped);
-    }
+    let service = match admit(&observe, request, view.service.as_deref()).await? {
+        Ok(service) => service,
+        Err(stopped) => return Ok(stopped),
+    };
 
     let plan = match view.plan(&kql::schema::SPANS) {
         Ok(plan) => plan,
         Err(error) => return Ok(refused(&error)),
     };
     let found = if is_uid(&uid) {
-        read::entry(observe.application(), &uid).await?
+        read::entry(service.as_str(), &uid).await?
     } else {
         None
     };

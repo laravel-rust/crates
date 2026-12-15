@@ -1193,6 +1193,18 @@ pub(crate) async fn count_logs(
         .await
 }
 
+/// Every service that has recorded anything into this database, by name.
+pub(crate) async fn services() -> laravel::Result<Vec<String>> {
+    let mut names: Vec<String> = db::table("observe_operations")
+        .distinct()
+        .pluck("application")
+        .await?;
+
+    names.sort_by_key(|name| name.to_lowercase());
+
+    Ok(names)
+}
+
 /// Which kinds of work have been recorded at all, and when the first figures are from
 /// (seconds since the epoch).
 pub(crate) async fn recorded(application: &str) -> laravel::Result<(Vec<String>, Option<i64>)> {
