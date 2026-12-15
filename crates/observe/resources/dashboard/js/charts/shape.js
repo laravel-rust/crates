@@ -121,10 +121,16 @@ export function distribution(container, { height = 150 } = {}) {
     const y = linear(0, yTicks[yTicks.length - 1], base, top);
     svg.setAttribute('aria-label', `Spread of durations across ${shown.length} ranges. ${marks.map((mark) => `${mark.label} ${duration(mark.value)}`).join(', ')}.`);
 
+    // The figures of the gridlines and the labels of the marks go in after the columns and
+    // the marks' lines, each on a halo of the surface, as in the charts over time: a tall
+    // first column covered the figures, and the line of one mark ran through the label of
+    // the mark before it.
+    const figures = s('g', { 'pointer-events': 'none' });
+    const halo = { 'paint-order': 'stroke', stroke: 'var(--surface)', 'stroke-width': 4, 'stroke-linejoin': 'round' };
     for (const tick of yTicks.slice(1)) {
       const gy = Math.round(y(tick)) + 0.5;
       svg.appendChild(s('line.gridline', { x1: 4, x2: width - 4, y1: gy, y2: gy }));
-      svg.appendChild(s('text', { x: 6, y: gy - 4 }, count(tick)));
+      figures.appendChild(s('text', { x: 6, y: gy - 4, ...halo }, count(tick)));
     }
     // Where the figure of the top gridline ends: a mark's label on that line starts after it.
     const figureEnd = 6 + count(yTicks[yTicks.length - 1]).length * 6.5 + 8;
@@ -179,24 +185,46 @@ export function distribution(container, { height = 150 } = {}) {
     });
 
     // Two rows for the marks' labels. The first also holds the figure of the top gridline.
-    // A label goes on the first row it fits on; with no room on either it moves along the second.
-    const rows = [{ y: top - 6, end: figureEnd - 6 }, { y: top + 9, end: -Infinity }];
-    for (const mark of [...marks].sort((a, b) => a.value - b.value)) {
-      const x = Math.round(position(mark.value)) + 0.5;
+    // A label goes beside its own line, after it or before it, where it stays inside the
+    // chart, clear of the labels already there, and reaches over as few of the other marks'
+    // lines as can be: none, wherever there is such a place. With no room beside its line on
+    // either row it moves along the second.
+    const rows = [{ y: top - 6, from: figureEnd }, { y: top + 9, from: 4 }];
+    const sorted = [...marks].sort((a, b) => a.value - b.value);
+    const lines = sorted.map((mark) => Math.round(position(mark.value)) + 0.5);
+    const placed = [];
+    const labels = [];
+    sorted.forEach((mark, i) => {
+      const x = lines[i];
       svg.appendChild(s('line', { x1: x, x2: x, y1: top - 4, y2: base, stroke: 'var(--ink)', 'stroke-width': 1 }));
       const text = `${mark.label} ${duration(mark.value)}`;
       const long = text.length * 5.6;
-      const anchorEnd = x > width - 120 && x - 6 - long > 0;
-      let start = anchorEnd ? x - 6 - long : x + 5;
-      let row = rows.find((candidate) => start > candidate.end + 6);
-      if (!row) {
-        row = rows[1];
-        start = Math.min(row.end + 6, Math.max(4, width - 4 - long));
+      let best = null;
+      for (const start of [x + 5, x - 6 - long]) {
+        for (const row of rows) {
+          if (start < row.from || start + long > width - 4) continue;
+          if (placed.some((other) => other.row === row && start < other.end + 6 && start + long > other.start - 6)) continue;
+          const crossed = lines.filter((line, j) => j !== i && line > start - 3 && line < start + long + 3).length;
+          if (!best || crossed < best.crossed) best = { row, start, crossed };
+        }
       }
-      row.end = start + long;
-      svg.appendChild(
-        s('text', { x: start, y: row.y, 'paint-order': 'stroke', stroke: 'var(--surface)', 'stroke-width': 4, 'stroke-linejoin': 'round', style: { fill: 'var(--ink)', 'font-weight': '600' } }, text),
-      );
+      if (!best) {
+        const row = rows[1];
+        const taken = Math.max(row.from - 6, ...placed.filter((other) => other.row === row).map((other) => other.end));
+        best = { row, start: Math.min(taken + 6, Math.max(4, width - 4 - long)) };
+      }
+      placed.push({ row: best.row, start: best.start, end: best.start + long });
+      labels.push({ start: best.start, y: best.row.y, long, text });
+    });
+    svg.appendChild(figures);
+    // A label lies on a plate of the surface, as wide as its words: where two marks are
+    // close, the label of the first reaches over the line of the second, and a halo around
+    // the letters alone would let that line show through the space between the words.
+    for (const label of labels) {
+      const node = s('text', { x: label.start, y: label.y, style: { fill: 'var(--ink)', 'font-weight': '600' } }, label.text);
+      figures.appendChild(node);
+      const wide = (node.getComputedTextLength && node.getComputedTextLength()) || label.long;
+      figures.insertBefore(s('rect.label-plate', { x: label.start - 3, y: label.y - 11, width: wide + 6, height: 15, rx: 2, fill: 'var(--surface)' }), node);
     }
     if (here !== undefined && here !== null) {
       const x = position(here);
