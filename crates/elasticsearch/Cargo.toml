@@ -1,0 +1,32 @@
+[package]
+name = "laravel-elasticsearch"
+version = "0.1.0"
+description = "Elasticsearch for Laravel Rust: named connections from your .env, indices, documents, searches and bulk writes with one facade, console commands for indices and aliases, and your application's log shipped in Elastic's common schema"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "elasticsearch", "search", "logging"]
+categories = ["web-programming", "api-bindings", "database"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+base64 = "0.22"
+gethostname = "1"
+percent-encoding = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+tracing = "0.1"
+tracing-log = { version = "0.2", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "registry", "std"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true

@@ -2247,6 +2247,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-elasticsearch"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gethostname",
+ "laravel-rust",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "laravel-geospatial"
 version = "0.1.1"
 dependencies = [
