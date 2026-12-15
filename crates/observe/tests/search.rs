@@ -983,7 +983,8 @@ async fn the_examples_of_the_readme_and_the_guide_are_searches_the_lists_read(
         std::fs::read_to_string(format!("{}/{page}", env!("CARGO_MANIFEST_DIR"))).ok()
     })
     .collect();
-    let guide = pages.contains("# Searching");
+    // The guide is not part of the published crate. There the lists still read every example.
+    let guide = std::fs::metadata(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/search.md")).is_ok();
     let all = json_of(&app, "/observe/api/entries").await;
     let id = all["rows"][0]["id"].as_str().expect("an execution");
 
