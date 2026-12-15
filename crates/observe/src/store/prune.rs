@@ -132,7 +132,7 @@ async fn fold(application: &str, now: i64) -> laravel::Result<u64> {
                 })
                 .collect();
 
-            for chunk in rows.chunks(100) {
+            for chunk in super::write::portions(&rows, 64) {
                 db::table("observe_rollups")
                     .upsert(
                         chunk.to_vec(),
@@ -167,7 +167,7 @@ async fn fold(application: &str, now: i64) -> laravel::Result<u64> {
                 })
                 .collect();
 
-            for chunk in edges.chunks(200) {
+            for chunk in super::write::portions(&edges, 128) {
                 db::table("observe_edges")
                     .upsert(
                         chunk.to_vec(),

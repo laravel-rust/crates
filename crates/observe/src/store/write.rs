@@ -54,6 +54,33 @@ fn signed(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
+/// Cut rows into portions whose sizes are powers of two, the largest first: 37 rows at
+/// most 32 at a time are portions of 32, 4 and 1.
+///
+/// A connection prepares every statement it runs and keeps it, and a statement that writes
+/// several rows is another statement for every number of rows. What a process recorded in
+/// five seconds comes in any number, so each table had a hundred statements kept for it on
+/// every connection, which is as many as a connection keeps, and a statement for a table as
+/// wide as the figures' takes hundreds of kilobytes. SQLite holds them in the application's
+/// own memory: a server's memory climbed by tens of megabytes over its first hours, and the
+/// Instances page said so. In powers of two a table has eight statements at the most.
+pub(crate) fn portions<T>(rows: &[T], most: usize) -> impl Iterator<Item = &[T]> {
+    let whole = |count: usize| 1_usize << count.max(1).ilog2();
+    let most = whole(most);
+    let mut rest = rows;
+
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+
+        let (portion, left) = rest.split_at(most.min(whole(rest.len())));
+        rest = left;
+
+        Some(portion)
+    })
+}
+
 /// Write everything recorded since the last write. Nothing here may fail the application:
 /// a write that doesn't work is noted in the log, sparingly, and dropped.
 pub(crate) async fn flush(observe: &Observe) {
@@ -235,7 +262,7 @@ async fn write_instance(
             .set("resident", signed(used.resident))
     }));
 
-    for chunk in rows.chunks(100) {
+    for chunk in portions(&rows, 64) {
         db::table("observe_instance_rollups")
             .upsert(
                 chunk.to_vec(),
@@ -388,7 +415,7 @@ impl Observe {
 
         let hashes: Vec<String> = missing.keys().cloned().collect();
 
-        for chunk in hashes.chunks(200) {
+        for chunk in portions(&hashes, 128) {
             let now = Timestamp::now();
             let rows: Vec<Values> = chunk
                 .iter()
@@ -564,7 +591,7 @@ async fn write_rollups(
         })
         .collect();
 
-    for chunk in rows.chunks(100) {
+    for chunk in portions(&rows, 64) {
         db::table("observe_rollups")
             .upsert(
                 chunk.to_vec(),
@@ -651,7 +678,7 @@ async fn write_edges(
         .collect();
     let updates = edge_updates();
 
-    for chunk in rows.chunks(200) {
+    for chunk in portions(&rows, 128) {
         db::table("observe_edges")
             .upsert(
                 chunk.to_vec(),
@@ -718,22 +745,28 @@ async fn write_errors(
         .set("last_seen_at", db::excluded("last_seen_at"))
         .set("last_release", db::excluded("last_release"));
 
-    db::table("observe_errors")
-        .upsert(rows, ["application", "hash"], updates)
-        .await?;
+    for portion in portions(&rows, 32) {
+        db::table("observe_errors")
+            .upsert(portion.to_vec(), ["application", "hash"], updates.clone())
+            .await?;
+    }
 
     let hashes: Vec<String> = errors.keys().cloned().collect();
-    let these = || col("application").eq(observe.application()) & col("hash").is_in(hashes.clone());
+    let these = |hashes: &[String]| {
+        col("application").eq(observe.application()) & col("hash").is_in(hashes.to_vec())
+    };
 
     // An error that was marked as resolved and happens again is open again.
-    db::table("observe_errors")
-        .filter(these() & col("state").eq("resolved"))
-        .update(
-            Values::new()
-                .set("state", "open")
-                .set("resolved_at", None::<Timestamp>),
-        )
-        .await?;
+    for portion in portions(&hashes, 32) {
+        db::table("observe_errors")
+            .filter(these(portion) & col("state").eq("resolved"))
+            .update(
+                Values::new()
+                    .set("state", "open")
+                    .set("resolved_at", None::<Timestamp>),
+            )
+            .await?;
+    }
 
     for seen in errors.values() {
         if let Some(uid) = &seen.entry_uid {
@@ -747,13 +780,19 @@ async fn write_errors(
         }
     }
 
-    let found: Vec<(i64, String)> = db::table("observe_errors")
-        .select(["id", "hash"])
-        .filter(these())
-        .get()
-        .await?;
+    let mut found = HashMap::new();
 
-    Ok(found.into_iter().map(|(id, hash)| (hash, id)).collect())
+    for portion in portions(&hashes, 32) {
+        let rows: Vec<(i64, String)> = db::table("observe_errors")
+            .select(["id", "hash"])
+            .filter(these(portion))
+            .get()
+            .await?;
+
+        found.extend(rows.into_iter().map(|(id, hash)| (hash, id)));
+    }
+
+    Ok(found)
 }
 
 /// How much of a text the package's tables hold as it is.
@@ -937,7 +976,7 @@ async fn write_entries(
 ) -> laravel::Result<()> {
     let settings = &observe.recorder.settings;
 
-    for chunk in entries.chunks(50) {
+    for chunk in portions(entries, 32) {
         let rows = |fit: Fit| -> Vec<Values> {
             chunk
                 .iter()
@@ -1011,20 +1050,24 @@ async fn write_entries(
 
     // What executions did is sent a few megabytes at a time: a database takes only so much
     // in one statement.
-    let send = async |group: &[(&Entry, String)]| {
-        insert_fitting(observe, "observe_entry_details", |fit| {
-            group
-                .iter()
-                .map(|(entry, payload)| {
-                    Values::new()
-                        .set("uid", entry.uid.as_str())
-                        .set("application", settings.application.as_str())
-                        .set("payload", fit.whole(payload))
-                        .set("started_at", timestamp(entry.started_at))
-                })
-                .collect()
-        })
-        .await
+    let send = async |group: &[(&Entry, String)]| -> laravel::Result<()> {
+        for portion in portions(group, 32) {
+            insert_fitting(observe, "observe_entry_details", |fit| {
+                portion
+                    .iter()
+                    .map(|(entry, payload)| {
+                        Values::new()
+                            .set("uid", entry.uid.as_str())
+                            .set("application", settings.application.as_str())
+                            .set("payload", fit.whole(payload))
+                            .set("started_at", timestamp(entry.started_at))
+                    })
+                    .collect()
+            })
+            .await?;
+        }
+
+        Ok(())
     };
     let mut group: Vec<(&Entry, String)> = Vec::new();
     let mut size = 0;
@@ -1055,7 +1098,7 @@ async fn write_entries(
 async fn write_logs(observe: &Observe, logs: &[PendingLog]) -> laravel::Result<()> {
     let settings = &observe.recorder.settings;
 
-    for chunk in logs.chunks(200) {
+    for chunk in portions(logs, 128) {
         insert_fitting(observe, "observe_logs", |fit| {
             chunk
                 .iter()
@@ -1146,6 +1189,37 @@ mod size {
 
     fn size<F: Future>(_: &F) -> usize {
         std::mem::size_of::<F>()
+    }
+
+    #[test]
+    fn rows_are_cut_into_portions_of_powers_of_two_the_largest_first() {
+        let sizes = |count: usize, most: usize| -> Vec<usize> {
+            let rows: Vec<usize> = (0..count).collect();
+            let cut: Vec<&[usize]> = portions(&rows, most).collect();
+
+            // Nothing is lost, repeated or out of order.
+            assert_eq!(cut.concat(), rows);
+
+            cut.iter().map(|portion| portion.len()).collect()
+        };
+
+        assert_eq!(sizes(0, 64), Vec::<usize>::new());
+        assert_eq!(sizes(1, 64), [1]);
+        assert_eq!(sizes(37, 32), [32, 4, 1]);
+        assert_eq!(sizes(37, 64), [32, 4, 1]);
+        assert_eq!(sizes(64, 64), [64]);
+        assert_eq!(sizes(200, 64), [64, 64, 64, 8]);
+        // A limit that is no power of two is the power below it.
+        assert_eq!(sizes(250, 100), [64, 64, 64, 32, 16, 8, 2]);
+        assert_eq!(sizes(3, 0), [1, 1, 1]);
+
+        // However many rows come, a table sees eight sizes at the most.
+        let seen: std::collections::BTreeSet<usize> =
+            (0..=1_000).flat_map(|count| sizes(count, 128)).collect();
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            [1, 2, 4, 8, 16, 32, 64, 128]
+        );
     }
 
     /// A tick, a task in the background and a request each hold the future they run by
