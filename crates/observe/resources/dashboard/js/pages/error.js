@@ -24,14 +24,21 @@ export function error({ outlet, shell, params }) {
 
   /**
    * While a change is on its way every button rests, so a second press cannot cross it.
-   * Otherwise only the one for the state the error is already in does.
+   * Otherwise only the one for the state the error is already in does. A button that rests
+   * says so and does nothing, and is not disabled: a disabled button gives up the
+   * keyboard's focus, and the reader who pressed it would have to find their place again.
    */
   const rest = (resting) => {
-    for (const button of head.querySelectorAll('.panel-tools button')) button.disabled = resting || button.dataset.state === current;
+    for (const button of head.querySelectorAll('.panel-tools button')) button.setAttribute('aria-disabled', String(resting || button.dataset.state === current));
+  };
+
+  /** A press on a button: one that rests does nothing. */
+  const press = (button, state) => {
+    if (button.getAttribute('aria-disabled') !== 'true') mark(state);
   };
 
   async function mark(state) {
-    if (busy) return;
+    if (busy || state === current) return;
     busy = true;
     problem.hidden = true;
     rest(true);
@@ -52,9 +59,15 @@ export function error({ outlet, shell, params }) {
 
   fill(outlet, head, problem, statsHost, volume.node, h('section.panel', { 'aria-label': 'Executions it happened in' }, h('div.panel-head', h('div', h('h2', 'Executions it happened in'), h('p', 'Open one to see what led up to it.'))), h('div.panel-flush', entriesHost)));
 
-  let stop = () => {};
+  let stop = null;
   reload = () => {
-    stop();
+    // One loop for the page. After a change of state it loads again, and what is on the
+    // page stays there meanwhile: a new loop would put the page out of sight until its
+    // first answer, and with it the button the reader has just pressed.
+    if (stop) {
+      stop.reload();
+      return;
+    }
     stop = live(
       outlet,
       (signal) => get(`/errors/${encodeURIComponent(params.id)}`, {}, signal),
@@ -65,7 +78,7 @@ export function error({ outlet, shell, params }) {
         // All three stay where they are and the one that is already so rests: a second
         // press in the same spot then changes nothing, instead of undoing the first.
         current = group.state;
-        const action = (state, label, primary) => h('button.btn', { type: 'button', class: primary && current !== state ? 'btn-primary' : null, disabled: current === state, dataset: { state }, onclick: () => mark(state) }, label);
+        const action = (state, label, primary) => h('button.btn', { type: 'button', class: primary && current !== state ? 'btn-primary' : null, 'aria-disabled': String(current === state), dataset: { state }, onclick: (event) => press(event.currentTarget, state) }, label);
         const actions = [action('resolved', 'Mark as resolved', true), action('ignored', 'Ignore'), action('open', 'Open again')];
 
         fill(
