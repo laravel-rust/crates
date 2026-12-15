@@ -2,6 +2,20 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.4.1
+
+Corrections from installing 0.4.0 from crates.io in a new application and watching it in the browser under steady traffic.
+
+### Fixed
+
+- On the **Logs** page, every load of older lines drew every line on the page again, twice, and so did every refresh of a list that is followed. Each load took longer than the one before it: in a window of 11,000 lines the tenth took two seconds on the test machine and the thirtieth six, and a tab that went on loading stood still. A line is now drawn once and stays where it is, and the same window loads to its end in twenty seconds.
+- **Load older lines** gave up the keyboard's focus when it was pressed, so the button had to be found again for every load. The focus now stays on it, and goes to the first of the last lines when there are no more to load.
+- When the level, the search or the window was changed while older lines were on their way, the button of the new list could go on reading **Loading older lines** and do nothing.
+- On an error's page, **Mark as resolved**, **Ignore** and **Open again** put the page out of sight until its new state had been loaded, and gave up the keyboard's focus. The page now stays where it is and the focus stays on the button that was pressed.
+- In **How durations are spread**, a tall first column covered the figures of the gridlines, and the line of one mark ran through the label of another when the median and the 95th percentile lay close together. The figures are now drawn over the columns, and a label goes on the side of its line where it reaches over no other line, wherever there is such a place.
+
+Nothing changes in what is recorded or kept: there is no migration to run.
+
 ## 0.4.0
 
 Several services in one place: every pod of every service records into one database, one dashboard shows them all, and a trace follows a request from service to service.
