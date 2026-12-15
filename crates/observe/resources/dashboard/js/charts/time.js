@@ -65,13 +65,16 @@ function ladder(value, direction) {
  * a slow tail), so both stay readable on one axis. The lowest tick sits on the
  * baseline and is labelled, because the baseline is not zero.
  */
-function logAxis(min, max, yBase, yTop, format) {
-  const lo = ladder(min / 1.2, 'floor');
-  const hi = ladder(max * 1.05, 'ceil');
+function logAxis(min, max, yBase, yTop, format, unit = 1) {
+  // The steps are round in the unit the figures are written in: memory counts in 1024s,
+  // and steps that are round in bytes read "4.8 MB, 9.5 MB, 95.4 MB".
+  const step = (value, direction) => ladder(value / unit, direction) * unit;
+  const lo = step(min / 1.2, 'floor');
+  const hi = step(max * 1.05, 'ceil');
   const y = (value) => yBase + ((Math.log(Math.max(value, lo)) - Math.log(lo)) / (Math.log(hi) - Math.log(lo))) * (yTop - yBase);
   let values = [];
-  for (let v = lo; v <= hi * 1.0000001; v = ladder(v * 1.01, 'ceil')) values.push(v);
-  if (values.length > 5) values = values.filter((v) => Math.abs(Math.log10(v) - Math.round(Math.log10(v))) < 1e-9 || v === lo);
+  for (let v = lo; v <= hi * 1.0000001; v = step(v * 1.01, 'ceil')) values.push(v);
+  if (values.length > 5) values = values.filter((v) => Math.abs(Math.log10(v / unit) - Math.round(Math.log10(v / unit))) < 1e-9 || v === lo);
   while (values.length > 5) values = values.filter((_, i) => i % 2 === 0);
   return { y, ticks: values.map((v) => ({ y: y(v), label: format(v) })) };
 }
@@ -291,7 +294,7 @@ export function timeLines(container, options) {
     let yScale;
     let ticks;
     if (positive.length === present.length && max / min >= 8) {
-      const axis = logAxis(min, max, height - PAD.bottom, PAD.top, opts.format);
+      const axis = logAxis(min, max, height - PAD.bottom, PAD.top, opts.format, opts.unit ? opts.unit(max) : 1);
       yScale = axis.y;
       ticks = axis.ticks;
     } else {

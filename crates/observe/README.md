@@ -486,7 +486,7 @@ An application that records can show other services beside its own data: leave i
 
 ### Pods, namespaces and clusters
 
-Every process says where it runs, and the Instances page lists a service's processes under their cluster and namespace. In Kubernetes the pod's name and its namespace are found without any setting. The rest is yours to say, for example with the Downward API:
+Every process says where it runs, and the Instances page lists a service's servers and queue workers under their cluster and namespace. In Kubernetes the pod's name and its namespace are found without any setting. The rest is yours to say, for example with the Downward API:
 
 ```yaml
 env:
@@ -516,9 +516,9 @@ Memory is what a process holds of its own: its heap and its stacks, which is wha
 
 A process whose memory only grows runs out in the end, usually at night. Observe points such a process out on the Instances page, on the overview and beside the Instances link, with how fast it grows and when it reaches its limit:
 
-> billing-5b8d6-m3n7v has gained 163.3 MB in 1 hour, 163.3 MB an hour, and has not given any of it back. At this rate it reaches its limit of 6 GB in about 36 hours.
+> billing-5b8d6-m3n7v has gained 164.4 MB in 1 hour, 164.4 MB an hour, and has not given any of it back. At this rate it reaches its limit of 6 GB in about 35 hours.
 
-A process is pointed out when, in the window you are looking at, the memory it holds of its own climbs along a line to the window's end, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes thirty readings: half an hour in the window of an hour, where there is a reading a minute, and longer in a longer window, where they are further apart. The last hour shows it soonest. What a process takes when it starts is not counted as growth, and memory that climbs and is given back, as a cache that is cleared does, is not pointed out.
+A process is pointed out when, in the window you are looking at, the memory it holds of its own climbs along a line up to its latest reading, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. A process that has stopped is still pointed out in a window that holds its climb: one that was killed for running out of memory is the one you are looking for. That takes thirty readings: half an hour in the window of an hour, where there is a reading a minute, and longer in a longer window, where they are further apart. The last hour shows it soonest. What a process takes when it starts is not counted as growth, and memory that climbs and is given back, as a cache that is cleared does, is not pointed out.
 
 It says that memory is being kept, not where. The usual places are a cache or a map with no limit, a list that is added to and never cleared, and tasks that are started and never end.
 
@@ -681,7 +681,7 @@ Observe is not a port of one PHP package. It covers ground that Laravel for PHP 
 | The `viewTelescope` and `viewPulse` gates | `ObserveConfig::allow`, or `OBSERVE_TOKEN` |
 | Pulse's slow requests, slow queries, slow jobs and slow outgoing requests cards | The Slow queries and Slow functions pages, and each page's list sorted by 95th percentile or total time, with every operation counted, not only the slow ones |
 | Pulse's exceptions card | The Errors page |
-| Pulse's servers card | The Instances page: every process with its processor time and memory, against its container's limits |
+| Pulse's servers card | The Instances page: every server and queue worker with its processor time and memory, against its container's limits |
 | Nightwatch's and Pulse's view of several applications | `OBSERVE_MODE`: every service records into one database, and one dashboard shows them all |
 | Pulse's `Pulse::record` for your own measurements | Not yet. See [What comes next](#what-comes-next) |
 | Nightwatch's timeline of a single request, job or command | The Traces page, and each execution's waterfall |

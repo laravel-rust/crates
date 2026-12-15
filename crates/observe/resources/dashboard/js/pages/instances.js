@@ -5,7 +5,7 @@ import { h, s, fill } from '../core/dom.js';
 import { get } from '../core/api.js';
 import { href, live } from '../core/router.js';
 import { ago, bytes, count, dayTime, duration, plural, span } from '../core/format.js';
-import { byteTicks, linear } from '../core/scale.js';
+import { byteTicks, byteUnit, linear } from '../core/scale.js';
 import { rangeWords, serviceName } from '../core/state.js';
 import { timeLines } from '../charts/time.js';
 import { badge, chartPanel, dataTable, failureCell, notice, panel, stat } from '../ui/parts.js';
@@ -56,7 +56,12 @@ function about(hours) {
 function growthSentence(row) {
   const growth = row.growth;
   const gained = growth.to - growth.from;
-  let text = `${nameOf(row)} has gained ${bytes(Math.round(gained))} in ${span(growth.over * 1000)}, ${bytes(Math.round(growth.per_hour))} an hour, and has not given any of it back.`;
+  const grew = `${bytes(Math.round(gained))} in ${span(growth.over * 1000)}, ${bytes(Math.round(growth.per_hour))} an hour`;
+  // A process that has stopped is still pointed out for the window that holds its climb:
+  // one that was killed for running out of memory is the one being looked for. Its memory
+  // grew, and reaches no limit any more.
+  if (!row.up) return `${nameOf(row)} had gained ${grew}, and had not given any of it back when it was last heard from, ${ago(row.seen_at)}.`;
+  let text = `${nameOf(row)} has gained ${grew}, and has not given any of it back.`;
   if (growth.hours_left !== null && growth.hours_left !== undefined && row.memory_limit) {
     text += ` At this rate it reaches its limit of ${bytes(row.memory_limit)} in ${about(growth.hours_left)}.`;
   }
@@ -177,7 +182,7 @@ export function instances({ outlet, shell }) {
   const statsHost = h('div.stats');
   const growingHost = h('div');
   const tableHost = h('div');
-  const memory = chartPanel({ title: 'Memory', make: (el) => timeLines(el, { format: bytes, ticks: byteTicks }), format: bytes, mark: 'line' });
+  const memory = chartPanel({ title: 'Memory', make: (el) => timeLines(el, { format: bytes, ticks: byteTicks, unit: byteUnit }), format: bytes, mark: 'line' });
   // What the figure is, once and where it is first read.
   const OWN = 'Its heap and its stacks: what a process asked for and has not given back. The files it has mapped are left out.';
 
@@ -209,7 +214,7 @@ export function instances({ outlet, shell }) {
               title: 'Memory that keeps growing',
               note: 'A process that takes more and more and gives nothing back runs out in the end.',
               body: [
-                growing.map((row) => h('div.advice', h('div.advice-head', badge('warning', 'Keeps growing'), h('strong', nameOf(row))), h('p', growthSentence(row)))),
+                growing.map((row) => h('div.advice', h('div.advice-head', badge('warning', row.up ? 'Keeps growing' : 'Kept growing'), h('strong', nameOf(row))), h('p', growthSentence(row)))),
                 h(
                   'p.muted',
                   { style: { 'margin-top': '0.75rem' } },
@@ -231,7 +236,7 @@ export function instances({ outlet, shell }) {
           { from: data.from, to: data.to, slot: data.slot, t: data.t, series: charted.map((row, index) => ({ label: nameOf(row), color: SERIES[index], values: row.memory_series })) },
           {
             legendValues: charted.map((row) => bytes(row.memory)),
-            noteText: rows.length > charted.length ? `The memory of its own that each process held, for the ${charted.length} that held the most of ${rows.length}. ${OWN}` : `The memory of its own that each process held, minute by minute. ${OWN}`,
+            noteText: rows.length > charted.length ? `The memory of its own that each process held, for the ${charted.length} that held the most of ${rows.length}. ${OWN}` : `The memory of its own that each process held through the window. ${OWN}`,
           },
         );
       }

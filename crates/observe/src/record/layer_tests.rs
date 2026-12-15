@@ -397,6 +397,47 @@ fn a_job_ends_with_its_outcome() {
     assert_eq!((sync.count, sync.failed), (2, 2));
 }
 
+/// As a command ends, the package writes what it recorded in a task in the background.
+/// Laravel opens a span for such a task, and that span is an execution like any other
+/// background task. The provider starts the task under the package's own span, which makes
+/// it the package's work: nobody's dashboard lists the writes of the dashboard.
+#[test]
+fn a_task_the_package_starts_in_the_background_is_not_the_applications_work() {
+    let batch = record(|| {
+        let command = info_span!(target: "laravel::console", "command", command = %"queue:listen", otel.name = "queue:listen", process.exit.code = Empty, otel.status_code = Empty);
+
+        command.in_scope(|| {
+            let own = crate::provider::own_work();
+            let background = own.in_scope(|| info_span!(target: "laravel::task", "background"));
+
+            background.in_scope(|| {
+                query(
+                    "insert into \"observe_entries\" (\"uid\") values (?)",
+                    "INSERT observe_entries",
+                );
+            });
+            drop(background);
+            drop(own);
+
+            debug!(target: "laravel::console", exit_code = 0u8, duration_ms = 20.0, "Command finished");
+        });
+    });
+
+    assert_eq!(
+        batch
+            .entries
+            .iter()
+            .map(|entry| entry.operation.kind)
+            .collect::<Vec<_>>(),
+        [Kind::Command],
+        "the command, and no background task beside it"
+    );
+    assert!(
+        batch.entries[0].spans.is_empty(),
+        "what the package's task did is not among the command's spans"
+    );
+}
+
 #[test]
 fn work_started_by_an_execution_stays_on_its_trace() {
     let batch = record(|| {

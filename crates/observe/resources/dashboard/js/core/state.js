@@ -177,10 +177,16 @@ export function serviceParams() {
   return scope.service ? { service: scope.service } : {};
 }
 
-/** The window in plain words for sentences: "the last hour", or two timestamps. */
+/**
+ * The window in plain words, for a sentence that goes on "in ...": "the last hour", or
+ * "the window from Dec 15, 21:48 to 22:48". Two ends on one day name the day once.
+ */
 export function rangeWords(format) {
   if (range.preset) return `the ${PRESETS.find((p) => p.key === range.preset).words}`;
-  return `${format(range.from)} to ${format(range.to)}`;
+  const from = format(range.from);
+  const to = format(range.to);
+  const day = from.slice(0, from.lastIndexOf(', ') + 2);
+  return `the window from ${from} to ${day && to.startsWith(day) ? to.slice(day.length) : to}`;
 }
 
 export function setPreset(key) {

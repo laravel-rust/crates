@@ -54,7 +54,7 @@ Under their cluster and namespace, each process shows:
 - **Memory**: what it holds of its own now, against its limit, with a small line of how that went over the window. Its own memory is its heap and its stacks. The files it has mapped are left out, because the system takes those back when memory is short; point at the figure for what it holds with them, which is what `ps` and `top` show.
 - **Memory growth**, when its memory keeps growing.
 
-The chart above the list draws the memory of each process, minute by minute. With more than eight processes it draws the eight that held the most.
+The chart above the list draws the memory of each process through the window: a reading a minute in the window of an hour, and further apart in a longer one. With more than eight processes it draws the eight that held the most.
 
 Processor time and memory are read on Linux, and the limits are those of the control groups a process is in: its container's, or the ones systemd gives a service. Elsewhere the processes are listed without them.
 
@@ -64,11 +64,11 @@ Processor time and memory are read on Linux, and the limits are those of the con
 
 A process whose memory only grows is pointed out in a panel of its own:
 
-> billing-5b8d6-m3n7v has gained 163.3 MB in 1 hour, 163.3 MB an hour, and has not given any of it back. At this rate it reaches its limit of 6 GB in about 36 hours.
+> billing-5b8d6-m3n7v has gained 164.4 MB in 1 hour, 164.4 MB an hour, and has not given any of it back. At this rate it reaches its limit of 6 GB in about 35 hours.
 
 The last sentence is there when the process has a limit. The same process is counted on the overview, under **What stands out**, and beside the Instances link in the navigation.
 
-A process is pointed out when the memory it holds of its own climbs along a line to the end of the window, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. That takes thirty readings: half an hour in the window of an hour, where there is a reading a minute, and two and a half hours in the window of six, where they are five minutes apart. The last hour shows it soonest, and the 15 minute window never does. What a process takes when it starts is not counted, and memory that climbs and is given back is not pointed out: that is use, not loss.
+A process is pointed out when the memory it holds of its own climbs along a line up to its latest reading, gains at least a tenth and at least 8 MB, and never comes back down by more than a twentieth. A process that has stopped is still pointed out in a window that holds its climb, as one that kept growing: the pod that was killed for running out of memory is the one you are looking for. That takes thirty readings: half an hour in the window of an hour, where there is a reading a minute, and two and a half hours in the window of six, where they are five minutes apart. The last hour shows it soonest, and the 15 minute window never does. What a process takes when it starts is not counted, and memory that climbs and is given back is not pointed out: that is use, not loss.
 
 It tells you that memory is being kept, not where. The usual places are a cache or a map with no limit, a list that is added to and never cleared, and tasks that are started and never end.
 

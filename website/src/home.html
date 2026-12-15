@@ -201,7 +201,7 @@ pub fn configure() -&gt; ApplicationBuilder {
 
       <div class="finding">
         <div>
-          <h3>Every process, and memory that keeps growing</h3>
+          <h3>Every pod, and memory that keeps growing</h3>
           <p>Each pod with its namespace and cluster, whether it is up, what it ran, and the processor time and memory it used against its container's limits. A process whose memory only grows is pointed out, with how fast and when it reaches its limit.</p>
         </div>
         <figure class="shot"><img src="guide/images/instances-growing.png" alt="The Instances page of a billing service: a panel says that its one process has gained memory steadily for most of an hour without giving any back, with the rate per hour, over a chart of its memory climbing."></figure>
@@ -248,7 +248,7 @@ pub fn configure() -&gt; ApplicationBuilder {
             <tr><td>Telescope's request, command, job and schedule watchers</td><td>The Requests, Commands, Jobs and Scheduled tasks pages, and each execution's waterfall</td></tr>
             <tr><td>Telescope's query, cache, mail and HTTP client watchers</td><td>The Queries, Cache, Mail and Outgoing requests pages</td></tr>
             <tr><td>Pulse's slow requests, queries, jobs and outgoing requests</td><td>The Slow queries and Slow functions pages, with every operation counted, not only the slow ones</td></tr>
-            <tr><td>Pulse's servers card</td><td>The Instances page: every process with its processor time and memory, against its container's limits</td></tr>
+            <tr><td>Pulse's servers card</td><td>The Instances page: every server and queue worker with its processor time and memory, against its container's limits</td></tr>
             <tr><td>Nightwatch's timeline of one request, job or command</td><td>The Traces page, and each execution's waterfall</td></tr>
             <tr><td>Nightwatch's exceptions and issue tracking</td><td>The Errors page, with the states open, resolved and ignored</td></tr>
             <tr><td>The <code>viewTelescope</code> and <code>viewPulse</code> gates</td><td><code>ObserveConfig::allow</code>, or <code>OBSERVE_TOKEN</code></td></tr>

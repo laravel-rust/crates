@@ -29,8 +29,13 @@ export function niceTicks(max, target = 4, whole = false) {
  */
 export function byteTicks(max, target = 3) {
   if (!(max > 0)) return [0, 1024];
-  const unit = [1024 ** 3, 1024 ** 2, 1024].find((size) => max >= size) || 1;
+  const unit = byteUnit(max);
   return niceTicks(max / unit, target, unit === 1).map((value) => value * unit);
+}
+
+/** The unit an amount of memory is written in: the bytes of a KB, an MB or a GB. */
+export function byteUnit(max) {
+  return [1024 ** 3, 1024 ** 2, 1024].find((size) => max >= size) || 1;
 }
 
 const MINUTE = 60_000;

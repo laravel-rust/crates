@@ -67,6 +67,12 @@ where
         // A console command ends before the next tick would run, so what it recorded is
         // written as it finishes. Laravel waits for background work before the process ends.
         layer = layer.on_command_finished(|| {
+            // Laravel opens a span of its own for a task in the background, and such a span
+            // is an execution. Opened under this package's span it is this package's work:
+            // without that, the write a queue worker makes as it stops was listed among the
+            // application's background tasks.
+            let own = own_work();
+            let _within = own.enter();
             let written = laravel::task::background(
                 async {
                     let observe = laravel::resolve::<Observe>().await?;
