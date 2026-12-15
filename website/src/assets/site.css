@@ -160,6 +160,8 @@ code,
 kbd,
 pre {
   font-family: var(--mono);
+  /* A search or a command shows the characters that are typed: >= stays two of them. */
+  font-variant-ligatures: none;
   font-size: 0.875em;
 }
 
@@ -294,6 +296,8 @@ pre {
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   font-family: var(--mono);
+  /* A search or a command shows the characters that are typed: >= stays two of them. */
+  font-variant-ligatures: none;
   font-size: 0.9375rem;
 }
 
