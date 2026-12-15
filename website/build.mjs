@@ -28,6 +28,9 @@ const REPO = "https://github.com/laravel-rust/crates";
 const TREE = `${REPO}/tree/main/crates/observe`;
 const BLOB = `${REPO}/blob/main/crates/observe`;
 const RAW_ART = "https://raw.githubusercontent.com/laravel-rust/crates/main/crates/observe/art/";
+// Who writes and maintains the package, named in the footer of every page.
+const AUTHOR = "Muhammad Usama Riaz";
+const AUTHOR_URL = "https://www.linkedin.com/in/muhammad-usama-riaz-b0a778b1/";
 
 const version = (await readFile(path.join(crate, "Cargo.toml"), "utf8")).match(/^version\s*=\s*"([^"]+)"/m)[1];
 
@@ -140,6 +143,7 @@ function layout({ title, description, depth, page, body, canonical, modules = []
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}">
+  <meta name="author" content="${AUTHOR}">
   <meta name="color-scheme" content="light dark">
   <link rel="canonical" href="${SITE_URL}/observe/${canonical}">
   <link rel="icon" href="${up}assets/favicon.svg" type="image/svg+xml">
@@ -169,6 +173,7 @@ ${body}
   <footer class="colophon">
     <div class="colophon-inner">
       <p class="colophon-name">Observe for Laravel Rust <span>${version}</span></p>
+      <p class="colophon-author">Written and maintained by <a href="${AUTHOR_URL}" rel="author noopener">${AUTHOR}</a>.</p>
       <nav aria-label="More">
         <a href="${up}guide/index.html">Guide</a>
         <a href="${up}docs.html">Documentation</a>
@@ -236,6 +241,8 @@ const tape = await import(pathToFileURL(path.join(here, "src/assets/tape.js")).h
 const first = tape.firstReading();
 const fills = {
   version,
+  author: AUTHOR,
+  "author:url": AUTHOR_URL,
   "tape:summary": first.summary,
   "tape:legend": first.legend,
   "tape:sentence": first.sentence,

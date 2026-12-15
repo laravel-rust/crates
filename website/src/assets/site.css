@@ -1097,6 +1097,25 @@ td:first-child {
   margin-left: 0.375rem;
 }
 
+.colophon-author {
+  margin: 0.25rem 0 0;
+}
+
+.colophon-author a,
+.hero .meta a {
+  /* A name stays on one line. */
+  white-space: nowrap;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.colophon-author a:hover,
+.hero .meta a:hover {
+  color: var(--ink);
+}
+
 .colophon nav {
   display: flex;
   flex-wrap: wrap;

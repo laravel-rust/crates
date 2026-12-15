@@ -541,6 +541,10 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 Please report a security issue privately through the **Security** tab of the [repository](https://github.com/laravel-rust/crates) instead of opening a public issue.
 
+## Author
+
+Observe is written and maintained by [Muhammad Usama Riaz](https://www.linkedin.com/in/muhammad-usama-riaz-b0a778b1/).
+
 ## License
 
 MIT. See [LICENSE.md](LICENSE.md).

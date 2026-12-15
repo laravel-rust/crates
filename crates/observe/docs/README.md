@@ -38,3 +38,7 @@ To install and configure the package, start with [its README](../README.md). Eve
 | Sign-in and closed pages | `/observe/login` | [Access](access.md) |
 
 The pictures in this guide come from a small shop built on Laravel Rust, with traffic sent to it for twenty minutes: product pages, a search, a cart, a checkout that sends an email from a job, a report on a table without the index it needs, and an invoice that renders a PDF on the request's thread.
+
+## Author
+
+Observe and this guide are written by [Muhammad Usama Riaz](https://www.linkedin.com/in/muhammad-usama-riaz-b0a778b1/).
