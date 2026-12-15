@@ -732,7 +732,7 @@ Please report a security issue privately through the **Security** tab of the [re
 
 ## Author
 
-Observe is written and maintained by [Muhammad Usama Riaz](https://github.com/muhammad-usama-riaz).
+Observe is written and maintained by [Muhammad Usama Riaz](https://www.linkedin.com/in/muhammad-usama-riaz-b0a778b1/) ([GitHub](https://github.com/muhammad-usama-riaz)).
 
 ## License
 
