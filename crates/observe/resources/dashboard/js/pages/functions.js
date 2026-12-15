@@ -3,11 +3,28 @@
 
 import { h, fill } from '../core/dom.js';
 import { get } from '../core/api.js';
-import { href, live } from '../core/router.js';
+import { href, live, remember } from '../core/router.js';
 import { count, dayTime, duration, percent, plural } from '../core/format.js';
 import { rangeWords } from '../core/state.js';
 import { dataTable, notice, panel } from '../ui/parts.js';
 import { flagBadges, operationHref, operationLink } from '../ui/findings.js';
+import { queryFrom, searchBar, searching, withFilter } from '../ui/search.js';
+
+const milliseconds = (us) => (us === null || us === undefined ? '' : Math.round(us) / 1000);
+
+const EXPORT = [
+  { label: 'Function', value: (row) => row.name },
+  { label: 'Kind', value: (row) => row.kind || 'function' },
+  { label: 'Module', value: (row) => row.module || '' },
+  { label: 'Location', value: (row) => row.location || '' },
+  { label: 'Stands out as', value: (row) => (row.flags || []).join(' ') },
+  { label: 'Calls', value: (row) => row.count },
+  { label: 'Median (ms)', value: (row) => milliseconds(row.p50) },
+  { label: '95th percentile (ms)', value: (row) => milliseconds(row.p95) },
+  { label: 'Total time (ms)', value: (row) => milliseconds(row.total) },
+  { label: 'Its own code (ms)', value: (row) => milliseconds(row.own) },
+  { label: 'Times it blocked', value: (row) => row.stalls },
+];
 
 function lead(data) {
   const { summary } = data;
@@ -41,16 +58,30 @@ function howTo() {
   ];
 }
 
-export function functions({ outlet, shell }) {
+export function functions({ outlet, shell, query }) {
   shell.title([{ label: 'Slow functions' }]);
 
   const leadHost = h('div');
   const functionsHost = h('div');
   const handlersHost = h('div');
+  const state = { q: queryFrom(query) };
+  let listed = [];
+
+  const bar = searchBar({
+    list: 'functions',
+    value: state.q,
+    placeholder: 'Search functions and handlers, for example why: blocking or function: render_*',
+    onSearch: (q) => {
+      state.q = q;
+      reload();
+    },
+    rows: () => ({ name: 'functions', columns: EXPORT, rows: listed }),
+  });
 
   fill(
     outlet,
     leadHost,
+    bar.node,
     panel({ title: 'Your functions', note: 'Functions you measure or instrument. The ones that are slow or keep a thread come first, then by the time they took.', body: functionsHost, flush: true }),
     panel({
       title: 'Handlers whose own code stands out',
@@ -65,7 +96,7 @@ export function functions({ outlet, shell }) {
       key: 'name',
       label: 'Function',
       grow: true,
-      cell: (row) => [h('a', { href: href(`/spans/${row.id}`) }, row.name), h('div.muted.mono.clip', [row.module, row.location].filter(Boolean).join(' · ') || '')],
+      cell: (row) => [withFilter(h('a', { href: href(`/spans/${row.id}`) }, row.name), bar, 'function', row.name), h('div.muted.mono.clip', [row.module, row.location].filter(Boolean).join(' · ') || '')],
     },
     { key: 'flags', label: 'Stands out as', cell: (row) => flagBadges(row.flags) },
     { key: 'count', label: 'Calls', num: true, cell: (row) => count(row.count) },
@@ -88,27 +119,46 @@ export function functions({ outlet, shell }) {
     { key: 'open', label: '', cell: (row) => h('a', { href: operationHref(row.kind, row.id) }, 'Slowest runs') },
   ];
 
-  const stop = live(
-    outlet,
-    (signal) => get('/functions', {}, signal),
-    (data) => {
-      fill(leadHost, lead(data));
-      fill(
-        functionsHost,
-        dataTable({ columns: functionColumns, rows: data.functions, empty: notice('No functions of your own in this window', ...howTo()) }),
-        data.summary.more ? h('p.table-foot.muted', `${plural(data.summary.more, 'more function')} ran in this window. These are the ${count(data.functions.length)} that matter most.`) : null,
-      );
-      fill(
-        handlersHost,
-        dataTable({
-          columns: handlerColumns,
-          rows: data.handlers,
-          empty: notice('No handler stands out', h('p', `No route, job, command or task spent ${count(data.slow_ms)} ms or more per call in its own code, and none kept a thread for too long.`)),
-        }),
-        data.handlers.length ? h('div.panel-body', h('p.muted', 'To see inside a handler, name the parts you suspect:'), howTo().slice(1)) : null,
-      );
-    },
-  );
+  let stop = null;
+  function reload() {
+    remember({ q: bar.forAddress() });
+    // One loop for the page: a new search or order asks it to load again.
+    if (stop) {
+      stop.reload();
+      return;
+    }
+    stop = live(
+      outlet,
+      (signal) => searching(bar, (q) => get('/functions', { q }, signal)),
+      (data) => {
+        listed = data.functions.concat(data.handlers);
+        fill(leadHost, lead(data));
+        fill(
+          functionsHost,
+          dataTable({
+            columns: functionColumns,
+            rows: data.functions,
+            empty: data.searched ? notice('No function matches the search', h('p', 'Change the search to see others.')) : notice('No functions of your own in this window', ...howTo()),
+          }),
+          data.summary.more
+            ? h('p.table-foot.muted', `${plural(data.summary.more, 'more function')} ${data.searched ? 'match' : 'ran in this window'}. These are the ${count(data.functions.length)} that matter most.`)
+            : null,
+        );
+        fill(
+          handlersHost,
+          dataTable({
+            columns: handlerColumns,
+            rows: data.handlers,
+            empty: data.searched
+              ? notice('No handler that stands out matches the search', h('p', 'Only the handlers whose own code is slow or keeps a thread are searched here.'))
+              : notice('No handler stands out', h('p', `No route, job, command or task spent ${count(data.slow_ms)} ms or more per call in its own code, and none kept a thread for too long.`)),
+          }),
+          data.handlers.length ? h('div.panel-body', h('p.muted', 'To see inside a handler, name the parts you suspect:'), howTo().slice(1)) : null,
+        );
+      },
+    );
+  }
+  reload();
 
   return {
     destroy() {

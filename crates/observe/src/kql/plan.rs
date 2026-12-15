@@ -422,6 +422,18 @@ impl Node {
             Self::Test(..) => false,
         }
     }
+
+    fn pins(&self, name: &str) -> bool {
+        match self {
+            // The other parts can only narrow down what the one that pins it finds.
+            Self::And(parts) => parts.iter().any(|part| part.pins(name)),
+            Self::Or(parts) => !parts.is_empty() && parts.iter().all(|part| part.pins(name)),
+            Self::Test(Place::Field(field), Test::Whole(pattern)) => {
+                field.name == name && pattern.plain().is_some_and(|text| !text.is_empty())
+            }
+            Self::Not(_) | Self::Test(..) => false,
+        }
+    }
 }
 
 impl Plan {
@@ -462,6 +474,14 @@ impl Plan {
     /// Whether the query names one of the list's fields.
     pub(crate) fn mentions(&self, field: &str) -> bool {
         self.root.mentions(field)
+    }
+
+    /// Whether every row the query can find has one of a few values, written out in full,
+    /// in this field: `trace: 4bf9...` does, alone or with more tests beside it, and so
+    /// does `trace: (4bf9... or 51ac...)`. A wildcard, a `not`, or an `or` whose other
+    /// side leaves the field open does not.
+    pub(crate) fn pins(&self, field: &str) -> bool {
+        self.root.pins(field)
     }
 }
 

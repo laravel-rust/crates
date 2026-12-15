@@ -110,6 +110,17 @@ impl Window {
         (self.to + 999).div_euclid(1_000)
     }
 
+    /// The window as its figures cover it, in milliseconds. Figures are kept by the
+    /// minute, so the first and the last minute count whole. A list that the figures
+    /// count, as the log lines are, covers the same stretch: else the count and the list
+    /// would differ by what happened in the rest of those two minutes.
+    pub(crate) fn whole_minutes(&self) -> (i64, i64) {
+        (
+            self.first_second() * 1_000,
+            (self.last_second() + 59).div_euclid(60) * 60_000,
+        )
+    }
+
     /// The start of every chart slot, in milliseconds.
     pub(crate) fn slots(&self) -> Vec<i64> {
         let first = self.from.div_euclid(self.slot * 1_000) * self.slot;
@@ -1104,9 +1115,9 @@ fn logs_wanted(application: &str, window: Option<&Window>, filter: &LogFilter) -
     let mut wanted = col("application").eq(application);
 
     if let Some(window) = window {
-        wanted = wanted
-            & col("logged_at").ge(moment(window.from))
-            & col("logged_at").lt(moment(window.to));
+        let (from, to) = window.whole_minutes();
+
+        wanted = wanted & col("logged_at").ge(moment(from)) & col("logged_at").lt(moment(to));
     }
 
     if let Some(level) = filter.level {
@@ -1219,6 +1230,29 @@ mod tests {
         assert_eq!(Window::resolve(Some("24h"), None, None, NOW).slot, 900);
         assert_eq!(Window::resolve(Some("7d"), None, None, NOW).slot, 7_200);
         assert_eq!(Window::resolve(Some("30d"), None, None, NOW).slot, 21_600);
+    }
+
+    #[test]
+    fn the_figures_of_a_window_cover_whole_minutes() {
+        let minute = 1_796_496_360_000;
+        assert_eq!(minute % 60_000, 0);
+
+        // From twenty and a half seconds past a minute, for a quarter of an hour.
+        let window = Window::resolve(None, Some(minute + 20_500), Some(minute + 920_500), NOW);
+        assert_eq!(window.whole_minutes(), (minute, minute + 960_000));
+
+        // A window that starts and ends on a minute covers just that.
+        let window = Window::resolve(None, Some(minute), Some(minute + 900_000), NOW);
+        assert_eq!(window.whole_minutes(), (minute, minute + 900_000));
+
+        // Every slot of a chart lies inside it, and it inside the slots.
+        let window = Window::resolve(None, Some(minute + 20_500), Some(minute + 920_500), NOW);
+        let (from, to) = window.whole_minutes();
+        let slots = window.slots();
+        assert!(slots[0] <= from);
+        assert!(slots[slots.len() - 1] + window.slot * 1_000 >= to);
+        assert_eq!(window.slot_of(from / 1_000), 0);
+        assert_eq!(window.slot_of((to - 1) / 1_000), slots.len() - 1);
     }
 
     #[test]

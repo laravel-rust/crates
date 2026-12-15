@@ -105,6 +105,14 @@ const ICONS = {
   sun: 'M8 5a3 3 0 110 6 3 3 0 010-6zM8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3 3l1.2 1.2M11.8 11.8L13 13M13 3l-1.2 1.2M4.2 11.8L3 13',
   moon: 'M13.2 9.6A5.6 5.6 0 016.4 2.8a5.6 5.6 0 106.8 6.8z',
   refresh: 'M13 8a5 5 0 11-1.6-3.7M13 2.5v2.4h-2.4',
+  plus: 'M8 3.5v9M3.5 8h9',
+  minus: 'M3.5 8h9',
+  help: 'M8 1.5a6.5 6.5 0 110 13 6.5 6.5 0 010-13zM6.2 6.3a1.9 1.9 0 113 1.5c-.7.5-1.2.9-1.2 1.8M8 11.6v.1',
+  download: 'M8 2.5v8M4.8 7.6L8 10.8l3.2-3.2M2.8 13.5h10.4',
+  clock: 'M8 1.5a6.5 6.5 0 110 13 6.5 6.5 0 010-13zM8 4.5V8l2.4 1.6',
+  graph: 'M2 3h4v3H2zM10 2h4v3h-4zM10 11h4v3h-4zM6 4.5h1.8a1 1 0 011 1v6a1 1 0 001 1H10M8.8 3.6H10',
+  sequence: 'M3.5 2v12M12.5 2v12M3.5 5h8M10 3.6L11.6 5 10 6.4M12.5 10h-8M6 8.6L4.4 10 6 11.4',
+  waterfall: 'M2 3.5h6M5 6.8h6M8 10.1h4M10 13.4h4',
 };
 
 /** A 16-unit line icon by name. Decorative unless given a label. */
@@ -134,4 +142,13 @@ export function copyButton(text, label = 'Copy') {
     }, 1600);
   });
   return button;
+}
+
+/** Hand the reader a file made here, in the page: a list as CSV. */
+export function download(name, type, text) {
+  const link = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }

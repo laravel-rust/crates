@@ -1,13 +1,23 @@
 // One execution: a single request, job run, command run or scheduled run,
 // with everything it did laid out on its own clock.
 
-import { h, fill, copyButton } from '../core/dom.js';
+import { h, fill, icon, copyButton } from '../core/dom.js';
 import { get } from '../core/api.js';
-import { href, live } from '../core/router.js';
-import { clockMillis, dayTime, duration, methodAndName } from '../core/format.js';
+import { href, live, remember } from '../core/router.js';
+import { clockMillis, dayTime, duration, methodAndName, plural } from '../core/format.js';
 import { waterfall } from '../charts/waterfall.js';
+import { graph } from '../charts/graph.js';
+import { sequence } from '../charts/sequence.js';
 import { KINDS, KIND_NOUNS, badge, facts, notice, outcomeBadge, panel } from '../ui/parts.js';
+import { searchBar, tooLong } from '../ui/search.js';
 import { entriesTable } from './operation.js';
+
+/** The ways to look at what an execution did. */
+const VIEWS = [
+  { key: 'waterfall', label: 'Waterfall', icon: 'waterfall', make: waterfall, note: 'Every span on the execution\'s own clock. Select one to see its details.' },
+  { key: 'graph', label: 'Graph', icon: 'graph', make: graph, note: 'What called what, from left to right. Calls of the same thing from the same place are one box.' },
+  { key: 'sequence', label: 'Sequence', icon: 'sequence', make: sequence, note: 'What the application called, from top to bottom, with a lifeline for each thing it talked to.' },
+];
 
 const LEVEL_STATE = { ERROR: 'critical', WARN: 'warning' };
 
@@ -60,11 +70,130 @@ function logLine(log, startedAt) {
   );
 }
 
-export function entry({ outlet, shell, params }) {
+export function entry({ outlet, shell, params, query }) {
   shell.title([{ label: 'Traces', path: '/traces' }, { label: 'Loading' }]);
 
   let fall = null;
   let drawn = null;
+  let latest = null;
+  const state = {
+    view: VIEWS.some((view) => view.key === query.get('view')) ? query.get('view') : 'waterfall',
+    // What to find among the spans. It has a name of its own in the address: `q` is the
+    // search of the list an execution is opened from.
+    find: (query.get('find') || '').trim(),
+  };
+  // The spans the search found, or null while nothing is searched for.
+  let found = null;
+  const foundNote = h('span.search-note', { role: 'status' });
+  const viewHost = h('div.panel-flush', { id: 'view-panel', role: 'tabpanel' });
+  const legendHost = h('div');
+  const noteHost = h('p');
+  const tabs = h('div.tabs.tabs-inline', { role: 'tablist', 'aria-label': 'How to look at what it did' });
+  const spansPath = `/entries/${encodeURIComponent(params.id)}/spans`;
+  // Only the answer to the search that was asked for last counts.
+  let asked = 0;
+
+  /** Mark the spans a search finds, in whichever view is shown. */
+  async function find(q) {
+    asked += 1;
+    const mine = asked;
+    if (!q) {
+      bar.read('');
+      found = null;
+      foundNote.textContent = '';
+      if (fall) fall.highlight(null);
+      return;
+    }
+    const long = tooLong(q);
+    if (long) {
+      bar.fail(long, q);
+      return;
+    }
+    try {
+      const data = await get(spansPath, { q });
+      if (mine !== asked) return;
+      bar.read(q);
+      found = new Set(data.matched || []);
+      // The execution itself heads its spans, and is counted apart from them.
+      const inner = found.size - (found.has(0) ? 1 : 0);
+      const spans = plural(data.of - 1, 'span');
+      if (!found.size) foundNote.textContent = `None of the ${spans} matches.`;
+      else if (!inner) foundNote.textContent = `The execution itself matches; none of its ${spans} does.`;
+      else foundNote.textContent = `${inner} of ${spans} ${inner === 1 ? 'matches' : 'match'}${found.has(0) ? ', and so does the execution itself' : ''}. What matches is highlighted, the rest is grey.`;
+      if (fall) fall.highlight(found);
+    } catch (error) {
+      if (mine !== asked) return;
+      if (error.status === 422 && error.body && error.body.error) {
+        // What the search before it found stays marked, and the bar says so.
+        bar.fail(error, q);
+        return;
+      }
+      foundNote.textContent = error.status ? error.message : 'The server did not answer. Try the search again.';
+    }
+  }
+
+  // The bar is built once and outlives every redraw, so that what is typed in it stays.
+  const bar = searchBar({
+    list: 'spans',
+    value: state.find,
+    placeholder: 'Find spans, for example kind: query and duration > 10ms',
+    onSearch: (q) => {
+      state.find = q;
+      remember({ find: bar.forAddress() });
+      find(q);
+    },
+  });
+
+  /** Change to another view of the same execution, with the span that was selected. */
+  function pick(key) {
+    if (key === state.view) return;
+    const kept = fall ? fall.selected() : null;
+    state.view = key;
+    remember({ view: key === 'waterfall' ? null : key });
+    show(kept);
+  }
+
+  /** Draw what the execution did in the view that is chosen, keeping the span that was selected. */
+  function show(chosen) {
+    if (fall) fall.destroy();
+    const view = VIEWS.find((item) => item.key === state.view);
+    // The tabs are drawn again: a reader who moves between them with the arrows stays on them.
+    const held = tabs.contains(document.activeElement);
+    fill(
+      tabs,
+      VIEWS.map((item, index) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            id: `view-tab-${item.key}`,
+            'aria-selected': String(item.key === state.view),
+            'aria-controls': 'view-panel',
+            // One stop for the Tab key; the arrows move between the views.
+            tabindex: item.key === state.view ? '0' : '-1',
+            onclick: () => pick(item.key),
+            onkeydown: (event) => {
+              const to = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: VIEWS.length - 1 }[event.key];
+              if (to === undefined) return;
+              event.preventDefault();
+              pick(VIEWS[(to + VIEWS.length) % VIEWS.length].key);
+            },
+          },
+          icon(item.icon),
+          item.label,
+        ),
+      ),
+    );
+    if (held) tabs.querySelector('[aria-selected="true"]').focus();
+    viewHost.setAttribute('aria-labelledby', `view-tab-${state.view}`);
+    fall = view.make(latest, { selected: chosen });
+    const dropped = latest.dropped_spans ? ` ${latest.dropped_spans} more are counted in the figures but not listed.` : '';
+    noteHost.textContent = `${plural(fall.spans.length - 1, 'span')}. ${view.note}${dropped}`;
+    fill(legendHost, fall.legend);
+    fill(viewHost, fall.node);
+    fall.highlight(found);
+  }
 
   const stop = live(
     outlet,
@@ -74,9 +203,12 @@ export function entry({ outlet, shell, params }) {
       // leaves the reader's place, selection and open span alone.
       const text = JSON.stringify(data);
       if (text === drawn) return;
+      // The search the address came with, the first time; after that the one that is shown,
+      // looked up again among the spans as they are now.
+      const sought = drawn === null ? state.find : bar.shown();
       drawn = text;
       const chosen = fall ? fall.selected() : null;
-      if (fall) fall.destroy();
+      latest = data;
       const meta = KINDS[data.kind] || KINDS.request;
       shell.title([
         { label: meta.title, path: meta.path },
@@ -118,12 +250,12 @@ export function entry({ outlet, shell, params }) {
           })
         : null;
 
-      fall = waterfall(data, { selected: chosen });
-      const dropped = data.dropped_spans ? ` ${data.dropped_spans} more are counted in the figures but not listed.` : '';
+      show(chosen);
       const timeline = h(
         'section.panel',
-        h('div.panel-head', h('div', h('h2', 'What it did'), h('p', `${fall.spans.length - 1} spans. Select one to see its details.${dropped}`)), h('div.panel-tools', fall.legend)),
-        h('div.panel-flush', fall.node),
+        h('div.panel-head', h('div', h('h2', 'What it did'), noteHost), h('div.panel-tools', tabs)),
+        h('div.panel-body.entry-find', bar.node, h('div.entry-find-row', legendHost, foundNote)),
+        viewHost,
       );
 
       const related = (data.related || []).length
@@ -135,6 +267,7 @@ export function entry({ outlet, shell, params }) {
         : panel({ title: 'Log lines written during it', body: notice('No log lines', h('p', 'Nothing was logged at the recorded level while this ran.')) });
 
       fill(outlet, summary, failure, timeline, related, logs);
+      if (sought) find(sought);
     },
   );
 

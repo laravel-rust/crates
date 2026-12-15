@@ -551,6 +551,8 @@ pub async fn slow_queries(
         Err(error) => return Ok(refused(&error)),
     };
     let mut flagged: Vec<Statement> = all.into_iter().filter(Statement::flagged).collect();
+    // How many stand out in the window, whatever a search then finds among them.
+    let stood_out = flagged.len();
     let ids: Vec<i64> = flagged.iter().map(|statement| statement.id).collect();
     let rows = read::operations_by_id(application, &ids).await?;
 
@@ -673,6 +675,7 @@ pub async fn slow_queries(
                 "slow": slow,
                 "heavy": heavy,
                 "repeated": repeated,
+                "flagged": stood_out,
                 "indexes": indexes.len(),
                 "more": more,
             },
@@ -884,6 +887,8 @@ pub async fn functions(
         .collect();
 
     let mut handlers = handlers_of(&observe, &window).await?;
+    // How many stand out in the window, whatever a search then finds among them.
+    let handlers_found = handlers.len();
     let ids: Vec<i64> = handlers.iter().map(|handler| handler.id).collect();
     let rows = read::operations_by_id(application, &ids).await?;
 
@@ -901,7 +906,6 @@ pub async fn functions(
     }
 
     handlers.sort_by(|a, b| b.own.cmp(&a.own).then(a.id.cmp(&b.id)));
-    let handlers_found = handlers.len();
     handlers.truncate(LISTED);
     let handlers: Vec<Value> = handlers
         .iter()

@@ -603,12 +603,76 @@ fn an_old_filter_is_a_phrase_in_the_usual_fields() {
 }
 
 #[test]
+fn a_query_longer_than_the_limit_is_refused_whole() {
+    // Cut short it would be another search: the `not` at its end would go, and with it
+    // the reason it was written.
+    let filler = "status: 500 or ".repeat(LIMIT / 15);
+    let query = format!("{filler}status: 500 and not kind: job");
+    let failure = error(&query, &EXECUTIONS);
+
+    assert_eq!(
+        failure.message,
+        format!(
+            "A search can be 2000 characters long at most. This one is {}.",
+            query.chars().count()
+        )
+    );
+    assert_eq!(pointed(&query, &failure), &query[LIMIT..]);
+
+    // A query of exactly the limit is read.
+    let exact = format!("name: {}", "a".repeat(LIMIT - 6));
+    assert_eq!(exact.chars().count(), LIMIT);
+    assert!(compile(Some(&exact), &EXECUTIONS, UTC).is_ok());
+    assert!(compile(Some(&format!("{exact}a")), &EXECUTIONS, UTC).is_err());
+
+    // The limit counts characters, and what is over it is pointed at in the units a
+    // browser counts in: this fire takes two of them.
+    let fires = format!("name: {}", "🔥".repeat(LIMIT));
+    let failure = error(&fires, &EXECUTIONS);
+    assert_eq!(failure.at.start, 6 + (LIMIT - 6) * 2);
+    assert_eq!(failure.at.end, 6 + LIMIT * 2);
+    assert_eq!(pointed(&fires, &failure), "🔥".repeat(6));
+}
+
+#[test]
 fn a_plan_knows_the_fields_it_names() {
     let errors = &ERRORS;
 
     assert!(plan("state: resolved and message: timeout", errors).mentions("state"));
     assert!(plan("not (count > 3 or state: open)", errors).mentions("state"));
     assert!(!plan("message: state", errors).mentions("state"));
+}
+
+#[test]
+fn a_plan_knows_when_it_names_the_very_rows_it_wants() {
+    let executions = &EXECUTIONS;
+
+    for query in [
+        "trace: 4bf92f3577b34da6a3ce929d0e0e4736",
+        "trace: 4bf92f3577b34da6a3ce929d0e0e4736 and kind: job",
+        "kind: job and (trace: abc and failed: true)",
+        "trace: (abc or def)",
+        "trace: abc or trace: def",
+        "trace_id: abc",
+    ] {
+        assert!(plan(query, executions).pins("trace"), "{query}");
+    }
+
+    for query in [
+        "trace: 4bf9*",
+        "trace: *",
+        "not trace: abc",
+        "trace: abc or kind: job",
+        "kind: job",
+        "abc",
+        "id: abc",
+        "not (not trace: abc)",
+    ] {
+        assert!(!plan(query, executions).pins("trace"), "{query}");
+    }
+
+    assert!(plan("id: 01M9WQNZ7K00560R1NBN75P6GV", executions).pins("id"));
+    assert!(plan("execution: 01M9WQNZ7K00560R1NBN75P6GV", executions).pins("id"));
 }
 
 #[test]

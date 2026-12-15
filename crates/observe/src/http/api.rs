@@ -20,11 +20,15 @@ use crate::store::read::{
     Window,
 };
 
-/// How many operations a page of the list shows.
+/// How many operations a page of the list shows unless it is asked for more, and how many
+/// it shows at most.
 const PER_PAGE: usize = 50;
+const PER_PAGE_MOST: usize = 500;
 
-/// How many executions a list shows at a time, and how far down a list goes.
+/// How many executions a list shows unless it is asked for more, how many it shows at
+/// most, and how far down a list goes.
 const ENTRIES_SHOWN: u64 = 50;
+const ENTRIES_MOST: u64 = 500;
 const ENTRIES_REACH: u64 = 5_000;
 
 /// How many log lines a list shows at a time.
@@ -56,6 +60,8 @@ pub struct View {
     tz: Option<i32>,
     /// How many rows of a list to pass over, for the rows after the first ones.
     offset: Option<u64>,
+    /// How many rows of a list to show, when more than the usual number are wanted.
+    limit: Option<u64>,
     /// Whether to count every row a list could show.
     total: Option<bool>,
     kind: Option<String>,
@@ -243,6 +249,7 @@ fn entry_json(row: &EntryRow) -> Value {
     json!({
         "id": row.uid,
         "trace_id": row.trace_id,
+        "parent": row.parent_uid,
         "kind": row.kind,
         "operation_id": row.operation_id,
         "name": row.name,
@@ -567,10 +574,15 @@ pub async fn operations(
 
     let total = rows.len();
     let page = view.page.unwrap_or(1).max(1);
+    let per = view.limit.map_or(PER_PAGE, |limit| {
+        usize::try_from(limit)
+            .unwrap_or(PER_PAGE_MOST)
+            .clamp(1, PER_PAGE_MOST)
+    });
     let shown: Vec<(i64, Sums, i64)> = rows
         .into_iter()
-        .skip((page - 1) * PER_PAGE)
-        .take(PER_PAGE)
+        .skip((page - 1).saturating_mul(per))
+        .take(per)
         .collect();
     let ids: Vec<i64> = shown.iter().map(|(id, _, _)| *id).collect();
 
@@ -599,7 +611,7 @@ pub async fn operations(
             "summary": { "totals": totals_json(&summary.totals, None), "series": series_json(&window, &summary) },
             "total": total,
             "page": page,
-            "per": PER_PAGE,
+            "per": per,
             "searched": plan.is_some(),
             "rows": listed,
         }),
@@ -715,8 +727,14 @@ pub async fn entries(
             .as_ref()
             .map(|plan| plan.to_sql(Dialect::current()).condition),
     };
-    // A trace is looked up wherever it is, not only inside the window.
-    let window = filter.trace.is_none().then(|| view.window());
+    // A trace or an execution that is asked for by its whole name is looked up whenever
+    // it ran, not only inside the window: who pastes one from a log line or a bug report
+    // rarely knows which hour it was.
+    let anytime = filter.trace.is_some()
+        || plan
+            .as_ref()
+            .is_some_and(|plan| plan.pins("trace") || plan.pins("id"));
+    let window = (!anytime).then(|| view.window());
     let order = if order == "slowest" {
         Order::Slowest
     } else {
@@ -725,6 +743,9 @@ pub async fn entries(
     let filtered = plan.is_some() || filter.user.is_some() || filter.trace.is_some();
     let application = observe.application();
     let offset = view.offset.unwrap_or(0).min(ENTRIES_REACH);
+    let limit = view
+        .limit
+        .map_or(ENTRIES_SHOWN, |limit| limit.clamp(1, ENTRIES_MOST));
     // One row more than is shown says whether there are more.
     let mut rows = found(
         read::entries(
@@ -732,13 +753,13 @@ pub async fn entries(
             window.as_ref(),
             &filter,
             order,
-            ENTRIES_SHOWN + 1,
+            limit + 1,
             offset,
         )
         .await,
         filtered,
     )?;
-    let shown = usize::try_from(ENTRIES_SHOWN).unwrap_or(usize::MAX);
+    let shown = usize::try_from(limit).unwrap_or(usize::MAX);
     let more = rows.len() > shown && offset < ENTRIES_REACH;
     rows.truncate(shown);
 
@@ -755,6 +776,8 @@ pub async fn entries(
         "rows": rows.iter().map(entry_json).collect::<Vec<_>>(),
         "more": more,
         "total": total,
+        "searched": plan.is_some(),
+        "anytime": anytime,
     })))
 }
 
@@ -875,7 +898,6 @@ pub async fn entry(
         json!({
             "instance": row.instance,
             "release": row.release,
-            "parent": row.parent_uid,
             "typical": { "p50": usual.percentile(0.5), "p95": usual.percentile(0.95), "count": usual.count },
             "error": error,
             "attrs": detail.attrs,

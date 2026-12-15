@@ -6,7 +6,7 @@ import { niceTicks } from '../core/scale.js';
 import { KIND_COLORS, KIND_LABELS, badge, facts, sql } from '../ui/parts.js';
 
 /** Order spans parent-first by start time and note how deep each one sits. */
-function arrange(spans) {
+export function arrange(spans) {
   const children = new Map();
   for (const span of spans) {
     const key = span.parent ?? 'root';
@@ -28,7 +28,8 @@ function arrange(spans) {
 
 const HIDDEN_ATTRS = new Set(['db.query.text']);
 
-function detail(span, total, blocking) {
+/** Everything that is known about one span. */
+export function spanDetail(span, total, blocking) {
   const statement = span.attrs && span.attrs['db.query.text'];
   const blocked = blocking && span.stall >= blocking;
   const rest = Object.entries(span.attrs || {}).filter(([key]) => !HIDDEN_ATTRS.has(key));
@@ -93,6 +94,7 @@ export function waterfall(entry, { selected = null } = {}) {
   prune.observe(ticksHost);
 
   const body = h('div');
+  const rows = [];
   let open = null;
 
   for (const span of spans) {
@@ -122,12 +124,13 @@ export function waterfall(entry, { selected = null } = {}) {
       }
       row.setAttribute('aria-expanded', String(expand));
       slot.hidden = !expand;
-      if (expand && !slot.firstChild) fill(slot, detail(span, total, blocking));
+      if (expand && !slot.firstChild) fill(slot, spanDetail(span, total, blocking));
       open = expand ? { row, slot, id: span.id } : null;
     };
     row.addEventListener('click', toggle);
     body.appendChild(row);
     body.appendChild(slot);
+    rows.push({ row, id: span.id });
     if (selected !== null && span.id === selected) toggle();
   }
 
@@ -144,6 +147,13 @@ export function waterfall(entry, { selected = null } = {}) {
     spans,
     /** The id of the span whose details are open, or null. */
     selected: () => (open ? open.id : null),
+    /** Mark the spans among these as found and grey the rest. `null` shows them all as they are. */
+    highlight(ids) {
+      for (const { row, id } of rows) {
+        row.dataset.found = String(Boolean(ids) && ids.has(id));
+        row.dataset.dim = String(Boolean(ids) && !ids.has(id));
+      }
+    },
     destroy: () => prune.disconnect(),
   };
 }

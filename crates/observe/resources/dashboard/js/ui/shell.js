@@ -216,7 +216,8 @@ export function shell(root) {
         title,
         h(
           'div.crumbs',
-          crumbs.slice(0, -1).map((crumb) => [h('a', { href: href(crumb.path) }, crumb.label), h('span', { 'aria-hidden': 'true' }, '/')]),
+          // A link that is cut short on a narrow screen says its whole name when pointed at.
+          crumbs.slice(0, -1).map((crumb) => [h('a', { href: href(crumb.path), title: crumb.label }, crumb.label), h('span', { 'aria-hidden': 'true' }, '/')]),
           h('h1', last.method ? [h('span.method', last.method), ' '] : null, last.label),
         ),
       );

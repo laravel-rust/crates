@@ -133,13 +133,18 @@ export function start(element, navigated) {
   document.addEventListener('click', (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest('a[href]');
-    if (!link || link.target || link.origin !== location.origin) return;
-    if (link.pathname !== config.base && !link.pathname.startsWith(`${config.base}/`)) return;
-    if (link.pathname.startsWith(`${config.base}/assets/`) || link.pathname.startsWith(`${config.base}/api/`)) return;
+    if (!link) return;
+    // A link inside a drawing keeps its address and its target as objects, not as text.
+    const drawn = typeof link.href !== 'string';
+    const target = drawn ? link.target.baseVal : link.target;
+    const to = new URL(drawn ? link.href.baseVal : link.href, location.href);
+    if (target || to.origin !== location.origin) return;
+    if (to.pathname !== config.base && !to.pathname.startsWith(`${config.base}/`)) return;
+    if (to.pathname.startsWith(`${config.base}/assets/`) || to.pathname.startsWith(`${config.base}/api/`)) return;
     // Signing in and out are pages the server draws.
-    if (link.pathname === `${config.base}/login` || link.pathname === `${config.base}/logout`) return;
+    if (to.pathname === `${config.base}/login` || to.pathname === `${config.base}/logout`) return;
     event.preventDefault();
-    navigate(link.pathname + link.search);
+    navigate(to.pathname + to.search);
   });
   render();
 }
@@ -202,7 +207,8 @@ function restoreFocus(root, held) {
 /**
  * Load data and draw it, now and again whenever the time window changes or the
  * live refresh ticks. While reloading, the previous render stays in place,
- * dimmed, so the layout never jumps. Returns a function that stops the loop.
+ * dimmed, so the layout never jumps. Returns a function that stops the loop;
+ * its `reload()` loads again at once.
  *
  * When a load fails, what `draw` built is kept, never thrown away: a later load
  * that works draws into it again. If nothing was drawn yet, or the reader may no
@@ -303,7 +309,7 @@ export function live(element, load, draw) {
   const offRefresh = onRefresh(() => run(true));
   run(false);
 
-  return () => {
+  const stop = () => {
     stopped = true;
     if (controller) controller.abort();
     failed.delete(again);
@@ -313,4 +319,12 @@ export function live(element, load, draw) {
     offRange();
     offRefresh();
   };
+  /**
+   * Load again now, because what `load` asks for changed: a search, an order. What is on
+   * screen stays, dimmed, until the answer is in, so a reader who is typing keeps their place.
+   */
+  stop.reload = () => {
+    if (!stopped) run(false);
+  };
+  return stop;
 }

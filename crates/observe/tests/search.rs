@@ -351,6 +351,90 @@ async fn a_list_of_executions_is_counted_and_read_page_by_page(
     assert_eq!(counted["total"], 20);
     assert_eq!(counted["more"], false);
 
+    // A list shows more of its rows when it is asked to, up to a limit.
+    let longer = json_of(&app, "/observe/api/entries?limit=60").await;
+    assert_eq!(longer["rows"].as_array().map(Vec::len), Some(60));
+    assert_eq!(longer["more"], true);
+    let all = json_of(&app, "/observe/api/entries?limit=100000").await;
+    assert_eq!(all["rows"].as_array().map(Vec::len), Some(61));
+    assert_eq!(all["more"], false);
+    let few = json_of(&app, "/observe/api/operations?kind=request&limit=1").await;
+    assert_eq!(few["rows"].as_array().map(Vec::len), Some(1));
+    assert_eq!(few["total"], 2);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_trace_or_an_execution_named_in_full_is_found_whenever_it_ran(
+    app: Application,
+) -> laravel::Result<()> {
+    let _recording = recorded(&app).await?;
+
+    let all = json_of(&app, "/observe/api/entries").await;
+    let taylor = all["rows"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["path"] == "/hello/taylor"))
+        .expect("the request of taylor")
+        .clone();
+    let trace = taylor["trace_id"].as_str().expect("a trace");
+    let id = taylor["id"].as_str().expect("an id");
+    assert_eq!(all["anytime"], false);
+
+    // A window that ended a day ago holds none of them.
+    let now = laravel::time::Timestamp::now().as_millisecond();
+    let yesterday = format!(
+        "entries?total=true&from={}&to={}",
+        now - 2 * 86_400_000,
+        now - 86_400_000
+    );
+    let found = |answer: &Value| -> Vec<String> {
+        answer["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .map(|row| row["path"].as_str().unwrap_or("-").to_owned())
+            .collect()
+    };
+
+    for query in ["kind: request", "user: taylor", "path: /hello/taylor"] {
+        let answer = search(&app, &yesterday, query).await;
+        assert_eq!(found(&answer), Vec::<String>::new(), "`{query}`");
+        assert_eq!(answer["anytime"], false, "`{query}`");
+        assert_eq!(answer["total"], 0, "`{query}`");
+    }
+
+    // Named in full, the trace and the execution are found whatever the window.
+    for query in [
+        format!("trace: {trace}"),
+        format!("trace: {}", trace.to_uppercase()),
+        format!("trace: {trace} and kind: request"),
+        format!("trace: ({trace} or 00000000000000000000000000000000)"),
+        format!("id: {id}"),
+        format!("execution: {id} and status: 200"),
+    ] {
+        let answer = search(&app, &yesterday, &query).await;
+        assert_eq!(found(&answer), vec!["/hello/taylor"], "`{query}`");
+        assert_eq!(answer["anytime"], true, "`{query}`");
+        assert_eq!(answer["total"], 1, "`{query}`");
+    }
+
+    // What narrows it down still does, and a part of a name is not the name in full.
+    for query in [
+        format!("trace: {trace} and kind: job"),
+        format!("trace: {}*", &trace[..8]),
+        format!("not trace: {trace}"),
+        format!("trace: {trace} or kind: request"),
+    ] {
+        let answer = search(&app, &yesterday, &query).await;
+        assert_eq!(found(&answer), Vec::<String>::new(), "`{query}`");
+    }
+
+    // The old way of asking for a trace does the same.
+    let old = json_of(&app, &format!("/observe/api/{yesterday}&trace={trace}")).await;
+    assert_eq!(found(&old), vec!["/hello/taylor"]);
+    assert_eq!(old["anytime"], true);
+
     Ok(())
 }
 
@@ -759,6 +843,73 @@ async fn a_query_that_cannot_be_read_is_answered_with_what_is_wrong(
         );
     }
     assert_eq!(fields["lists"]["logs"]["dynamic"]["prefix"], "fields.");
+
+    Ok(())
+}
+
+/// The guide's table of what a list is searched by, as `docs/search.md` writes it.
+fn guide_table(list: &Value) -> String {
+    let escape = |text: &str| text.replace('|', "\\|").replace('*', "\\*");
+    let mut lines = vec![
+        "| Field | Holds | What it is | Other names |".to_owned(),
+        "| --- | --- | --- | --- |".to_owned(),
+    ];
+
+    for field in list["fields"].as_array().expect("fields") {
+        let holds = match field["type"].as_str().expect("a type") {
+            "date" => "time",
+            "boolean" => "true or false",
+            other => other,
+        };
+        let names: Vec<String> = field["aliases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|alias| format!("`{alias}`"))
+            .collect();
+        lines.push(format!(
+            "| `{}` | {holds} | {} | {} |",
+            field["name"].as_str().expect("a name"),
+            escape(field["about"].as_str().expect("what it is")),
+            names.join(", ")
+        ));
+    }
+
+    if let Some(prefix) = list["dynamic"]["prefix"].as_str() {
+        lines.push(format!(
+            "| `{prefix}…` | any | {} | |",
+            escape(list["dynamic"]["about"].as_str().expect("what they are"))
+        ));
+    }
+
+    lines.join("\n")
+}
+
+/// The guide is written by hand, and its tables of fields by `guide_table`. A field that is
+/// added, renamed or described anew fails here until the guide says the same. The guide is
+/// not part of the published crate: without it there is nothing to compare.
+#[laravel::test(app = create)]
+async fn the_guide_lists_the_fields_as_the_api_gives_them(app: Application) -> laravel::Result<()> {
+    let Ok(guide) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/search.md"))
+    else {
+        return Ok(());
+    };
+    let fields = json_of(&app, "/observe/api/fields").await;
+    let lists = fields["lists"].as_object().expect("lists");
+    assert_eq!(lists.len(), 7);
+
+    for (name, list) in lists {
+        let table = format!(
+            "<!-- fields:{name} -->\n{}\n<!-- /fields:{name} -->",
+            guide_table(list)
+        );
+
+        assert!(
+            guide.contains(&table),
+            "docs/search.md is behind the fields of `{name}`. Its table should read:\n\n{table}\n"
+        );
+    }
 
     Ok(())
 }

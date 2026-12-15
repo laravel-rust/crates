@@ -172,7 +172,8 @@ pub(crate) struct Context {
     pub(crate) offset_minutes: i32,
 }
 
-/// The longest query that is read. A longer one is cut here.
+/// The longest query that is read, in characters. A longer one is refused: cut short, it
+/// would be another search, and nobody would have asked for it.
 pub(crate) const LIMIT: usize = 2_000;
 
 /// Read and check a query for a list. No query, or one of spaces only, is no plan: every
@@ -188,8 +189,23 @@ pub(crate) fn compile(
     let text: String = text
         .chars()
         .filter(|character| *character != '\0')
-        .take(LIMIT)
         .collect();
+    let length = text.chars().count();
+
+    if length > LIMIT {
+        let units = |characters: usize| -> usize {
+            text.chars().take(characters).map(char::len_utf16).sum()
+        };
+
+        // It points at what is over the limit.
+        return Err(KqlError::new(
+            format!("A search can be {LIMIT} characters long at most. This one is {length}."),
+            At {
+                start: units(LIMIT),
+                end: units(length),
+            },
+        ));
+    }
 
     match parse(&text)? {
         Some(query) => Plan::new(&query, schema, context).map(Some),
