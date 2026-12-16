@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-apn"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "laravel-rust 0.4.0",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-chunk-upload"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "form_urlencoded",
  "infer",
@@ -2303,7 +2303,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-composite-relations"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "laravel-rust 0.4.0",
  "serde",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-cookie-consent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "laravel-rust 0.4.0",
  "serde",
@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-deep-relations"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "laravel-rust 0.4.0",
  "serde",
@@ -2354,7 +2354,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-dynamodb"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "hmac",
@@ -2400,7 +2400,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-google-sheets-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "laravel-rust 0.4.0",
@@ -2442,7 +2442,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-imap-client"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-imap",
  "base64 0.23.1",
@@ -2477,7 +2477,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-ldap"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "laravel-rust 0.4.0",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-microsoft-teams"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "laravel-rust 0.4.0",
  "serde",
@@ -2545,7 +2545,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-onesignal-channel"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "laravel-rust 0.4.0",
  "serde",
@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-repositories"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "heck",
  "laravel-rust 0.4.0",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rollbar"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gethostname",
  "http",
@@ -3759,7 +3759,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-salesforce"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "laravel-rust 0.4.0",
@@ -3801,7 +3801,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-scout-algolia"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "fastrand",
@@ -3818,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-short-url"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "laravel-rust 0.4.0",
  "serde",

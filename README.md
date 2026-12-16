@@ -117,6 +117,8 @@ cargo fmt --all --check
 
 Tests run inside a booted Laravel Rust application, with the HTTP client and the notification system faked, so they need no network and no services.
 
+[MAINTAINING.md](MAINTAINING.md) describes how the packages follow each release of Laravel Rust, the tests that need a database or a browser, and how a release is made.
+
 ## License
 
 MIT. See [LICENSE.md](LICENSE.md).

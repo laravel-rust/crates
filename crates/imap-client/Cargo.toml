@@ -1,6 +1,6 @@
 [package]
 name = "laravel-imap-client"
-version = "0.2.0"
+version = "0.3.0"
 description = "IMAP for Laravel Rust: accounts from .env, folders, a query builder for messages, attachments, flags, IDLE with an imap:idle command and events, and in-memory mailboxes for tests"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "imap", "email", "mailbox"]
