@@ -2,7 +2,7 @@
 
 use std::pin::Pin;
 
-use laravel::db::{self, AnyQuery, Builder};
+use laravel::db::{self, Builder, Query};
 use laravel::model::Model;
 use laravel::pagination::Paginator;
 use laravel::stream::BoxStream;
@@ -137,7 +137,7 @@ impl<M: Model> ReturnsModels<M> for WithExpressions<M> {
 impl<M: Model> WithExpressions<M> {
     /// The raw query that reads `main`, a version of this query, with the model's columns first.
     #[track_caller]
-    fn select_models(&self, main: &Builder<M>) -> laravel::Result<AnyQuery<'static>> {
+    fn select_models(&self, main: &Builder<M>) -> laravel::Result<Query<'static>> {
         self.statement(self.select_statement(main, Some(M::META.table)), true)
     }
 }

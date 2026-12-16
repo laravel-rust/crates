@@ -70,13 +70,14 @@ This is a community port of [Livewire](https://livewire.laravel.com) 3, the PHP 
 
 ## Requirements
 
-- Laravel Rust 0.2, with its `minijinja` feature, which is on by default
+- Laravel Rust 0.3, with its `minijinja` feature, which is on by default
+- For Laravel Rust 0.2, use version 0.3 of this crate: `cargo add laravel-livewire@0.3`
 - Rust 1.99 or later
 - An `APP_KEY`, since components' state is signed with it. `laravel key:generate` makes one
 - For components that hold [models](#models): one of Laravel Rust's database features, `database-postgres`, `database-mysql` or `database-sqlite`, as your application already has if it uses a database
 - Some examples also use `serde`, with its `derive` feature, and `serde_json`. A new Laravel Rust application depends on both
 
-[Persistent middleware](#persistent-middleware) uses two parts of Laravel Rust that the framework keeps for its own crates: the application's route table, and running a middleware group around a handler. They are tested with Laravel Rust 0.2.0, so a later 0.2 release of the framework may need a new release of this crate before the two work together.
+[Persistent middleware](#persistent-middleware) uses two parts of Laravel Rust that the framework keeps for its own crates: the application's route table, and running a middleware group around a handler. They are tested with Laravel Rust 0.3.0, so a later 0.3 release of the framework may need a new release of this crate before the two work together.
 
 ## Installation
 
@@ -1725,7 +1726,7 @@ The page sends a component's state back with every request, and anyone can chang
 - The page can change public properties that aren't `#[locked]` and aren't models, and nothing else: no [`ModelKey`] either, at any depth, and it can't make one.
 - A model never travels with its fields. What isn't a model travels as it is and must be [`Wireable`], which no model is and no type that holds one: such a property, or such a parameter of `mount`, an action or a listener, doesn't compile.
 - Values and parameters are read with serde into the types you declared. Values nest at most 32 levels deep.
-- The update endpoint is in the `web` group, so it checks the session's CSRF token. Its body, the number of components, changes, calls and model keys in it, and the models it reads in all are limited, and each component may come once. Nothing limits how often a browser sends updates: add `Throttle` [to the endpoint](#changing-the-configuration-in-code).
+- The update endpoint is in the `web` group, so it checks the session's CSRF token. A request without that token gets a `419` there, which livewire.js shows as an expired page. Laravel's own answer for it, a `403` with the header `X-CSRF-Error: token-mismatch`, stays for every other route, and the header is on the `419` too. The endpoint's body, the number of components, changes, calls and model keys in it, and the models it reads in all are limited, and each component may come once. Nothing limits how often a browser sends updates: add `Throttle` [to the endpoint](#changing-the-configuration-in-code).
 - A redirect goes to a path or an `http` or `https` URL only. Components nest at most 64 levels deep, and one request mounts at most `LIVEWIRE_MAX_MOUNTS` of them.
 - A child component mounts with what its parent's state gives it, before its own `authorize` runs, and the page can change that state: keep `mount` free of side effects, and see [nested components](#nested-components). A child that its parent still renders can't be made to mount again with other parameters.
 - State from a deployment with another `APP_URL` or `APP_KEY`, such as staging, or from another release, is refused. So is state from before a deploy that lacks a property the component has now: no property, a `#[locked]` one least of all, takes its default because the state doesn't have it. State that names another host than the request's is refused too, but a client chooses its own `Host` header, so give each deployment its own `APP_URL` or key.

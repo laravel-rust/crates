@@ -94,7 +94,7 @@ impl IndexDefinition {
 
     /// Build the index without blocking writes to the table, which takes longer. PostgreSQL can't
     /// do it inside a transaction, so run the change on a connection, such as in a migration that
-    /// takes `&AnyConnection`.
+    /// takes `&Connection`.
     pub const fn concurrently(&mut self) -> &mut Self {
         self.concurrently = true;
         self

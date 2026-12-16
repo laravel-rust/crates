@@ -2,13 +2,13 @@
 //! crate refuses.
 
 use laravel::config::database::{ConnectionConfig, Database};
-use laravel::db::{self, AnyConnection, DatabaseManager, Driver, Value, col};
+use laravel::db::{self, Connection, DatabaseManager, Driver, Value, col};
 
 use crate::statement::{Statement, with_model_columns};
 use crate::{Error, QueriesExpressions as _, values};
 
 /// A connection to `driver` that never connects, which is all compiling needs.
-fn connection(driver: Driver) -> AnyConnection {
+fn connection(driver: Driver) -> Connection {
     let url = match driver {
         Driver::Postgres => "postgres://nobody@127.0.0.1:1/nothing",
         Driver::MySql => "mysql://nobody@127.0.0.1:1/nothing",

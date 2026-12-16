@@ -9,13 +9,15 @@ use std::sync::Arc;
 
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
-use laravel::db::{AnyTransaction, Migrations};
+use laravel::db::{Migrations, Transaction};
 use laravel::embed::Embedded;
 use laravel::foundation::ServiceProvider;
 use laravel::http::{IntoMiddleware, MiddlewareGroup};
 use laravel::routing::Router;
 use laravel::str::Str;
 use laravel::view::ViewSource;
+// For `by_name`: Laravel exports it there for its own crates.
+use laravel_database::db::migrations::MigrationsInternals as _;
 
 use crate::lang::LangSource;
 
@@ -23,7 +25,7 @@ use crate::lang::LangSource;
 pub type RollbackFuture<'a> = Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>>;
 
 /// A function that undoes one of a module's migrations, made with [`rollback!`](crate::rollback!).
-pub type Rollback = for<'a, 'b> fn(&'a mut AnyTransaction<'b>) -> RollbackFuture<'a>;
+pub type Rollback = for<'a, 'b> fn(&'a mut Transaction<'b>) -> RollbackFuture<'a>;
 
 type ConfigHook = Arc<dyn Fn(&mut Config, &Env) + Send + Sync>;
 type RouteFile = Arc<dyn Fn(&mut Router) + Send + Sync>;

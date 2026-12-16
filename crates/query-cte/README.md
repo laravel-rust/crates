@@ -57,7 +57,8 @@ It is the Laravel Rust counterpart of [staudenmeir/laravel-cte](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.2, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
+- Laravel Rust 0.3, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-query-cte@0.1`
 - Rust 1.99 or later
 - PostgreSQL, MySQL 8.0 or later, MariaDB 10.2 or later, or SQLite. Materialized hints need PostgreSQL 12 or SQLite 3.35, and cycle detection needs PostgreSQL 14 or MariaDB 10.5.2. The SQLite that Laravel Rust bundles is newer than 3.35.
 
@@ -425,7 +426,7 @@ A `WithExpressions` runs as the query builder runs its queries:
 | `exists()` | Whether there are any |
 | `cursor::<T>()` | A stream of the rows |
 | `paginate::<T>(per_page)` | A `Paginator` of the page that the request's `page` parameter asks for |
-| `into_query()` | The statement as a raw query, for `AnyRow`s |
+| `into_query()?` | The statement as a raw query, for `Row`s |
 | `to_sql()` | The statement's SQL and values, without running it |
 
 `count` and `exists` count the rows of the query in a derived table, `select count(*) from (..)`, after the expressions. `paginate` runs two statements, the count and the page, and each runs the expressions.

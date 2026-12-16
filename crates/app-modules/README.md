@@ -49,7 +49,8 @@ It is the Laravel Rust counterpart of [nwidart/laravel-modules](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.2, with a [database](https://laravel.com/rust/docs/database) driver
+- Laravel Rust 0.3, with a [database](https://laravel.com/rust/docs/database) driver
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-app-modules@0.1`
 - Rust 1.99 or later
 
 Modules may have migrations and seeders, so the crate uses Laravel's database layer. Your application chooses the driver, as every new application does, by enabling `database-postgres`, `database-mysql` or `database-sqlite` on `laravel-rust`.
@@ -401,10 +402,10 @@ Both take `--database` for another connection. `module:migrate` asks for confirm
 Laravel Rust's migrations only run forward: a migration file has no `down` function, and the framework has no rollback command. `module:migrate-rollback`, `module:migrate-reset` and `module:migrate-refresh` exist for modules that register what undoes each migration, which is handy while you shape a module's tables during development:
 
 ```rust
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_app_modules::Module;
 
-async fn drop_posts(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn drop_posts(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema().drop("posts").await
 }
 

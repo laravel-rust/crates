@@ -83,6 +83,8 @@ pub fn configure() -> ApplicationBuilder {
                 route.view("/events", "events");
                 route.view("/status", "status");
                 route.view("/embedded", "embedded");
+                // A form of the application's own, which Livewire has nothing to do with.
+                route.post("/plain-form", async || "posted");
             });
         })
         .refresh_database()

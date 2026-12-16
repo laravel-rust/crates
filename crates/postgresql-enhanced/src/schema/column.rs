@@ -149,7 +149,7 @@ impl ColumnPlan {
 /// [`change`](Self::change). Each modifier returns the column, so you may chain them.
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///
 /// tx.postgres()

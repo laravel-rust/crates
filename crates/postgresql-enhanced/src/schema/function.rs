@@ -45,7 +45,7 @@ enum Returns {
 /// A function to create, from [`Postgres::create_function`](crate::Postgres::create_function).
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel_postgresql_enhanced::{Parallel, TransactionExt as _, Volatility};
 ///
 /// tx.postgres()

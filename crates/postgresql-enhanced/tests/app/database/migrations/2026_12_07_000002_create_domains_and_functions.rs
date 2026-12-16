@@ -1,7 +1,7 @@
-use laravel::db::{AnyTransaction, col};
+use laravel::db::{Transaction, col};
 use laravel_postgresql_enhanced::{Parallel, TransactionExt as _, Volatility};
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create_domain("price", "numeric(9, 2)")
         .check(col("VALUE").ge(0))

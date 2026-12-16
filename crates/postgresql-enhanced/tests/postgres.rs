@@ -11,15 +11,16 @@
 //! the catalogs and how the objects behave. The tests of what can't run in a transaction work on
 //! the configured database itself, with names of their own, and clean up.
 
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::sqlx::postgres::types::{PgHstore, PgLTree, PgRange};
-use laravel::db::{self, AnyConnection, Direction, FromRow, col, values};
+use laravel::config::database::{ConnectionConfig, Database};
+use laravel::db::{
+    self, AssertSqlSafe, Connection, DatabaseManager, Direction, FromRow, col, values,
+};
 use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
 use laravel_postgresql_enhanced::prelude::*;
 use laravel_postgresql_enhanced::{
-    Error, Native, PostgresServiceProvider, ZeroDowntime, all_values, any_value, between_symmetric,
-    cast, full_text_search, integer_array_matches, nulls_last, uuid7, with_query, zero_downtime,
+    Error, PostgresServiceProvider, ZeroDowntime, all_values, any_value, between_symmetric, cast,
+    full_text_search, integer_array_matches, nulls_last, uuid7, with_query, zero_downtime,
 };
 use std::time::{Duration, Instant};
 
@@ -74,7 +75,7 @@ async fn text(sql: &'static str) -> laravel::Result<String> {
         .unwrap_or_default())
 }
 
-async fn texts(connection: &AnyConnection, sql: String) -> laravel::Result<Vec<String>> {
+async fn texts(connection: &Connection, sql: String) -> laravel::Result<Vec<String>> {
     let rows = connection.query(AssertSqlSafe(sql)).select().await?;
     rows.iter().map(|row| row.try_get::<String>(0)).collect()
 }
@@ -844,17 +845,22 @@ async fn named_queries_feed_the_select() -> laravel::Result<()> {
 
 #[derive(Debug, FromRow)]
 struct Typed {
-    tags: Native<Vec<i32>>,
-    seats: Native<PgRange<i32>>,
-    settings: Native<PgHstore>,
-    path: Native<PgLTree>,
+    #[db(json)]
+    tags: Vec<i32>,
+    seats_from: i32,
+    seats_to: i32,
+    seats: String,
+    #[db(json)]
+    settings: std::collections::BTreeMap<String, Option<String>>,
+    path: String,
     email: String,
     last_ip: String,
     slots: String,
 }
 
 #[laravel::test]
-async fn casts_write_and_native_reads_postgresql_types() -> laravel::Result<()> {
+async fn casts_write_postgresql_types_and_selects_read_them_as_json_and_text() -> laravel::Result<()>
+{
     let Some(app) = migrated() else { return Ok(()) };
     app.scope(async || {
         db::table("subscribers")
@@ -872,10 +878,12 @@ async fn casts_write_and_native_reads_postgresql_types() -> laravel::Result<()> 
 
         let row: Typed = db::table("subscribers")
             .select((
-                "tags",
-                "seats",
-                "settings",
-                "path",
+                db::raw!("to_jsonb(tags)").alias("tags"),
+                db::raw!("lower(seats)").alias("seats_from"),
+                db::raw!("upper(seats)").alias("seats_to"),
+                db::raw!("seats::text").alias("seats"),
+                db::raw!("hstore_to_jsonb(settings)").alias("settings"),
+                db::raw!("path::text").alias("path"),
                 "email",
                 db::raw!("last_ip::text").alias("last_ip"),
                 db::raw!("slots::text").alias("slots"),
@@ -883,11 +891,11 @@ async fn casts_write_and_native_reads_postgresql_types() -> laravel::Result<()> 
             .first()
             .await?
             .expect("the row was inserted");
-        assert_eq!(*row.tags, [1, 2, 3]);
-        assert_eq!(row.seats.start, std::ops::Bound::Included(1));
-        assert_eq!(row.seats.end, std::ops::Bound::Excluded(10));
+        assert_eq!(row.tags, [1, 2, 3]);
+        assert_eq!((row.seats_from, row.seats_to), (1, 10));
+        assert_eq!(row.seats, "[1,10)");
         assert_eq!(row.settings.get("theme"), Some(&Some("dark".to_owned())));
-        assert_eq!(row.path.to_string(), "top.science");
+        assert_eq!(row.path, "top.science");
         assert_eq!(row.email, "Typed@Example.com");
         assert_eq!(row.last_ip, "192.168.0.1/32");
         assert_eq!(row.slots, "{[1,3),[5,7)}");
@@ -1260,37 +1268,39 @@ async fn zero_downtime_gives_up_waiting_for_a_lock() -> laravel::Result<()> {
             })
             .await?;
 
-        // Another session holds the table while the migration wants to change it.
-        let pool = connection
-            .typed::<laravel::db::sqlx::Postgres>()?
-            .native_pool()
-            .await?;
-        let mut holder = pool.begin().await.map_err(laravel::Error::from)?;
-        laravel::db::sqlx::query(AssertSqlSafe(format!(
-            "lock table \"{table}\" in access exclusive mode"
-        )))
-        .execute(&mut *holder)
-        .await
-        .map_err(laravel::Error::from)?;
+        // Another session holds the table while the migration wants to change it: a second
+        // connection to the same database, whose transaction stays open around the attempt.
+        let other = DatabaseManager::new(&Database::default(), "/tmp").connect(
+            ConnectionConfig::new(url().expect("the test has a database")),
+        )?;
+        let (migrated, waited) = other
+            .transaction(async |holder| {
+                holder
+                    .query(AssertSqlSafe(format!(
+                        "lock table \"{table}\" in access exclusive mode"
+                    )))
+                    .statement()
+                    .await?;
 
-        let started = Instant::now();
-        let migrated = connection
-            .transaction(async |tx| {
-                ZeroDowntime::new()
-                    .timeout(Duration::from_secs(10))
-                    .lock_timeout(Duration::from_millis(200))
-                    .run(tx, async |tx| {
-                        tx.postgres()
-                            .alter(&table, |blueprint| {
-                                blueprint.string("name").nullable();
+                let started = Instant::now();
+                let migrated = connection
+                    .transaction(async |tx| {
+                        ZeroDowntime::new()
+                            .timeout(Duration::from_secs(10))
+                            .lock_timeout(Duration::from_millis(200))
+                            .run(tx, async |tx| {
+                                tx.postgres()
+                                    .alter(&table, |blueprint| {
+                                        blueprint.string("name").nullable();
+                                    })
+                                    .await
                             })
                             .await
                     })
-                    .await
+                    .await;
+                Ok((migrated, started.elapsed()))
             })
-            .await;
-        let waited = started.elapsed();
-        holder.rollback().await.map_err(laravel::Error::from)?;
+            .await?;
         connection.schema().drop(&table).await?;
 
         let error = migrated.unwrap_err();

@@ -2,6 +2,18 @@
 
 All notable changes to `laravel-livewire` are documented here.
 
+## 0.4.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-livewire@0.3`.
+
+### Changed
+
+- A request to the update endpoint whose CSRF token is missing or isn't the session's is answered with a `419`, as before, which livewire.js shows as an expired page. Laravel Rust 0.3 answers such a request with a `403` and the header `X-CSRF-Error: token-mismatch`, which livewire.js would show as an error, so the crate turns that answer into the `419` for its own endpoint and leaves it as it is for every other route. The header is on the `419` too. A renderer for `TokenMismatch` in your application's `with_errors` comes before the crate's, for the update endpoint as well.
+- The types of rows, connections and migrations have Laravel's new names, as its upgrade guide lists them: `laravel::db::Row` was `AnyRow`, `Connection` was `AnyConnection`, `Transaction` was `AnyTransaction`. Rename them where your components and migrations name them.
+- `laravel-livewire-macros` is 0.4.0, the same version as this crate, with no change of its own.
+
+Nothing changes in how components are written, in their templates or in what the browser sends and receives.
+
 ## 0.3.0
 
 This release is 0.3.0 rather than 0.2.1 because a few of its fixes change behaviour that an application on 0.2.0 may rely on: `validate` without rules fails, a form struct's rules see the form's own fields, an unsaved model no longer travels in a property, and a view with more than one root element fails in debug mode. `laravel-livewire-macros` is 0.3.0 too, and this crate asks for exactly that version, because the code the macros write calls functions that are new in this release. An application on 0.2.0 keeps the 0.2.0 macros.

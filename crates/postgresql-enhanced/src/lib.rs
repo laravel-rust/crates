@@ -3,7 +3,6 @@
 mod command;
 mod config;
 mod error;
-mod native;
 mod on;
 mod provider;
 mod query;
@@ -15,7 +14,6 @@ mod zero_downtime;
 
 pub use config::PostgresConfig;
 pub use error::Error;
-pub use native::Native;
 pub use provider::PostgresServiceProvider;
 pub use query::{
     Explain, FullTextSearch, IntoCteQuery, QueryExt, With, WithQuery, all_values, any_value,

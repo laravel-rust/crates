@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-dusk` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-dusk@0.1`.
+
+Nothing changes in how browser tests are written or run.
+
 ## 0.1.2
 
 - `visit` no longer waits, now and then, for its request's timeout of at least 30 seconds and fails with "Chrome failed: Request timed out" on a page that changes its own address with `history.replaceState` or `pushState` right after it loaded, such as a Livewire page whose `wire:init` action updates the query string. It sends `Page.navigate` to Chrome over a DevTools connection of its own and follows the navigation from the page's events, as it already did after the command. Before, chromiumoxide held Chrome's answer back until it had seen the page's `load` for itself, and it forgot that `load` when Chrome reported the page as loading again for the change of address. Of 600 visits of pages that change their address at six moments of their loading, with `replaceState` and with `pushState`, 10 hung before this release and none after it, nor any of 1,200 more visits of the kinds that hung most.

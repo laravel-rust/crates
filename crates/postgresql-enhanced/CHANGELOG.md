@@ -2,6 +2,20 @@
 
 All notable changes to `laravel-postgresql-enhanced` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-postgresql-enhanced@0.1`.
+
+### Removed
+
+- `Native<T>`, which read a column with SQLx's PostgreSQL types (`PgRange`, `PgHstore`, `PgLTree`, arrays). Laravel Rust 0.3 has its own database drivers and no SQLx underneath, and reads the types it knows: numbers, text, dates and times, JSON and UUIDs. Read a column of another type through the select: an array as `to_jsonb(tags)` into a `#[db(json)]` field of `Vec<i32>`, an `hstore` as `hstore_to_jsonb(settings)` into a `#[db(json)]` map, a range by `lower(seats)` and `upper(seats)`, and any type as `column::text`. "Reading and writing PostgreSQL types" in the README has the example.
+
+### Changed
+
+- The types of rows, raw queries and migrations have Laravel's new names, as its upgrade guide lists them: `laravel::db::Transaction` was `AnyTransaction`, `Connection` was `AnyConnection`, `Row` was `AnyRow`, `Query` was `AnyQuery`, and `AssertSqlSafe` is at `laravel::db::AssertSqlSafe`. Rename them where your migrations and queries name them, as in `tx: &mut Transaction<'_>`.
+
+Nothing else changes in the migrations, the query builder's additions or the commands.
+
 ## 0.1.1
 
 Fixes to the README, found by installing 0.1.0 from crates.io in a new application and running every example:

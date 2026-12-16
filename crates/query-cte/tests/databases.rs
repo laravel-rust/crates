@@ -13,7 +13,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use laravel::db::{self, AnyQuery, FromRow, col};
+use laravel::db::{self, FromRow, Query, col};
 use laravel::model::{HasMany, model};
 use laravel::stream::TryStreamExt as _;
 use laravel::testing::prelude::*;
@@ -605,7 +605,7 @@ async fn reading_methods_run_the_expressions(_: Database) -> laravel::Result<()>
     assert_eq!(page.total(), 2);
     assert_eq!(page.items()[0].name, "Taylor");
 
-    let query: AnyQuery<'static> = active().into_query();
+    let query: Query<'static> = active().into_query()?;
     assert_eq!(query.select().await?.len(), 2);
     Ok(())
 }

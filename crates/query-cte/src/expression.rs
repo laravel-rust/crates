@@ -1,7 +1,7 @@
 //! A common table expression: a query with a name, which the statement after it reads like a
 //! table.
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Builder, Driver, Raw, Source};
 
 use crate::Error;
@@ -33,11 +33,11 @@ enum Body {
 ///   [`db::union_all`](laravel::db::union_all) of two queries for a recursive expression.
 /// - SQL with values: `db::raw!("select {start} union all select n + 1 from numbers where n < {end}")`.
 /// - SQL text: a `&'static str`, or a string you built and checked, in
-///   [`AssertSqlSafe`](laravel::db::sqlx::AssertSqlSafe).
+///   [`AssertSqlSafe`](laravel::db::AssertSqlSafe).
 ///
 /// ```
 /// use laravel::db::{self, col};
-/// use laravel::db::sqlx::AssertSqlSafe;
+/// use laravel::db::AssertSqlSafe;
 /// use laravel_query_cte::{ExpressionQuery, IntoExpressionQuery};
 ///
 /// let from_builder = db::table("users").filter(col("active").eq(true)).into_expression_query();

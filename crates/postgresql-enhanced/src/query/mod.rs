@@ -5,7 +5,7 @@ mod cte;
 mod explain;
 mod search;
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Builder, Condition, Source};
 
 pub use self::conditions::{

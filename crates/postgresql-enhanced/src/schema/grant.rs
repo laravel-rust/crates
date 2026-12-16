@@ -19,7 +19,7 @@ enum Access {
 /// grant creates later.
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///
 /// tx.postgres().grant_connect("reporting").await?;

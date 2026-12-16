@@ -7,10 +7,10 @@
 [Laravel Rust](https://laravel.com/rust)'s database layer writes SQL that every database it supports understands. PostgreSQL can do a good deal more, and this crate adds that to your migrations and queries: extensions, views, functions, triggers, domains, partial and covering indexes, PostgreSQL's own column types, row level security, migrations that give up instead of blocking your application, query plans, lateral joins and common table expressions.
 
 ```rust,no_run
-use laravel::db::{AnyTransaction, col};
+use laravel::db::{Transaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres().create_extension_if_not_exists("citext").await?;
 
     tx.postgres()
@@ -64,7 +64,8 @@ It is the Laravel Rust counterpart of [tpetry/laravel-postgresql-enhanced](https
 
 ## Requirements
 
-- Laravel Rust 0.2, with a PostgreSQL connection
+- Laravel Rust 0.3, with a PostgreSQL connection
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-postgresql-enhanced@0.1`
 - Rust 1.99 or later
 - PostgreSQL 13 or later. A few features need a newer server, and say so: multiranges, column compression, replacing a trigger and the `search` and `cycle` clauses need PostgreSQL 14, and `nulls_not_distinct` needs PostgreSQL 15. A change that uses one of them asks the server for its version first, and fails with a message that names the feature on an older one.
 
@@ -146,10 +147,10 @@ Each method of `postgres()` returns a change that runs when you `.await` it. `to
 `postgres().create(..)` and `postgres().alter(..)` take a closure, as `tx.schema().create(..)` does. Its table has every method of Laravel Rust's blueprint, which it dereferences to, and adds PostgreSQL's column types, index options, triggers, policies and table options:
 
 ```rust,no_run
-use laravel::db::{self, AnyTransaction, col};
+use laravel::db::{self, Transaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create("bookings", |table| {
             table.id();
@@ -174,9 +175,9 @@ The framework's changes run first, then the crate's, in the order you wrote them
 A migration that changes a large table, or waits for a lock behind a long query, can block your application for as long as it takes. Wrap its changes in `zero_downtime`, and they stop and roll back once they take longer than `POSTGRES_ZERO_DOWNTIME_TIMEOUT`, one second unless you set it:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     laravel_postgresql_enhanced::zero_downtime(tx, async |tx| {
         tx.schema()
             .alter("users", |table| {
@@ -195,10 +196,10 @@ While the changes run, every statement may run for at most the limit, and wait f
 ```rust,no_run
 use std::time::Duration;
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::ZeroDowntime;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     ZeroDowntime::new()
         .timeout(Duration::from_secs(5))
         .lock_timeout(Duration::from_millis(500))
@@ -216,10 +217,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 ### Extensions
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres().create_extension("tablefunc").await?;
     tx.postgres().create_extension_if_not_exists("hstore").await?;
 
@@ -237,10 +238,10 @@ An extension's types and functions go into the first schema of the `search_path`
 Name the function's parameters, return type, language and body on the change:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create_function("sales_tax")
         .parameter("subtotal", "numeric")
@@ -254,10 +255,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 The language `sql:expression` makes the body one SQL expression. PostgreSQL 14 and later store it as `return (..)` and can inline it into the query that calls the function, which is much faster than calling it. On PostgreSQL 13 it becomes `select (..)`. A body in plain `sql` is stored as `begin atomic .. end` on PostgreSQL 14 and later, so PostgreSQL checks it when it's created and knows which tables it reads.
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::{Parallel, TransactionExt as _, Volatility};
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create_function("sales_tax")
         .or_replace()
@@ -299,10 +300,10 @@ Write a function that returns rows in `sql` where you can. In `plpgsql`, the nam
 When rows change, a trigger calls a function, one that returns `trigger`. Give the trigger a name, the function and when it fires:
 
 ```rust,no_run
-use laravel::db::{AnyTransaction, col};
+use laravel::db::{Transaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create_function("update_quota_by_projects")
         .returns("trigger")
@@ -346,10 +347,10 @@ PostgreSQL writes a row even when an update changes nothing in it. The built-in 
 A view's query is SQL, a query builder, or `db::raw!`:
 
 ```rust,no_run
-use laravel::db::{self, AnyTransaction, col};
+use laravel::db::{self, Transaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create_view("users_with_2fa", "select * from users where two_factor_secret is not null")
         .await?;
@@ -370,10 +371,10 @@ PostgreSQL stores a view's query without parameters, so the values of a query bu
 A recursive view reads itself, and needs its column names:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create_recursive_view(
             "category_tree",
@@ -390,10 +391,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 A materialized view stores the rows of its query until it's refreshed, which caches an expensive query. Created `with_no_data`, it's created at once, and can't be read until its first refresh:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create_materialized_view(
             "monthly_sales",
@@ -439,10 +440,10 @@ A concurrent refresh needs a view that has rows already, so refresh one created 
 `index`, `full_text` and `spatial_index` on the table take PostgreSQL's options, and `unique_index` adds a unique index. The blueprint's `unique` stays a unique constraint, which can't have most of these options:
 
 ```rust,no_run
-use laravel::db::{AnyTransaction, col};
+use laravel::db::{Transaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .alter("users", |table| {
             // Covering: `select first_name, last_name .. where email = ..` reads only the index.
@@ -479,10 +480,10 @@ A column is a name; a name followed by its options, such as `last_name desc null
 A full-text index takes a text search configuration, `english` unless you set one, and a weight for each column, from `A`, the most relevant, to `D`. It covers the same expression as [`full_text_search`](#full-text-search) with the same language and weights, and without weights the same as Laravel Rust's `db::search`:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .alter("books", |table| {
             table.full_text(["title", "description"]).language("spanish").weight(["A", "B"]);
@@ -496,10 +497,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 Building an index locks the table against writes until it's done. `concurrently()` builds it without the lock, which takes longer, and drops one the same way. PostgreSQL can't do either inside a transaction, so the migration takes a connection instead, and the change fails with a clear message when it's given a transaction:
 
 ```rust,no_run
-use laravel::db::AnyConnection;
+use laravel::db::Connection;
 use laravel_postgresql_enhanced::ConnectionExt as _;
 
-pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(db: &Connection) -> laravel::Result<()> {
     db.postgres()
         .alter("blog_visits", |table| {
             table.index(["url", "ip_address"]).concurrently().if_not_exists();
@@ -520,10 +521,10 @@ A concurrent build that fails leaves an invalid index behind, which `if_not_exis
 A domain is a type based on another, with a check every value must pass, such as a price that is never negative:
 
 ```rust,no_run
-use laravel::db::{self, AnyTransaction, col};
+use laravel::db::{self, Transaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres().create_domain("price", "numeric(9, 2)").check(col("VALUE").ge(0)).await?;
     tx.postgres()
         .create_domain("license_plate", "text")
@@ -543,10 +544,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 `col("VALUE")` names the value being checked. The check is named `{domain}_check`. A domain's base type can't change, but its check can, or go:
 
 ```rust,no_run
-use laravel::db::{AnyTransaction, col};
+use laravel::db::{Transaction, col};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres().change_domain_constraint("price", col("VALUE").gt(0)).await?;
     tx.postgres().drop_domain_constraint("license_plate").await?;
 
@@ -560,10 +561,10 @@ A new check is checked against the values already stored, and the change fails w
 ### Table options
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .alter("sessions", |table| {
             // Much faster writes, emptied after a crash and not replicated.
@@ -585,10 +586,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 With row level security on, a role sees and changes only the rows a policy lets it, even when your application forgets a condition somewhere:
 
 ```rust,no_run
-use laravel::db::{self, AnyTransaction};
+use laravel::db::{self, Transaction};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create("invoices", |table| {
             table.id();
@@ -650,10 +651,10 @@ Superusers and the table's owner aren't bound by policies, unless the table has 
 Laravel Rust's own `ip_address` and `mac_address` are text columns on every database. Its `vector`, `jsonb`, `uuid`, `geometry` and `geography` columns work on PostgreSQL as they are.
 
 ```rust,no_run
-use laravel::db::{self, AnyTransaction};
+use laravel::db::{self, Transaction};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create("events", |table| {
             table.identity("id").always().primary();
@@ -673,10 +674,10 @@ A column of these types takes `nullable`, `default`, `stored_as`, `comment`, `co
 `initial` gives the rows that exist when a column is added a value, while new rows get the column's default, or none:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .alter("projects", |table| {
             // Existing projects stay public, and new projects must say whether they are.
@@ -701,10 +702,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 `using` converts the values of a column whose type changes, when PostgreSQL can't cast them itself. Laravel Rust's blueprint has it, and so do the columns above:
 
 ```rust,no_run
-use laravel::db::{self, AnyTransaction};
+use laravel::db::{self, Transaction};
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .alter("products", |table| {
             // Tags were text such as `3,4,7`.
@@ -725,10 +726,10 @@ PostgreSQL can't change the type of a column that a view reads, so drop the view
 PostgreSQL gives a new role access to nothing, and grants on tables cover the tables that exist. These cover what a second role, such as one for reports, usually needs:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::TransactionExt as _;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres().grant_connect("reporting").await?;
     tx.postgres().grant_read_only("reporting").schema("public").include_future().await?;
     tx.postgres().grant_read_write("worker").include_future().await
@@ -929,38 +930,53 @@ let at_that_address = db::table("bookings")
 
 A `citext` column reads and writes as a `String` without a cast. To compare without regard to case, cast the value too, as in `col("email").eq(cast(email, "citext"))`, since a `text` value compares as text.
 
-`Native<T>` reads a column with SQLx's own types: arrays such as `Vec<i32>`, ranges such as `PgRange<i64>`, `PgHstore`, `PgLTree` and the other types of `laravel::db::sqlx::postgres::types`. Use it in a `FromRow` struct:
+Laravel Rust reads numbers, text, dates and times, JSON and UUIDs. A column of another PostgreSQL type, such as an array, a range, an `hstore` or an `ltree`, is read as what the select turns it into: an array or an `hstore` as JSON, a range by its bounds, and any type as text.
 
 ```rust,no_run
-use laravel::db::sqlx::postgres::types::PgRange;
+use std::collections::BTreeMap;
+
 use laravel::db::{self, FromRow};
-use laravel_postgresql_enhanced::Native;
 
 #[derive(FromRow)]
 struct Booking {
     id: i64,
-    during: Native<PgRange<laravel::db::sqlx::types::time::OffsetDateTime>>,
-    tags: Native<Vec<i32>>,
+    #[db(json)]
+    tags: Vec<i32>,
+    #[db(json)]
+    settings: BTreeMap<String, Option<String>>,
+    seats_from: i32,
+    seats_to: i32,
+    path: String,
 }
 
 # async fn example() -> laravel::Result<()> {
-let bookings: Vec<Booking> = db::table("bookings").select(["id", "during", "tags"]).get().await?;
+let bookings: Vec<Booking> = db::table("bookings")
+    .select((
+        "id",
+        db::raw!("to_jsonb(tags)").alias("tags"),
+        db::raw!("hstore_to_jsonb(settings)").alias("settings"),
+        db::raw!("lower(seats)").alias("seats_from"),
+        db::raw!("upper(seats)").alias("seats_to"),
+        db::raw!("path::text").alias("path"),
+    ))
+    .get()
+    .await?;
 # Ok(()) }
 ```
 
-The other types read as text: select them with `::text`, as in `db::raw!("client::text").alias("client")`. That's the only way to read a multirange, which SQLx can't decode, and the `isn` types, which have no binary form.
+`::text` reads a value as PostgreSQL prints it, as in `db::raw!("client::text").alias("client")`: a range as `[1,10)`, a multirange as `{[1,3),[5,7)}`, an `inet` as `192.168.0.1/32`.
 
-Model fields have to be types that Laravel Rust binds, so a model can read these columns with `Native<T>` but can't write them. Write them with the query builder and `cast`.
+A model can't have a field for a column of these types, since it reads its columns as they are. Leave the column out of the model, read it with the query builder as above, and write it with `cast`.
 
 ### Time-ordered UUIDs
 
 `uuid7()` generates a version 7 UUID in the database: 48 bits of the time in milliseconds, then random bits, so new keys sort by when they were made and stay close together in an index. Since the database makes it, rows inserted with plain SQL get one too:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_postgresql_enhanced::{TransactionExt as _, uuid7};
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.postgres()
         .create("comments", |table| {
             table.uuid("id").default(uuid7()).primary();
@@ -1103,7 +1119,7 @@ Tests that use `refresh_database()` run your migrations in a database of their o
 | `upsertPartial` | `db::query!` with `on conflict (..) where ..`, [as above](#returning-rows-and-upserts) |
 | `lazyByCursor` | Laravel Rust's `cursor()`, which streams the rows of one query |
 | `RefreshDataOnSave` | Nothing to do: `create!` returns the stored row, and `update_values` reloads it |
-| `IntegerArrayCast` | `Native<Vec<i32>>` to read, `cast(.., "integer[]")` to write |
+| `IntegerArrayCast` | `to_jsonb(column)` in the select and a `#[db(json)]` field of `Vec<i32>` to read, `cast(.., "integer[]")` to write |
 | `new Uuid7()`, `new Uuid7(native: true)` | `uuid7()`, `uuid7_native()` |
 
 Some things work differently:

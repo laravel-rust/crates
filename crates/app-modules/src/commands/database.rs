@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 
 use laravel::console::{Console, command};
 use laravel::container::Inject;
-use laravel::db::{AnyConnection, Seeders};
+use laravel::db::{Connection, Seeders};
 use laravel_database::db::migrations::{Migrator, Ran};
+use laravel_database::db::seeders::SeedersInternals as _;
 use serde_json::json;
 
 use super::{Direction, Setup, confirmed, fail};
@@ -14,7 +15,7 @@ use crate::Error;
 use crate::registry::ModuleInfo;
 
 /// The connection a command uses: the one named with `--database`, or the default one.
-fn connection(database: Option<&str>) -> laravel::Result<AnyConnection> {
+fn connection(database: Option<&str>) -> laravel::Result<Connection> {
     match database {
         Some(name) => laravel::db::connection(name),
         None => laravel::db::default_connection(),

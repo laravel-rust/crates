@@ -13,7 +13,7 @@ mod trigger;
 mod view;
 
 use laravel::db::schema::IntoColumns;
-use laravel::db::{AnyConnection, AnyTransaction, Condition};
+use laravel::db::{Condition, Connection, Transaction};
 
 pub use self::column::Column;
 pub use self::domain::{ChangeDomainConstraint, CreateDomain, DropDomains};
@@ -38,10 +38,10 @@ use crate::on::On;
 /// without running them.
 ///
 /// ```no_run
-/// use laravel::db::AnyTransaction;
+/// use laravel::db::Transaction;
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///
-/// pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 ///     tx.postgres().create_extension_if_not_exists("citext").await?;
 ///     tx.postgres()
 ///         .create("subscribers", |table| {
@@ -73,7 +73,7 @@ pub trait TransactionExt {
     fn postgres(&mut self) -> Postgres<'_>;
 }
 
-impl TransactionExt for AnyTransaction<'_> {
+impl TransactionExt for Transaction<'_> {
     fn postgres(&mut self) -> Postgres<'_> {
         Postgres {
             on: On::Transaction(self),
@@ -87,7 +87,7 @@ pub trait ConnectionExt {
     fn postgres(&self) -> Postgres<'_>;
 }
 
-impl ConnectionExt for AnyConnection {
+impl ConnectionExt for Connection {
     fn postgres(&self) -> Postgres<'_> {
         Postgres {
             on: On::Connection(self),

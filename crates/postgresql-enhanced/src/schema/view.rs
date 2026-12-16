@@ -1,6 +1,6 @@
 //! Views and materialized views.
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{Builder, Raw};
 
 use crate::Error;
@@ -55,7 +55,7 @@ fn sql_query(sql: &str) -> laravel::Result<String> {
 /// [`create_recursive_view`](crate::Postgres::create_recursive_view).
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel::db::{self, col};
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///
@@ -157,7 +157,7 @@ change!(CreateView);
 /// [`Postgres::create_materialized_view`](crate::Postgres::create_materialized_view).
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///
 /// tx.postgres()
@@ -322,7 +322,7 @@ change!(DropViews);
 /// [`Postgres::refresh_materialized_view`](crate::Postgres::refresh_materialized_view).
 ///
 /// ```no_run
-/// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
+/// # async fn example(db: &laravel::db::Connection) -> laravel::Result<()> {
 /// use laravel_postgresql_enhanced::ConnectionExt as _;
 ///
 /// db.postgres().refresh_materialized_view("monthly_sales").concurrently().await?;

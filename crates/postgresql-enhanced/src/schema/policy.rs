@@ -26,7 +26,7 @@ enum Command {
 /// bound by them unless the table [forces them](crate::Table::force_row_level_security).
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel::db;
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///

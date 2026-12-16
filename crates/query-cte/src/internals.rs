@@ -2,14 +2,15 @@
 //! one place: the connection a query runs on (`Builder::on`), a query on that connection
 //! (`Builder::new`), the connection's driver and a query's filters (`BuilderInternals`, which
 //! the framework exports for its own crates), and a raw query whose SQL this crate writes
-//! (`AnyQuery::__finish_template` and `AnyQuery::Failed`, which `db::query!` uses).
+//! (`Query::__finish_template`, which `db::query!` uses), and the place an error is reported at
+//! (`ErrorInternals::at`).
 //!
 //! The query builder has no `with` clause, and nothing comes before its `select`. So this crate
 //! has the builder write each part of a statement for the right database, puts the parts together
 //! itself, and runs the statement as a raw query on the connection the builder would have used.
 
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{AnyQuery, Builder, Condition, Driver, Source, Value};
+use laravel::db::AssertSqlSafe;
+use laravel::db::{Builder, Condition, Driver, Query, Source, Value};
 use laravel_database::db::BuilderInternals;
 
 /// The table name of the queries this crate only compiles, which never run.
@@ -49,7 +50,7 @@ pub(crate) fn statement<M>(
     query: &Builder<M>,
     sql: String,
     bindings: Vec<Value<'static>>,
-) -> AnyQuery<'static> {
+) -> Query<'static> {
     // `into_query` resolves the connection as the query builder does: a named connection, the
     // default one, a transaction that is open, or a connection the query was started on.
     let mut statement = on_connection_of(query, PROBE).into_query();
@@ -57,11 +58,6 @@ pub(crate) fn statement<M>(
         statement = statement.bind(value);
     }
     statement.__finish_template(AssertSqlSafe(sql), false)
-}
-
-/// A raw query that fails with `error` when it runs, as the query builder's `into_query` returns.
-pub(crate) const fn failed(error: laravel::Error) -> AnyQuery<'static> {
-    AnyQuery::Failed(error)
 }
 
 #[cfg(test)]

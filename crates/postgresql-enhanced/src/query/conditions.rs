@@ -1,6 +1,6 @@
 //! Conditions and orders PostgreSQL has and Laravel Rust's builder doesn't write.
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Condition, Direction, IntoColumn, Order, Raw, Value};
 
 use crate::raw::RawSql;

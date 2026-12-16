@@ -1,8 +1,8 @@
 //! Where a change's statements run, and the checks every change makes before it runs them.
 
+use laravel::db::AssertSqlSafe;
 use laravel::db::schema::Schema;
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{AnyConnection, AnyQuery, AnyTransaction, Driver};
+use laravel::db::{Connection, Driver, Query, Transaction};
 
 use crate::Error;
 
@@ -11,23 +11,23 @@ pub(crate) const NEWEST: u32 = u32::MAX;
 
 /// A connection, whose statements commit as they run, or a transaction, such as a migration's.
 pub(crate) enum On<'a> {
-    Connection(&'a AnyConnection),
+    Connection(&'a Connection),
     Transaction(&'a mut (dyn Statements + Send + 'a)),
 }
 
 /// A transaction, erased so a change needs one lifetime.
 pub(crate) trait Statements {
     fn driver(&self) -> Driver;
-    fn query(&mut self, sql: String) -> AnyQuery<'_>;
+    fn query(&mut self, sql: String) -> Query<'_>;
     fn schema(&mut self) -> Schema<'_>;
 }
 
-impl Statements for AnyTransaction<'_> {
+impl Statements for Transaction<'_> {
     fn driver(&self) -> Driver {
         Self::driver(self)
     }
 
-    fn query(&mut self, sql: String) -> AnyQuery<'_> {
+    fn query(&mut self, sql: String) -> Query<'_> {
         Self::query(self, AssertSqlSafe(sql))
     }
 
@@ -48,7 +48,7 @@ impl On<'_> {
         matches!(self, Self::Transaction(_))
     }
 
-    pub(crate) fn query(&mut self, sql: String) -> AnyQuery<'_> {
+    pub(crate) fn query(&mut self, sql: String) -> Query<'_> {
         match self {
             // A replica may not have the change yet, so a connection reads from the primary.
             Self::Connection(connection) => {

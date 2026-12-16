@@ -2217,10 +2217,10 @@ dependencies = [
 
 [[package]]
 name = "laravel-app-modules"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
- "laravel-rust 0.2.0",
- "laravel-rust-database 0.2.0",
+ "laravel-rust 0.3.0",
+ "laravel-rust-database 0.3.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-dusk"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chromiumoxide",
@@ -2310,7 +2310,7 @@ dependencies = [
  "futures",
  "hex",
  "hmac",
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "serde",
  "serde_json",
  "sha1 0.11.0",
@@ -2462,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-livewire"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hex",
  "hmac",
@@ -2470,8 +2470,8 @@ dependencies = [
  "inventory",
  "laravel-dusk",
  "laravel-livewire-macros",
- "laravel-rust 0.2.0",
- "laravel-rust-core 0.2.0",
+ "laravel-rust 0.3.0",
+ "laravel-rust-core 0.3.0",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-livewire-macros"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2536,18 +2536,18 @@ dependencies = [
 
 [[package]]
 name = "laravel-postgresql-enhanced"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "laravel-query-cte"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
- "laravel-rust 0.2.0",
- "laravel-rust-database 0.2.0",
+ "laravel-rust 0.3.0",
+ "laravel-rust-database 0.3.0",
  "thiserror 2.0.21",
 ]
 
@@ -2700,6 +2700,7 @@ dependencies = [
  "laravel-rust-workflow 0.3.0",
  "laravel-vite-rust",
  "log",
+ "minijinja",
  "percent-encoding",
  "regex",
  "rustls",
@@ -3248,6 +3249,7 @@ dependencies = [
  "laravel-vite-rust",
  "matchit",
  "mime_guess",
+ "minijinja",
  "multer",
  "num-bigint 0.5.1",
  "percent-encoding",

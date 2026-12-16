@@ -9,7 +9,7 @@
 use std::sync::OnceLock;
 
 use laravel::config::database::{ConnectionConfig, Database};
-use laravel::db::{AnyConnection, Builder, Condition, DatabaseManager, IntoExpr};
+use laravel::db::{Builder, Condition, Connection, DatabaseManager, IntoExpr};
 
 use crate::Error;
 use crate::sql::quote;
@@ -19,8 +19,8 @@ const COLUMN: &str = "__expression";
 const CHECK: &str = "__condition";
 
 /// A PostgreSQL connection that only compiles SQL. Its pool opens lazily, so it never connects.
-fn renderer() -> laravel::Result<&'static AnyConnection> {
-    static RENDERER: OnceLock<Result<AnyConnection, String>> = OnceLock::new();
+fn renderer() -> laravel::Result<&'static Connection> {
+    static RENDERER: OnceLock<Result<Connection, String>> = OnceLock::new();
     RENDERER
         .get_or_init(|| {
             DatabaseManager::new(&Database::default(), std::env::temp_dir())

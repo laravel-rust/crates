@@ -11,7 +11,7 @@ use crate::sql::{fragment, quote, quote_path, replace_names};
 /// trigger, so you may chain them.
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel::db::col;
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///

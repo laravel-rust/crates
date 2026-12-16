@@ -3,15 +3,15 @@
 use std::time::Instant;
 
 use laravel::console::{Console, command};
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{self, AnyConnection};
+use laravel::db::AssertSqlSafe;
+use laravel::db::{self, Connection};
 
 use crate::on::check_driver;
 use crate::schema::ConnectionExt as _;
 use crate::sql::quote_paths;
 
 /// The connection a command works on, which must be PostgreSQL.
-fn connection(command: &str, database: Option<&str>) -> laravel::Result<AnyConnection> {
+fn connection(command: &str, database: Option<&str>) -> laravel::Result<Connection> {
     let connection = match database {
         Some(name) => db::connection(name)?,
         None => db::default_connection()?,
@@ -35,7 +35,7 @@ fn listed(tables: &[String]) -> String {
 /// Naming them keeps PostgreSQL from warning about each shared catalog that only a superuser may
 /// vacuum or analyze.
 async fn tables_to(
-    connection: &AnyConnection,
+    connection: &Connection,
     tables: Vec<String>,
 ) -> laravel::Result<Option<(String, String)>> {
     if !tables.is_empty() {

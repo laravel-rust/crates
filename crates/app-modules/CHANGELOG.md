@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-app-modules` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-app-modules@0.1`.
+
+### Changed
+
+- Migrations take Laravel's renamed transaction, in the modules you have and in the ones `module:make` and `module:make-migration` write: `&mut laravel::db::Transaction<'_>` was `&mut AnyTransaction<'_>`. Rename it in your modules' migrations, as Laravel's upgrade guide says for an application's own.
+
+Nothing else changes in how modules are declared, registered or scaffolded.
+
 ## 0.1.1
 
 - A later `with_modules` call replaces the modules of an earlier one, so `src/testing.rs` may call it on top of `src/app.rs` to test with other statuses. Before, the second call registered every module twice, and the application stopped with "migrations are registered more than once".

@@ -2,11 +2,12 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use laravel::axum::http::StatusCode;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
-use laravel::http::middleware::LimitBody;
-use laravel::http::{IntoMiddleware, MiddlewareGroup};
+use laravel::http::middleware::{LimitBody, TokenMismatch};
+use laravel::http::{IntoMiddleware, IntoResponse, MiddlewareGroup};
 
 use crate::assets::NAMESPACE;
 use crate::config::LivewireConfig;
@@ -99,6 +100,22 @@ impl ServiceProvider for LivewireServiceProvider {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         let limit = config.max_payload_kilobytes.saturating_mul(1024);
+
+        // Laravel answers a request whose CSRF token is missing or isn't the session's with a
+        // `403` and the header `X-CSRF-Error: token-mismatch`. On the update endpoint that is a
+        // page whose session has ended, which livewire.js offers to reload when the answer is
+        // a `419`, as PHP's Laravel gives it, and shows as an error with any other status.
+        let update_uri = config.update_uri.clone();
+        app.errors().render(move |_: &TokenMismatch, request, _| {
+            (request.path() == update_uri).then(|| {
+                (
+                    StatusCode::from_u16(419).unwrap_or(StatusCode::FORBIDDEN),
+                    [("X-CSRF-Error", "token-mismatch")],
+                    "The page has expired.",
+                )
+                    .into_response()
+            })
+        });
 
         app.views().minijinja(crate::assets::register);
         app.views()

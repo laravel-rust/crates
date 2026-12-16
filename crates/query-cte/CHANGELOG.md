@@ -2,6 +2,17 @@
 
 All notable changes to `laravel-query-cte` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-query-cte@0.1`.
+
+### Changed
+
+- `into_query()` returns a `laravel::Result`: add a `?`. When the statement can't compile, it says so there. Before, it gave back a query that failed when it ran, which Laravel Rust 0.3 lets only its own query builder make.
+- The types of rows and raw queries have Laravel's new names, as its upgrade guide lists them: `laravel::db::Row` was `AnyRow`, `Query` was `AnyQuery`, and `AssertSqlSafe` is at `laravel::db::AssertSqlSafe`.
+
+Nothing else changes in how expressions are written or in the SQL they become.
+
 ## 0.1.1
 
 Fixes to the README, found by installing 0.1.0 from crates.io in a new application and running every example on SQLite, PostgreSQL, MySQL and MariaDB:

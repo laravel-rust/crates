@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use laravel::config::Section;
 use laravel::console::{Console, clap};
 use laravel::container::Registrar;
-use laravel::db::{AnyTransaction, seeder};
+use laravel::db::{Transaction, seeder};
 use laravel::event::{Event, listener};
 use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::testing::prelude::*;
@@ -86,11 +86,11 @@ pub async fn package_extra() -> laravel::Result<()> {
     Ok(())
 }
 
-async fn drop_posts(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn drop_posts(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema().drop("posts").await
 }
 
-async fn drop_comments(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn drop_comments(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema().drop("comments").await
 }
 

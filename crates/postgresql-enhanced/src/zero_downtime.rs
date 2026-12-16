@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::Error;
 use crate::config::PostgresConfig;
@@ -16,9 +16,9 @@ use crate::on::check_driver;
 /// [`ZeroDowntime`] to choose it for one migration.
 ///
 /// ```no_run
-/// use laravel::db::AnyTransaction;
+/// use laravel::db::Transaction;
 ///
-/// pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 ///     laravel_postgresql_enhanced::zero_downtime(tx, async |tx| {
 ///         tx.schema()
 ///             .alter("users", |table| {
@@ -36,8 +36,8 @@ use crate::on::check_driver;
 /// PostgreSQL's error when a statement waits longer for a lock, and with the migration's own
 /// error. The migration's transaction then rolls back.
 pub async fn zero_downtime<T>(
-    tx: &mut AnyTransaction<'_>,
-    migration: impl AsyncFnOnce(&mut AnyTransaction<'_>) -> laravel::Result<T>,
+    tx: &mut Transaction<'_>,
+    migration: impl AsyncFnOnce(&mut Transaction<'_>) -> laravel::Result<T>,
 ) -> laravel::Result<T> {
     ZeroDowntime::new().run(tx, migration).await
 }
@@ -52,10 +52,10 @@ pub async fn zero_downtime<T>(
 /// ```no_run
 /// use std::time::Duration;
 ///
-/// use laravel::db::AnyTransaction;
+/// use laravel::db::Transaction;
 /// use laravel_postgresql_enhanced::ZeroDowntime;
 ///
-/// pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 ///     ZeroDowntime::new()
 ///         .timeout(Duration::from_secs(5))
 ///         .lock_timeout(Duration::from_millis(500))
@@ -112,8 +112,8 @@ impl ZeroDowntime {
     /// Fails as [`zero_downtime`] does, and on a connection that isn't PostgreSQL.
     pub async fn run<T>(
         self,
-        tx: &mut AnyTransaction<'_>,
-        migration: impl AsyncFnOnce(&mut AnyTransaction<'_>) -> laravel::Result<T>,
+        tx: &mut Transaction<'_>,
+        migration: impl AsyncFnOnce(&mut Transaction<'_>) -> laravel::Result<T>,
     ) -> laravel::Result<T> {
         check_driver("zero_downtime", tx.driver())?;
         if self.timeout.is_zero() {
@@ -166,7 +166,7 @@ fn milliseconds(duration: Duration) -> String {
 
 /// Set both timeouts for the rest of the transaction.
 async fn set(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     statement_timeout: &str,
     lock_timeout: &str,
 ) -> laravel::Result<()> {

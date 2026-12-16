@@ -23,7 +23,7 @@ fn constraint_name(domain: &str) -> String {
 /// A domain to create, from [`Postgres::create_domain`](crate::Postgres::create_domain).
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel::db::col;
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///

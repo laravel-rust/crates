@@ -323,7 +323,22 @@ async fn updates_need_the_csrf_token_from_other_sites(app: Application) {
         .header("sec-fetch-site", "cross-site")
         .json(forged)
         .await
-        .assert_status(419);
+        .assert_status(419)
+        .assert_header_contains("x-csrf-error", "token-mismatch");
+
+    // The 419 is for livewire.js, which offers to reload the page. A form of the application's
+    // own gets Laravel's answer for a wrong token.
+    app.post("/plain-form")
+        .with_cookies_from(cookies)
+        .header("sec-fetch-site", "cross-site")
+        .await
+        .assert_status(403)
+        .assert_header_contains("x-csrf-error", "token-mismatch");
+    app.post("/plain-form")
+        .with_cookies_from(cookies)
+        .await
+        .assert_ok()
+        .assert_see("posted");
 
     // The token the page was given works, as it does for livewire.js over plain HTTP...
     let page = app.get("/counter").await;

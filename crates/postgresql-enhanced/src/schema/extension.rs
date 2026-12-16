@@ -7,7 +7,7 @@ use crate::sql::{quote, quote_list};
 /// or [`create_extension_if_not_exists`](crate::Postgres::create_extension_if_not_exists).
 ///
 /// ```no_run
-/// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel_postgresql_enhanced::TransactionExt as _;
 ///
 /// tx.postgres().create_extension_if_not_exists("hstore").await?;

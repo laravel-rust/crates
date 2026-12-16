@@ -4,10 +4,12 @@ use std::fmt;
 use std::panic::Location;
 
 use laravel::db::{
-    AnyQuery, Builder, Decode, FromRow, IntoColumn, MultipleRecordsFound, RecordNotFound, Value,
+    Builder, Decode, FromRow, IntoColumn, MultipleRecordsFound, Query, RecordNotFound, Value,
 };
 use laravel::pagination::Paginator;
 use laravel::stream::BoxStream;
+// For `at`, which points an error at the application's call: Laravel exports it for its own crates.
+use laravel_database::error::ErrorInternals as _;
 
 use crate::expression::{Cycle, Expression, IntoExpressionQuery};
 use crate::internals;
@@ -388,7 +390,7 @@ impl<M> WithExpressions<M> {
         &self,
         statement: laravel::Result<Statement>,
         read: bool,
-    ) -> laravel::Result<AnyQuery<'static>> {
+    ) -> laravel::Result<Query<'static>> {
         let location = Location::caller();
         let statement = statement.map_err(|error| error.at(location))?;
         let writer = read
@@ -406,11 +408,7 @@ impl<M> WithExpressions<M> {
 
     /// The raw query that reads `main` with the expressions before it.
     #[track_caller]
-    fn select<N>(
-        &self,
-        main: &Builder<N>,
-        model: Option<&str>,
-    ) -> laravel::Result<AnyQuery<'static>> {
+    fn select<N>(&self, main: &Builder<N>, model: Option<&str>) -> laravel::Result<Query<'static>> {
         self.statement(self.select_statement(main, model), true)
     }
 
@@ -451,12 +449,18 @@ impl<M> WithExpressions<M> {
         })
     }
 
-    /// Return the select as a raw query, for reading [`AnyRow`](laravel::db::AnyRow)s or setting
-    /// query options. If it can't compile, the query fails with that error when it runs.
+    /// Return the select as a raw query, for reading [`Row`](laravel::db::Row)s or setting
+    /// query options.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the connection can't be resolved, a query can't compile, or the database
+    /// lacks a feature the expressions use.
     #[track_caller]
-    pub fn into_query(self) -> AnyQuery<'static> {
+    pub fn into_query(self) -> laravel::Result<Query<'static>> {
+        let location = Location::caller();
         self.select(&self.query, None)
-            .unwrap_or_else(internals::failed)
+            .map_err(|error| error.at(location))
     }
 
     /// The statement that counts the rows of `main`, with the expressions before it.

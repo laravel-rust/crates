@@ -1,7 +1,7 @@
 //! Common table expressions: named queries a select reads from, with PostgreSQL's options.
 
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{self, AnyConnection, AnyQuery, Builder, FromRow, Value};
+use laravel::db::AssertSqlSafe;
+use laravel::db::{self, Builder, Connection, FromRow, Query, Value};
 
 use crate::Error;
 use crate::on::check_driver;
@@ -225,7 +225,7 @@ impl<M> WithQuery<M> {
         Ok((sql, bindings))
     }
 
-    fn connection_for(&self) -> laravel::Result<AnyConnection> {
+    fn connection_for(&self) -> laravel::Result<Connection> {
         let connection = match &self.connection {
             Some(name) => db::connection(name)?,
             None => db::default_connection()?,
@@ -234,13 +234,13 @@ impl<M> WithQuery<M> {
         Ok(connection)
     }
 
-    /// The statement as a raw query on its connection, for reading `AnyRow`s or setting query
+    /// The statement as a raw query on its connection, for reading `Row`s or setting query
     /// options.
     ///
     /// # Errors
     ///
     /// Fails when a query can't compile, or the connection isn't PostgreSQL.
-    pub fn into_query(self) -> laravel::Result<AnyQuery<'static>> {
+    pub fn into_query(self) -> laravel::Result<Query<'static>> {
         let connection = self.connection_for()?;
         let (sql, bindings) = self.to_sql()?;
         let mut query = connection.query(AssertSqlSafe(sql));
@@ -250,7 +250,7 @@ impl<M> WithQuery<M> {
         Ok(query)
     }
 
-    async fn checked(self) -> laravel::Result<AnyQuery<'static>> {
+    async fn checked(self) -> laravel::Result<Query<'static>> {
         let needs_14 = self
             .with
             .ctes

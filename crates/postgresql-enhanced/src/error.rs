@@ -34,7 +34,7 @@ pub enum Error {
 
     /// The statement can't run inside a transaction, and it was given one.
     #[error(
-        "{0} can't run inside a transaction. Run it on a connection instead, such as in a migration that takes `&AnyConnection`."
+        "{0} can't run inside a transaction. Run it on a connection instead, such as in a migration that takes `&Connection`."
     )]
     InTransaction(String),
 

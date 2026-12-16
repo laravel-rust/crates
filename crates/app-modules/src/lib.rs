@@ -71,10 +71,10 @@ macro_rules! modules {
 /// [`Module::rollback`].
 ///
 /// ```
-/// use laravel::db::AnyTransaction;
+/// use laravel::db::Transaction;
 /// use laravel_app_modules::Module;
 ///
-/// async fn drop_posts(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// async fn drop_posts(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 ///     tx.schema().drop("posts").await
 /// }
 ///
@@ -87,7 +87,7 @@ macro_rules! modules {
 macro_rules! rollback {
     ($function:path) => {{
         fn __rollback<'a, 'b>(
-            tx: &'a mut ::laravel::db::AnyTransaction<'b>,
+            tx: &'a mut ::laravel::db::Transaction<'b>,
         ) -> $crate::RollbackFuture<'a> {
             ::std::boxed::Box::pin($function(tx))
         }

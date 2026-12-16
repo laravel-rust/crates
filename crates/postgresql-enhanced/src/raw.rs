@@ -5,7 +5,7 @@
 //! expansion does: SQL first, then values, each with the SQL that follows it. This is the only
 //! module that uses those calls.
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Raw, Value};
 
 /// A [`Raw`] that starts with SQL written at run time.

@@ -1,8 +1,8 @@
 //! The SQL every helper writes, checked without a server, and the refusals on other databases.
 
 use laravel::config::database::{ConnectionConfig, Database};
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{self, AnyConnection, DatabaseManager, Direction, col};
+use laravel::db::AssertSqlSafe;
+use laravel::db::{self, Connection, DatabaseManager, Direction, col};
 use laravel::testing::prelude::*;
 use laravel_postgresql_enhanced::prelude::*;
 use laravel_postgresql_enhanced::{
@@ -12,7 +12,7 @@ use laravel_postgresql_enhanced::{
 };
 
 /// A PostgreSQL connection that never connects, which is all `to_sql` needs.
-fn postgres() -> AnyConnection {
+fn postgres() -> Connection {
     DatabaseManager::new(&Database::default(), std::env::temp_dir())
         .connect(ConnectionConfig::new(
             "postgres://nobody@127.0.0.1:1/nothing",
