@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-elasticsearch` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which this version requires. An application on Laravel Rust 0.3 couldn't be built with version 0.1, which brought Laravel Rust 0.2 along with it.
+
+Nothing else is different from 0.1.1, and there is nothing to change in your code: take this version when you upgrade Laravel Rust. Version 0.1 stays the one for Laravel Rust 0.2.
+
 ## 0.1.1
 
 For Laravel Rust 0.2. Version 0.2 of this crate is the same for Laravel Rust 0.3.

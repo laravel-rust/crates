@@ -47,11 +47,14 @@ Community packages for [Laravel Rust](https://laravel.com/rust). Each crate live
 
 ## Compatibility
 
-| Packages | Laravel Rust | Rust |
-| --- | --- | --- |
-| 0.1 to 0.3 | 0.2 | 1.99 or later |
+A package is released for one minor version of Laravel Rust. Cargo treats 0.2 and 0.3 as different crates, so a package built for Laravel Rust 0.2 doesn't compile in an application on 0.3. Each package's README says which Laravel Rust it needs.
 
-Laravel Rust is in beta, and a new minor version may change its API. Each package says which version it was built and tested against.
+| Package | For Laravel Rust 0.3 | For Laravel Rust 0.2 |
+| --- | --- | --- |
+| `laravel-elasticsearch` | 0.2 | 0.1 |
+| Every other package | not released yet | its current version |
+
+To take a package's version for Laravel Rust 0.2 once a newer one is out, name it: `cargo add laravel-elasticsearch@0.1`. All packages need Rust 1.99 or later.
 
 ## Installing a package
 

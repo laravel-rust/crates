@@ -54,7 +54,7 @@ async fn by_author(author: &str) -> laravel::Result<Vec<Post>> {
 
 ## Requirements
 
-- Laravel Rust 0.2. For Laravel Rust 0.3, use version 0.2 of this crate.
+- Laravel Rust 0.3. For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-elasticsearch@0.1`.
 - Elasticsearch 8 or 9. The crate's tests run against 8.19 and 9.6.
 
 ## Installation
