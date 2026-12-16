@@ -108,8 +108,11 @@ fn in_flight(span: &Id) -> (u64, u64) {
         .unwrap_or((0, 0))
 }
 
-/// Fields that repeat, under an OpenTelemetry name, what another field already says.
-const REPEATED_FIELDS: [&str; 15] = [
+/// Fields that repeat, under an OpenTelemetry or a Sentry name, what another field already
+/// says. Laravel Rust 0.4 adds the `sentry.` ones to its spans.
+const REPEATED_FIELDS: [&str; 17] = [
+    "sentry.name",
+    "sentry.op",
     "http.response.status_code",
     "url.scheme",
     "process.exit.code",

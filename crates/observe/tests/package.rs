@@ -147,6 +147,12 @@ async fn a_request_is_recorded_written_and_shown(app: Application) -> laravel::R
     assert_eq!(one["trace_id"].as_str().map(str::len), Some(32));
     assert_eq!(one["typical"]["count"], 2);
     assert_eq!(one["error"], Value::Null);
+    // What Laravel adds to its spans for its own telemetry export isn't kept as an attribute.
+    let text = one.to_string();
+    assert!(
+        !text.contains("sentry.") && !text.contains("otel."),
+        "{text}"
+    );
 
     let spans = one["spans"].as_array().expect("spans");
     assert_eq!(spans[0]["id"], 0);

@@ -1,6 +1,6 @@
 [package]
 name = "laravel-pail"
-version = "0.3.0"
+version = "0.3.1"
 description = "Tail your Laravel Rust application's logs in the terminal, live, with filters, whatever channel they are written to"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "logging", "logs", "tail"]

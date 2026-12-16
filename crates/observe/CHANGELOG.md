@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.6.1
+
+A correction from installing 0.6.0 from crates.io in a Laravel Rust 0.4 application.
+
+### Fixed
+
+- With Laravel Rust 0.4, every execution was stored with two attributes of Laravel's own telemetry export, `sentry.name` and `sentry.op`, which repeat the execution's name and kind. They are left out now, as the `otel.` fields are. Executions that 0.6.0 recorded keep the two attributes.
+
+Nothing changes in the tables: there is no migration to run.
+
 ## 0.6.0
 
 For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.5 can't be built with. Version 0.5 stays the one for applications on Laravel Rust 0.3, and 0.4 for Laravel Rust 0.2: `cargo add laravel-observe@0.5`.

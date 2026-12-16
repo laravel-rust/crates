@@ -21,9 +21,11 @@ pub(crate) enum Detail {
 /// What follows the first line is indented to start under the time.
 const INDENT: &str = "        ";
 
-/// The starts of span fields that say again, for OpenTelemetry, what another field says.
-const REPEATED: [&str; 7] = [
+/// The starts of span fields that say again, for OpenTelemetry or for Sentry, what another
+/// field says. Laravel Rust 0.4 adds the `sentry.` ones to its spans.
+const REPEATED: [&str; 8] = [
     "otel.",
+    "sentry.",
     "http.",
     "url.",
     "network.",
@@ -252,6 +254,8 @@ mod tests {
                     "path": "/orders",
                     "otel.name": "GET",
                     "otel.kind": "server",
+                    "sentry.name": "GET /orders",
+                    "sentry.op": "http.server",
                     "http.request.method": "GET",
                     "url.path": "/orders",
                     "url.scheme": "http",
