@@ -186,7 +186,7 @@ impl Observe {
     }
 
     /// The connection Observe's tables are on.
-    pub(crate) fn connection(&self) -> laravel::Result<laravel::db::AnyConnection> {
+    pub(crate) fn connection(&self) -> laravel::Result<laravel::db::Connection> {
         match self.config.store() {
             Some(name) => laravel::db::connection(name),
             None => laravel::db::default_connection(),

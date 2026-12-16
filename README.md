@@ -52,9 +52,10 @@ A package is released for one minor version of Laravel Rust. Cargo treats 0.2 an
 | Package | For Laravel Rust 0.3 | For Laravel Rust 0.2 |
 | --- | --- | --- |
 | `laravel-elasticsearch` | 0.2 | 0.1 |
+| `laravel-observe` | 0.5 | 0.4 |
 | Every other package | not released yet | its current version |
 
-To take a package's version for Laravel Rust 0.2 once a newer one is out, name it: `cargo add laravel-elasticsearch@0.1`. All packages need Rust 1.99 or later.
+To take a package's version for Laravel Rust 0.2 once a newer one is out, name it: `cargo add laravel-observe@0.4`. All packages need Rust 1.99 or later.
 
 ## Installing a package
 

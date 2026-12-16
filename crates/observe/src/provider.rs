@@ -148,8 +148,9 @@ impl ServiceProvider for ObserveServiceProvider {
 
             (
                 all.section::<ObserveConfig>().clone(),
-                all.logging.level.filter(),
-                all.logging.level.filter(),
+                // A `LogLevel` has been read as a filter once already, so it reads as one here.
+                tracing_subscriber::EnvFilter::new(all.logging.level.as_str()),
+                tracing_subscriber::EnvFilter::new(all.logging.level.as_str()),
             )
         };
 

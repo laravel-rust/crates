@@ -47,7 +47,7 @@ export function error({ outlet, shell, params }) {
       reload();
     } catch (failure) {
       let why = failure.message;
-      if (failure.status === 419) why = 'your session has expired. Reload the page and try again.';
+      if (failure.expired) why = 'your session has expired. Reload the page and try again.';
       else if (!failure.status) why = 'the server could not be reached.';
       problem.textContent = `The state was not changed: ${why}`;
       problem.hidden = false;

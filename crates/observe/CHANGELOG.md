@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.5.0
+
+For Laravel Rust 0.3, which this version requires. An application on Laravel Rust 0.3 couldn't be built with 0.4, which brought Laravel Rust 0.2 along with it. Version 0.4 stays the one for Laravel Rust 0.2.
+
+### Changed
+
+- Laravel Rust 0.3 refuses a change whose token no longer goes with the session with status 403 and says why in a header, where 0.2 answered 419. An error's page still says that the session has expired when **Mark as resolved**, **Ignore** or **Open again** is refused for that reason.
+
+Nothing changes in what is recorded or kept: there is no migration to run, and what was recorded under Laravel Rust 0.2 is shown as before.
+
 ## 0.4.1
 
 Corrections from installing 0.4.0 from crates.io in a new application and watching it in the browser under steady traffic.

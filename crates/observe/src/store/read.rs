@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{self, AnyRow, FromRow, col};
+use laravel::db::{self, FromRow, Row, col};
 use laravel::time::Timestamp;
 
 use crate::record::histogram::{BOUNDS, RANGES, column, percentile};
@@ -202,12 +202,12 @@ impl Default for Sums {
     }
 }
 
-fn unsigned(row: &AnyRow, name: &str) -> laravel::Result<u64> {
+fn unsigned(row: &Row, name: &str) -> laravel::Result<u64> {
     Ok(u64::try_from(row.try_get::<Option<i64>>(name)?.unwrap_or(0)).unwrap_or(0))
 }
 
 impl Sums {
-    fn read(row: &AnyRow) -> laravel::Result<Self> {
+    fn read(row: &Row) -> laravel::Result<Self> {
         let mut ranges = [0; RANGES];
 
         for (range, total) in ranges.iter_mut().enumerate() {
@@ -296,7 +296,7 @@ struct Slice {
 }
 
 impl FromRow for Slice {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let names = row.column_names();
         let has = |name: &str| names.contains(&name);
 
@@ -466,7 +466,7 @@ pub(crate) struct EdgeSums {
 }
 
 impl FromRow for EdgeSums {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let names = row.column_names();
         let has = |name: &str| names.contains(&name);
 
@@ -637,7 +637,7 @@ struct Folded {
 }
 
 impl FromRow for Folded {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(Self {
             operation_id: row.try_get("operation_id")?,
             kind: row.try_get("kind")?,

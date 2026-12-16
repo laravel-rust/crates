@@ -9,6 +9,8 @@ export class ApiError extends Error {
     this.status = status;
     /** What the server said besides the message: for a search it can't read, where the trouble is. */
     this.body = body;
+    /** Whether a change was refused because the page's token no longer goes with the session. */
+    this.expired = false;
   }
 }
 
@@ -47,7 +49,11 @@ async function read(response) {
   } catch {
     // Not JSON: keep the status alone.
   }
-  throw new ApiError(response.status, message || `The server answered ${response.status}.`, body);
+  const error = new ApiError(response.status, message || `The server answered ${response.status}.`, body);
+  // Laravel refuses a change whose token doesn't match the session with 403, as it refuses
+  // one that isn't allowed, and says which of the two it is in a header.
+  error.expired = response.headers.get('X-CSRF-Error') === 'token-mismatch';
+  throw error;
 }
 
 /** The reader's time zone in minutes east of UTC, for the dates a search writes without one. */

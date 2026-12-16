@@ -134,8 +134,8 @@ pub mod testing {
         let level = &app.config().logging.level;
         let layer = crate::provider::layer(
             Arc::clone(&observe.recorder),
-            level.filter(),
-            level.filter(),
+            tracing_subscriber::EnvFilter::new(level.as_str()),
+            tracing_subscriber::EnvFilter::new(level.as_str()),
             false,
         );
         let installed =

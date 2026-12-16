@@ -1,7 +1,7 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Single executions: one request, one job run, one command run, one scheduled run.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("observe_entries", |table| {
             // Any language fits, whatever the database's default (a MySQL and MariaDB setting).

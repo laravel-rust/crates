@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// What each kind of execution runs: a route and a statement, a job and a function. One row
 /// per pair and period says how often, for how long, in how many executions, and in how many
 /// of those it ran so often that it looks like one query per row.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("observe_edges", |table| {
             // Any language fits, whatever the database's default (a MySQL and MariaDB setting).

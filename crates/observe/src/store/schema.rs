@@ -24,7 +24,7 @@ pub(crate) struct Known {
 
 /// The application's own database, whatever connection the work around this runs on. The
 /// tables that get advice are the application's; Observe's own may be kept elsewhere.
-fn application_connection() -> laravel::Result<db::AnyConnection> {
+fn application_connection() -> laravel::Result<db::Connection> {
     db::connection(&laravel::config().database.default)
 }
 

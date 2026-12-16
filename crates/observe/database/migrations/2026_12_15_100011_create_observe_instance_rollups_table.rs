@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// What one instance did in one minute: its executions by kind, and under the kind `process`
 /// the processor time it used, in microseconds, the most memory of its own it held, in
 /// bytes, and the most it had resident with the files it has mapped.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("observe_instance_rollups", |table| {
             // Any language fits, whatever the database's default (a MySQL and MariaDB setting).

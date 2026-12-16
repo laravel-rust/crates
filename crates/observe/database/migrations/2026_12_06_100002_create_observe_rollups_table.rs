@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Figures per operation and per period: how often, how many failed, how long in total, and
 /// how the durations were spread over forty fixed ranges. Charts and percentiles are read
 /// from these rows, never from single executions.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("observe_rollups", |table| {
             // Any language fits, whatever the database's default (a MySQL and MariaDB setting).

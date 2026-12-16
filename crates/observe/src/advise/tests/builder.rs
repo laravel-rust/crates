@@ -5,7 +5,7 @@
 //! dialect, the one driver the tests are built with: backticks around names, `?` for values.
 
 use laravel::config::database::{ConnectionConfig, Database};
-use laravel::db::{self, AnyConnection, Condition, DatabaseManager, Sql, col};
+use laravel::db::{self, Condition, Connection, DatabaseManager, Sql, col};
 
 use crate::advise::index::{KnownIndex, KnownTable, Role, Suggestion, Verdict, Why, advise};
 use crate::advise::sql::{Shape, Use, shape};
@@ -13,7 +13,7 @@ use crate::record::layer::statement_shape;
 
 mod joins;
 
-fn connection() -> AnyConnection {
+fn connection() -> Connection {
     DatabaseManager::new(&Database::default(), "/tmp")
         .connect(ConnectionConfig::new("sqlite::memory:"))
         .expect("a connection that is never opened")

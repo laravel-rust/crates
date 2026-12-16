@@ -14,31 +14,14 @@ use laravel::time::{Timestamp, ToSpan};
 use laravel_observe::{ObserveConfig, ObserveServiceProvider};
 use serde_json::Value;
 
-/// Create the application's own tables: notes with an index on their owner only, and tasks
-/// with an index on owner and creation time.
+// The application's own tables: notes with an index on their owner only, and tasks with an
+// index on owner and creation time. They come from migrations, as an application's tables
+// do: a table created inside a test would end the transaction Laravel runs the test in on
+// MySQL, which commits whenever a table is created.
+laravel::db::migrations!(fn migrations = "tests/fixtures/findings/migrations");
+
+/// Fill the application's tables.
 async fn setup() -> laravel::Result<&'static str> {
-    let connection = db::default_connection()?;
-
-    connection
-        .schema()
-        .create("notes", |table| {
-            table.id();
-            table.string("owner").index();
-            table.string("title");
-            table.timestamp("created_at");
-        })
-        .await?;
-    connection
-        .schema()
-        .create("tasks", |table| {
-            table.id();
-            table.string("owner");
-            table.string("title");
-            table.timestamp("created_at");
-            table.index(["owner", "created_at"]);
-        })
-        .await?;
-
     for n in 0..6_i64 {
         let owner = if n % 2 == 0 { "taylor" } else { "abigail" };
 
@@ -136,6 +119,7 @@ async fn crunch() -> &'static str {
 fn configure() -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_migrations(migrations())
         .with_providers(|providers| {
             providers.add(ObserveServiceProvider);
         })

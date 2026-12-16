@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// For single executions: how long each was on a thread, and the longest stretch one piece
 /// of its code kept a thread without yielding.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("observe_entries", |table| {
             table.big_integer("busy").default(0);

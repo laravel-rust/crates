@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Everything the application does more than once: a route, a job, a command, a statement,
 /// a destination, a span. Figures are kept per operation.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("observe_operations", |table| {
             // Any language fits, whatever the database's default (a MySQL and MariaDB setting).

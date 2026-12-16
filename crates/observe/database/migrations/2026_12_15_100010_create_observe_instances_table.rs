@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Every process that records: a server, a queue worker, a command. In Kubernetes that is a
 /// container of a pod, and its cluster, namespace, pod, container and node are kept with it.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("observe_instances", |table| {
             // Any language fits, whatever the database's default (a MySQL and MariaDB setting).
