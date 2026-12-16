@@ -74,8 +74,8 @@ It is the Laravel Rust counterpart of [mateusjunges/laravel-kafka](https://githu
 
 ## Requirements
 
-- Laravel Rust 0.3
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-kafka@0.1`
+- Laravel Rust 0.4
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-kafka@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - A C compiler and `make`: the crate builds the copy of librdkafka that comes with it, so nothing is downloaded while it builds
 - OpenSSL's headers for the default `ssl` feature, which TLS and SASL SCRAM need: `libssl-dev` on Debian and Ubuntu, `openssl-devel` on Fedora, `brew install openssl` on macOS

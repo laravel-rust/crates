@@ -57,8 +57,8 @@ It is the Laravel Rust counterpart of [staudenmeir/laravel-cte](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.3, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-query-cte@0.1`
+- Laravel Rust 0.4, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-query-cte@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - PostgreSQL, MySQL 8.0 or later, MariaDB 10.2 or later, or SQLite. Materialized hints need PostgreSQL 12 or SQLite 3.35, and cycle detection needs PostgreSQL 14 or MariaDB 10.5.2. The SQLite that Laravel Rust bundles is newer than 3.35.
 

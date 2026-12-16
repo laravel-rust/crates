@@ -72,8 +72,8 @@ This crate is the counterpart of the PHP package [awobaz/compoships](https://git
 
 ## Requirements
 
-- Laravel Rust 0.3, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust` (MariaDB uses `database-mysql`)
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-composite-relations@0.1`
+- Laravel Rust 0.4, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust` (MariaDB uses `database-mysql`)
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-composite-relations@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - SQLite, PostgreSQL, MySQL or MariaDB. The crate is tested on SQLite (the version Laravel Rust bundles), PostgreSQL 16, MySQL 8.0 and MariaDB 10.11. Loading a list of parents uses row values, as in `(team_id, category_id) in ((?, ?), ..)`, which all four read.
 

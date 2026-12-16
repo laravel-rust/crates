@@ -2,7 +2,7 @@ use std::any::type_name;
 use std::fmt;
 use std::sync::Arc;
 
-use laravel::db::{Builder, Decode, IntoCondition, IntoExpr, Order};
+use laravel::db::{Builder, Condition, Decode, IntoCondition, IntoExpr, Order};
 use laravel::model::{
     Column, ComparableList, ComparableTo, Fill, FoundOrCreated, IntoCount, IntoCreate, IntoEager,
     IntoHas, IntoKeys, JoinItem, ManyToMany, Model, ModelNotFound, Relation, SyncChanges,
@@ -993,15 +993,18 @@ impl<M: Model + Serialize> Repository<M> {
     /// `column = value` comparisons, the PHP package's `firstOrCreate`. The lookup applies the
     /// criteria and the scope.
     ///
+    /// The lookup needs a condition, as a model's own `first_or_create` does, so an optional
+    /// one, such as `Post::slug.eq_if_some(slug)`, doesn't compile here.
+    ///
     /// # Errors
     ///
     /// Returns the error of a criterion, of the queries or of the insert.
     pub async fn first_or_create(
         &self,
-        condition: impl IntoCondition,
+        condition: impl Into<Condition>,
         values: impl IntoCreate<M>,
     ) -> laravel::Result<M> {
-        let condition = condition.into_condition();
+        let condition = condition.into();
         if let Some(model) = self.query()?.filter(condition.clone()).first().await? {
             return Ok(model);
         }
@@ -1019,15 +1022,17 @@ impl<M: Model + Serialize> Repository<M> {
     /// set more columns on it first. Unlike `first_or_create`, it doesn't copy the condition's
     /// comparisons into the create, so `values` sets every column the row needs.
     ///
+    /// The lookup needs a condition, as `first_or_create` does.
+    ///
     /// # Errors
     ///
     /// Returns the error of a criterion or of the query.
     pub async fn first_or_new(
         &self,
-        condition: impl IntoCondition,
+        condition: impl Into<Condition>,
         values: impl Fill<M>,
     ) -> laravel::Result<FirstOrNew<M>> {
-        match self.query()?.filter(condition).first().await? {
+        match self.query()?.filter(condition.into()).first().await? {
             Some(model) => Ok(FirstOrNew::Found(model)),
             None => Ok(FirstOrNew::New(internals::create_builder(values))),
         }
@@ -1268,12 +1273,15 @@ impl<M: Model + Serialize> Repository<M> {
     /// it created the model or `RepositoryEntityUpdated` when it updated one. (The PHP package
     /// dispatches `RepositoryEntityUpdated` either way.)
     ///
+    /// The lookup needs a condition, as a model's own `update_or_create` does, so an optional
+    /// one doesn't compile here.
+    ///
     /// # Errors
     ///
     /// Returns the validation error, or the error of a listener or of the write.
     pub async fn update_or_create<I: Fill<M> + Serialize>(
         &self,
-        condition: impl IntoCondition,
+        condition: impl Into<Condition>,
         values: I,
     ) -> laravel::Result<M> {
         let attributes = attributes(&values)?;
@@ -1289,7 +1297,7 @@ impl<M: Model + Serialize> Repository<M> {
         ))
         .await?;
 
-        match internals::update_or_create(condition, values).await? {
+        match internals::update_or_create(condition.into(), values).await? {
             FoundOrCreated::Created(model) => {
                 laravel::event::dispatch(RepositoryEntityCreated {
                     repository: self.name.to_string(),
@@ -1347,6 +1355,9 @@ impl<M: Model + Serialize> Repository<M> {
     /// The statement applies the scope but not the criteria, as in the PHP package. It runs no
     /// model hooks and dispatches no model events, as a query's `delete` doesn't; the repository
     /// still dispatches `RepositoryEntityDeleting` and `RepositoryEntityDeleted`, without a model.
+    ///
+    /// A condition that isn't there, such as `Post::user_id.eq_if_some(None::<i64>)`, leaves the
+    /// statement without a filter, as it leaves a query: every model in the scope is deleted.
     ///
     /// # Errors
     ///

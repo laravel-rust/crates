@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/database/", "/build.rs", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database"] }
 serde = { workspace = true }
 thiserror = { workspace = true }
 woothee = "0.13"
@@ -33,7 +33,7 @@ features = ["docsrs"]
 verify = false
 
 [dev-dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite"] }
 tracing = "0.1"
 
 [lints]

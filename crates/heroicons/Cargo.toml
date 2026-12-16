@@ -1,6 +1,6 @@
 [package]
 name = "laravel-heroicons"
-version = "0.2.0"
+version = "0.3.0"
 description = "Heroicons for Laravel Rust views: all 1,288 icons embedded, rendered with the svg() template function"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "heroicons", "svg", "icons"]
@@ -21,8 +21,8 @@ include = [
 ]
 
 [dependencies]
-laravel-icons = { version = "0.2.0", path = "../icons" }
-laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
+laravel-icons = { version = "0.3.0", path = "../icons" }
+laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"] }
 
 [lints]
 workspace = true

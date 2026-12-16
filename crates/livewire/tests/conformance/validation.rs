@@ -8,7 +8,7 @@
 
 use laravel::Application;
 use laravel::testing::prelude::*;
-use laravel::validation::{Field, InputValue, RuleError, Valid, Validate, ValidationRule, invalid};
+use laravel::validation::{Field, RuleError, Valid, Validate, ValidationRule, invalid};
 use laravel::view::{View, data, view};
 use laravel_livewire::prelude::*;
 use laravel_livewire::{Livewire, Testable};
@@ -273,9 +273,11 @@ struct Numeric;
 impl ValidationRule for Numeric {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         let numeric = match field.value {
-            Some(InputValue::Number(_)) | None | Some(InputValue::Null) => true,
-            Some(InputValue::String(text)) => text.trim().parse::<f64>().is_ok(),
-            Some(_) => false,
+            None => true,
+            Some(value) if value.is_number() || value.is_null() => true,
+            Some(value) => value
+                .as_str()
+                .is_some_and(|text| text.trim().parse::<f64>().is_ok()),
         };
         if numeric {
             Ok(())

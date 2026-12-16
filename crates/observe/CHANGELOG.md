@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.6.0
+
+For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.5 can't be built with. Version 0.5 stays the one for applications on Laravel Rust 0.3, and 0.4 for Laravel Rust 0.2: `cargo add laravel-observe@0.5`.
+
+Nothing changes in how the package is used, and no table changes: upgrade the crate together with Laravel Rust and restart.
+
+- Executions keep their identifiers in uppercase. Laravel Rust 0.4 writes its own ULIDs in lowercase; Observe's stay as the ones already stored, so a search by `id` finds old and new executions alike.
+
 ## 0.5.1
 
 A correction from installing 0.5.0 from crates.io in a new Laravel Rust 0.3 application and loading a long list of log lines in the browser.

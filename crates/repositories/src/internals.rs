@@ -5,7 +5,7 @@
 //! can't name them. They call the public but doc-hidden items below, which this module keeps in
 //! one place. `laravel-composite-relations` does the same.
 
-use laravel::db::{Builder, IntoCondition};
+use laravel::db::{Builder, Condition};
 use laravel::model::{Fill, FoundOrCreated, IntoCreate, Model};
 
 /// A new query of `M`, what `M::query()` returns.
@@ -44,7 +44,7 @@ pub(crate) fn delete<M: Model>(model: M) -> impl Future<Output = laravel::Result
 
 /// `M::first_or_create(condition, values)`.
 pub(crate) async fn first_or_create<M: Model>(
-    condition: impl IntoCondition,
+    condition: Condition,
     values: impl IntoCreate<M>,
 ) -> laravel::Result<FoundOrCreated<M>> {
     laravel::model::__first_or_create(condition, values)
@@ -54,7 +54,7 @@ pub(crate) async fn first_or_create<M: Model>(
 
 /// `M::update_or_create(condition, values)`.
 pub(crate) async fn update_or_create<M: Model>(
-    condition: impl IntoCondition,
+    condition: Condition,
     values: impl IntoCreate<M>,
 ) -> laravel::Result<FoundOrCreated<M>> {
     laravel::model::__update_or_create(condition, values)

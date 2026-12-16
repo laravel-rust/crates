@@ -45,8 +45,8 @@ It is the Laravel Rust counterpart of [Blade Icons](https://github.com/blade-ui-
 
 ## Requirements
 
-- Laravel Rust 0.3, with its built-in template engine
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-icons@0.1`
+- Laravel Rust 0.4, with its built-in template engine
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-icons@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 
 ## Installation

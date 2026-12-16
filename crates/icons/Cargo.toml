@@ -1,6 +1,6 @@
 [package]
 name = "laravel-icons"
-version = "0.2.0"
+version = "0.3.0"
 description = "SVG icons for Laravel Rust views: icon sets, default classes and attributes, and an svg() template function"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "svg", "icons", "templates"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]

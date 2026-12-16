@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-livewire` are documented here.
 
+## 0.5.0
+
+For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.4 can't be built with. Version 0.4 stays the one for applications on Laravel Rust 0.3, and 0.3 for Laravel Rust 0.2: `cargo add laravel-livewire@0.4`.
+
+Nothing changes in how the package is used.
+
+- A property of the type `laravel::str::Ulid` travels in lowercase, as Laravel Rust 0.4 writes ULIDs. A page that was open during the upgrade, with the ULID in uppercase, is read as before.
+
 ## 0.4.0
 
 For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-livewire@0.3`.

@@ -1,6 +1,6 @@
 [package]
 name = "laravel-observe"
-version = "0.5.1"
+version = "0.6.0"
 description = "Self-hosted observability for Laravel Rust: requests, jobs, commands, queries, errors, traces and logs, recorded with no code changes and shown in a dashboard your application serves"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "observability", "apm", "monitoring"]
@@ -14,10 +14,10 @@ include = ["/src/", "/tests/", "/database/", "/resources/", "/build.rs", "/READM
 
 [dependencies]
 # Laravel Rust 0.3, while the workspace's other crates are on their way there.
-laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database"] }
 # For the migrator, which `observe:migrate` runs on a database of Observe's own. The
 # `laravel` crate doesn't export it.
-laravel_database = { package = "laravel-rust-database", version = "0.3", default-features = false, features = ["database"] }
+laravel_database = { package = "laravel-rust-database", version = "0.4", default-features = false, features = ["database"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -41,7 +41,7 @@ verify = false
 [dev-dependencies]
 # Every driver: the tests run on SQLite, and on PostgreSQL, MySQL or MariaDB when
 # LARAVEL_OBSERVE_TEST_DATABASE_URL names a database (see tests/common/mod.rs).
-laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite", "database-postgres", "database-mysql"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite", "database-postgres", "database-mysql"] }
 # For a test that sends several requests at once, and for tests that share a database to
 # take turns.
 tokio = { version = "1", default-features = false, features = ["macros", "sync"] }

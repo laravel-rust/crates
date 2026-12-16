@@ -64,8 +64,8 @@ It is the Laravel Rust counterpart of [tpetry/laravel-postgresql-enhanced](https
 
 ## Requirements
 
-- Laravel Rust 0.3, with a PostgreSQL connection
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-postgresql-enhanced@0.1`
+- Laravel Rust 0.4, with a PostgreSQL connection
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-postgresql-enhanced@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - PostgreSQL 13 or later. A few features need a newer server, and say so: multiranges, column compression, replacing a trigger and the `search` and `cycle` clauses need PostgreSQL 14, and `nulls_not_distinct` needs PostgreSQL 15. A change that uses one of them asks the server for its version first, and fails with a message that names the feature on an older one.
 

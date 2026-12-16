@@ -267,6 +267,13 @@ async fn create_update_and_delete_dispatch_both_kinds_of_events(
         event.model.is_none() && event.deleted == 3
     });
     assert_eq!(Post::query().count().await?, 3);
+
+    // A condition that isn't there leaves the statement without a filter, as it leaves a query.
+    let deleted = posts()
+        .delete_where(Post::user_id.eq_if_some(None::<i64>))
+        .await?;
+    assert_eq!(deleted, 3);
+    assert_eq!(Post::query().count().await?, 0);
     Ok(())
 }
 

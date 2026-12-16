@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-repositories` are documented here.
 
+## 0.3.0
+
+For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.2 can't be built with. Version 0.2 stays the one for applications on Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-repositories@0.2`.
+
+### Changed
+
+- `first_or_create`, `first_or_new` and `update_or_create` take a condition that is always there, `impl Into<Condition>`, as a model's own `first_or_create` and `update_or_create` do since Laravel Rust 0.4. A comparison such as `Post::slug.eq("hello")` is passed as before. An optional condition, such as `Post::slug.eq_if_some(slug)` or an `Option`, no longer compiles here: without it, the lookup would take the first row of the table.
+
+Nothing else changes in how the package is used.
+
 ## 0.2.0
 
 For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-repositories@0.1`.

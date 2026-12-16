@@ -54,8 +54,8 @@ It is the Laravel Rust counterpart of [prettus/l5-repository](https://github.com
 
 ## Requirements
 
-- Laravel Rust 0.3, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-repositories@0.1`
+- Laravel Rust 0.4, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-repositories@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - `serde` with its `derive` feature, and `serde_json`, which the generated code uses
 - The crate's tests run on SQLite. PostgreSQL and MySQL aren't tested yet.
@@ -444,6 +444,8 @@ let changes = posts.sync_without_detaching(post.id, Post::tags, [4]).await?;
 ```
 
 Some writes look the model up through the repository, as in the PHP package: `delete` and `sync` apply the criteria and the scope, `update` applies only the scope, and `delete_where` deletes with one statement, applying the scope and no criteria. A model that isn't found is a `404`. `delete_where` deletes rows without loading them, so it runs no model hooks or events, as the framework's query `delete` doesn't.
+
+`first_or_create`, `first_or_new` and `update_or_create` need a condition that is always there, as a model's own `first_or_create` does: an optional one, such as `Post::slug.eq_if_some(slug)`, doesn't compile. `delete_where` takes any condition a query's `filter` takes. One that isn't there leaves the statement without a filter, so it deletes every model in the scope.
 
 `first_or_new` returns the model's create builder when no row matches, which inserts nothing until you await it. Unlike `first_or_create`, it doesn't copy the condition's comparisons into the create, so the values set every column the row needs.
 

@@ -432,6 +432,18 @@ mod tests {
         }
     }
 
+    /// Laravel Rust writes a ULID in lowercase and reads either case, so a page that holds one
+    /// in uppercase, from before Laravel Rust 0.4, is still read.
+    #[test]
+    fn a_ulid_is_read_in_either_case_and_written_in_lowercase() {
+        let upper = serde_json::json!("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+        let ulid: laravel::str::Ulid = serde_json::from_value(upper).unwrap();
+        assert_eq!(
+            serde_json::to_value(ulid).unwrap(),
+            serde_json::json!("01arz3ndektsv4rrffq69g5fav")
+        );
+    }
+
     #[test]
     fn a_model_key_travels_as_a_marker_with_the_key() {
         let key = ModelKey::new(&Account { id: 7 });

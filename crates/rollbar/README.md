@@ -49,8 +49,8 @@ It is the Laravel Rust counterpart of [rollbar/rollbar-laravel](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.3
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-rollbar@0.1`
+- Laravel Rust 0.4
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-rollbar@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - A Rollbar project, for an access token with the `post_server_item` scope
 
@@ -270,7 +270,7 @@ Quieter messages are [telemetry](#telemetry), as long as they pass your `LOG_LEV
 - [The person](#the-person) who made it
 - [The trail](#telemetry) of what happened before
 - Laravel's context values, the job, command or scheduled task, and [your own data](#custom-data), under `custom`
-- The environment, the code version, the server's name, root and branch, the operating system, and the language `rust` with the framework `laravel-rust 0.3.0`
+- The environment, the code version, the server's name, root and branch, the operating system, and the language `rust` with the framework `laravel-rust 0.4.0`
 
 The request's headers, query parameters and body aren't sent. `ROLLBAR_CAPTURE_HEADERS=true` and `ROLLBAR_CAPTURE_QUERY=true` send the headers and the query parameters, with their secrets scrubbed. The body is never sent.
 

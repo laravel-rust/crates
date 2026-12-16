@@ -11,9 +11,13 @@ pub(crate) fn now_micros() -> i64 {
         .unwrap_or_default()
 }
 
-/// An identifier for one execution: sortable by time, 26 characters.
+/// An identifier for one execution: sortable by time, 26 characters, in uppercase.
+///
+/// The case is this crate's own. Laravel Rust 0.4 writes its ULIDs in lowercase, while the
+/// identifiers that earlier versions stored are in uppercase, and the search compares an `id`
+/// in the case it is kept in.
 pub(crate) fn uid() -> String {
-    laravel::str::ulid().to_string()
+    laravel::str::ulid().to_string().to_uppercase()
 }
 
 /// A trace identifier in the W3C trace context shape: 32 lowercase hexadecimal characters.
@@ -57,6 +61,7 @@ mod tests {
     #[test]
     fn identifiers_have_their_shapes() {
         assert_eq!(uid().len(), 26);
+        assert!(uid().chars().all(|c| !c.is_ascii_lowercase()));
         assert_eq!(trace_id().len(), 32);
         assert!(
             trace_id()

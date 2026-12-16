@@ -60,8 +60,8 @@ It is the Laravel Rust counterpart of [directorytree/ldaprecord-laravel](https:/
 
 ## Requirements
 
-- Laravel Rust 0.3
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-ldap@0.1`
+- Laravel Rust 0.4
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-ldap@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - An LDAP directory, such as OpenLDAP, Active Directory, 389 Directory Server or FreeIPA, and an account the application can bind as, unless your directory lets anonymous users read it
 - To [keep signed-in users in your database](#keeping-users-in-your-database), one of Laravel Rust's database features, such as `database-postgres`, which new applications have, or `database-sqlite`

@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-ldap` are documented here.
 
+## 0.3.0
+
+For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.2 can't be built with. Version 0.2 stays the one for applications on Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-ldap@0.2`.
+
+Nothing changes in how the package is used.
+
 ## 0.2.0
 
 For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-ldap@0.1`.

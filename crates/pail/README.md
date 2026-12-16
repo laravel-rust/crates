@@ -46,8 +46,8 @@ It is the Laravel Rust counterpart of [laravel/pail](https://github.com/laravel/
 
 ## Requirements
 
-- Laravel Rust 0.3
-- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-pail@0.1`
+- Laravel Rust 0.4
+- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-pail@0.2`); for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 
 The command and your application have to see the same `storage` directory. On your own machine they always do. With containers, run the command inside the container the application runs in.

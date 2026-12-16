@@ -24,7 +24,7 @@ use std::sync::Mutex;
 
 use laravel::Application;
 use laravel::model::create;
-use laravel::validation::{Field, InputValue, RuleError, Validate, ValidationRule};
+use laravel::validation::{Field, RuleError, Validate, ValidationRule};
 use laravel::view::{View, data, view};
 use laravel_livewire::prelude::*;
 use laravel_livewire::{Livewire, Testable};
@@ -112,8 +112,10 @@ pub struct SeesPost;
 impl ValidationRule for SeesPost {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         let post = match field.get("post") {
-            Some(InputValue::Number(number)) => number.as_str().to_owned(),
-            Some(_) => "something else".to_owned(),
+            Some(value) => match value.as_number() {
+                Some(number) => number.as_str().to_owned(),
+                None => "something else".to_owned(),
+            },
             None => "nothing".to_owned(),
         };
         SEEN_POSTS.lock().unwrap().push(post);
