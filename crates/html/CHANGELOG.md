@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-html` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-html@0.1`.
+
+Nothing changes in the forms and elements this crate writes. A form still carries the session's CSRF token; when the token is wrong, Laravel Rust 0.3 answers with a `403` and the header `X-CSRF-Error: token-mismatch`, where 0.2 answered with a `419`.
+
 ## 0.1.1
 
 - `form(..)` takes text you own as its address, so what `route!` and `format!` return goes in as it is, which is what the README said. In 0.1.0 it took a `&str` alone, and `html.form("DELETE", route!(posts::destroy, post)?)` didn't build. The new `IntoAction` trait names what it takes: `&str`, `String`, `&String`, `Cow<str>` and `Option<&str>`.

@@ -53,7 +53,8 @@ It is the Laravel Rust counterpart of [aacotroneo/laravel-saml2](https://github.
 
 ## Requirements
 
-- Laravel Rust 0.2
+- Laravel Rust 0.3
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-saml@0.1`
 - Rust 1.99 or later
 - An identity provider that speaks SAML 2.0, and a user model with the session guard, which needs one of Laravel Rust's database features, such as `database-postgres`, which new applications have
 - The `web` middleware group with its session, as new applications have it, and the session cookie's `SameSite` left at `lax` (the default)

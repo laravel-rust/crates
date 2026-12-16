@@ -74,7 +74,8 @@ It is the Laravel Rust counterpart of [spatie/laravel-html](https://github.com/s
 
 ## Requirements
 
-- Laravel Rust 0.2, with [views](https://laravel.com/rust/docs/views)
+- Laravel Rust 0.3, with [views](https://laravel.com/rust/docs/views)
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-html@0.1`
 - Rust 1.99 or later
 
 ## Installation

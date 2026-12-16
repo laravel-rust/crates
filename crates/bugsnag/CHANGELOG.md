@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-bugsnag` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-bugsnag@0.1`.
+
+Nothing changes in how the package is used.
+
 ## 0.1.1
 
 - `laravel_bugsnag::fake()` keeps what the application reports whatever its API key and its release stage. Before, an application that names its reporting stages in `BUGSNAG_NOTIFY_RELEASE_STAGES`, as the README advises, reported nothing to the fake, because tests run in the `testing` stage. `Bugsnag::should_notify` is `true` while a fake is active.

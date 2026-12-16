@@ -1554,7 +1554,7 @@ async fn the_token_in_the_form_is_the_one_the_framework_checks(app: Application)
         .assert_ok()
         .assert_see("saved Taylor taylor@example.com");
 
-    send("not-the-token").await.assert_status(419);
+    send("not-the-token").await.assert_status(403);
 }
 
 #[laravel::test(app = create)]

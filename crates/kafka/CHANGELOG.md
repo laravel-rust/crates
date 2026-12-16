@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-kafka` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-kafka@0.1`.
+
+Nothing changes in how the package is used.
+
 ## 0.1.1
 
 - `stop_after_last_message` stops a consumer once every partition it was given has reported its end, and nothing else. Before, a wait of `KAFKA_CONSUMER_DEFAULT_TIMEOUT` without a message also stopped a consumer that had partitions, so one that joined a busy group could stop before its first fetch came back, after 0 messages. The ends it has seen are forgotten when the group hands out partitions again.

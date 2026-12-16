@@ -2231,10 +2231,10 @@ dependencies = [
 
 [[package]]
 name = "laravel-bugsnag"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "gethostname",
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "regex",
  "serde",
  "serde_json",
@@ -2246,10 +2246,10 @@ dependencies = [
 
 [[package]]
 name = "laravel-charts"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hmac",
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2385,26 +2385,26 @@ dependencies = [
 
 [[package]]
 name = "laravel-heroicons"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "laravel-icons",
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
 ]
 
 [[package]]
 name = "laravel-html"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "laravel-icons"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -2433,9 +2433,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-kafka"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "rdkafka",
  "serde",
  "serde_json",
@@ -2524,9 +2524,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-pail"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3747,7 +3747,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-saml"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3755,7 +3755,7 @@ dependencies = [
  "cbc",
  "des",
  "flate2",
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "laravel-saml",
  "percent-encoding",
  "ring",
@@ -3813,12 +3813,12 @@ dependencies = [
 
 [[package]]
 name = "laravel-zipstream"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "crc32fast",
  "flate2",
- "laravel-rust 0.2.0",
+ "laravel-rust 0.3.0",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

@@ -68,7 +68,8 @@ The JavaScript libraries are not part of the package, and each has a license of 
 
 ## Requirements
 
-- Laravel Rust 0.2, with [views](https://laravel.com/rust/docs/views)
+- Laravel Rust 0.3, with [views](https://laravel.com/rust/docs/views)
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-charts@0.1`
 - Rust 1.99 or later
 - The JavaScript library you draw with, loaded by your pages. The package is tested with these versions:
 

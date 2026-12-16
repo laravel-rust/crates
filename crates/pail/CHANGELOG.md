@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-pail` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-pail@0.1`.
+
+Nothing changes in how the package is used.
+
 ## 0.1.0
 
 - The `pail` command, which shows the application's log messages in the terminal as they are written, whatever channel they go to.

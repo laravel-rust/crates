@@ -52,7 +52,10 @@ impl ServiceProvider for BugsnagServiceProvider {
             let client = Bugsnag::new(config.section::<BugsnagConfig>().clone(), config);
             config.section::<Handle>().set(client.clone());
 
-            (client, config.logging.level.filter())
+            (
+                client,
+                tracing_subscriber::EnvFilter::new(config.logging.level.as_str()),
+            )
         };
         app.instance(client.clone());
 

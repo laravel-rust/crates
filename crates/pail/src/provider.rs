@@ -39,7 +39,7 @@ impl ServiceProvider for PailServiceProvider {
             (
                 config.section::<PailConfig>().enabled,
                 config.app.storage_path("pail"),
-                config.logging.level.filter(),
+                tracing_subscriber::EnvFilter::new(config.logging.level.as_str()),
             )
         };
 

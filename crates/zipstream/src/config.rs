@@ -158,13 +158,15 @@ mod tests {
 
     #[test]
     fn the_environment_sets_the_defaults() {
-        let mut env = Env::default();
+        let env = Env::default();
         assert_eq!(ZipstreamConfig::from_env(&env), ZipstreamConfig::default());
 
-        env.set(vec![
-            ("ZIPSTREAM_COMPRESSION_METHOD".into(), "deflate".into()),
-            ("ZIPSTREAM_CONFLICT_STRATEGY".into(), "rename".into()),
-        ]);
+        let env: Env = [
+            ("ZIPSTREAM_COMPRESSION_METHOD", "deflate"),
+            ("ZIPSTREAM_CONFLICT_STRATEGY", "rename"),
+        ]
+        .into_iter()
+        .collect();
 
         assert_eq!(
             ZipstreamConfig::from_env(&env),
@@ -177,8 +179,9 @@ mod tests {
 
     #[test]
     fn an_unknown_value_fails_the_environment_check() {
-        let mut env = Env::default();
-        env.set(vec![("ZIPSTREAM_COMPRESSION_METHOD".into(), "gzip".into())]);
+        let env: Env = [("ZIPSTREAM_COMPRESSION_METHOD", "gzip")]
+            .into_iter()
+            .collect();
 
         let _ = ZipstreamConfig::from_env(&env);
 

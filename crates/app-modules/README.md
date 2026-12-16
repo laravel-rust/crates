@@ -627,7 +627,7 @@ laravel module:unuse
 | `module:make-command SendDigest` | `src/console/send_digest.rs`, the `blog:send-digest` command | `--command=blog:digest` |
 | `module:make-job PublishPost` | `src/jobs/publish_post.rs`, a queued job | |
 | `module:make-event PostPublished` | `src/events/post_published.rs` | `--queueable` |
-| `module:make-listener NotifyAuthor --event=PostPublished` | `src/listeners/notify_author.rs`, a `#[listener]` function | `--queued` |
+| `module:make-listener NotifyAuthor --event=PostPublished` | `src/listeners/notify_author.rs`, a `#[listener]` function | `--queued`, for an event made with `--queueable` |
 | `module:make-mail Welcome` | `src/mail/welcome.rs` and `resources/views/mail/welcome.html` | |
 | `module:make-notification PostPublished` | `src/notifications/post_published.rs`, sent by email to any notifiable | |
 | `module:make-policy PostPolicy` | `src/policies/post_policy.rs` | |
