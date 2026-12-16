@@ -1,6 +1,6 @@
 [package]
 name = "laravel-cookie-consent"
-version = "0.1.1"
+version = "0.2.0"
 description = "A cookie consent banner for Laravel Rust: one include in your layout, with the visitor's answer available on the server"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "cookie-consent", "cookies", "gdpr"]
@@ -13,13 +13,13 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/resources/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true }
+laravel-rust = { version = "0.3", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-laravel-rust = { workspace = true, features = ["minijinja"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
 
 [lints]
 workspace = true

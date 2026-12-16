@@ -132,7 +132,8 @@ async fn has_many_steps_reach_a_countrys_comments() -> laravel::Result<()> {
     let sent = statements.take();
     assert_eq!(sent.len(), 3, "{sent:#?}");
     assert!(
-        sent[0].starts_with("select comments.* from comments inner join posts"),
+        sent[0].starts_with("select comments.")
+            && sent[0].contains(" from comments inner join posts"),
         "{}",
         sent[0]
     );
@@ -190,7 +191,7 @@ async fn nested_relations_load_with_one_query_each() -> laravel::Result<()> {
     let sent = statements.take();
     assert_eq!(sent.len(), 2, "{sent:#?}");
     // The second is the ORM's own eager load of the comments' authors.
-    assert!(sent[1].starts_with("select users.*"), "{}", sent[1]);
+    assert!(sent[1].starts_with("select users."), "{}", sent[1]);
     assert!(
         sent[1].contains("from users where users.id in (?, ?)")
             || sent[1].contains("from users where users.id in ($1, $2)"),

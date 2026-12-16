@@ -51,7 +51,8 @@ The package shows a banner and remembers the answer. Which cookies need consent,
 
 ## Requirements
 
-- Laravel Rust 0.2, with [views](https://laravel.com/rust/docs/views)
+- Laravel Rust 0.3, with [views](https://laravel.com/rust/docs/views)
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-cookie-consent@0.1`
 - Rust 1.99 or later
 
 ## Installation
@@ -378,7 +379,7 @@ fetch('/cookie-consent', {
     .then((result) => console.log(result.consent)); // "refused"
 ```
 
-An `answer` that isn't `agree`, `refuse` or `reset` gets a `422`, and a request from another site gets Laravel's `419`.
+An `answer` that isn't `agree`, `refuse` or `reset` gets a `422`, and a request from another site gets Laravel's `403`, with the header `X-CSRF-Error: token-mismatch`.
 
 ## Testing your application
 

@@ -1,6 +1,6 @@
 [package]
 name = "laravel-imap-client"
-version = "0.1.1"
+version = "0.2.0"
 description = "IMAP for Laravel Rust: accounts from .env, folders, a query builder for messages, attachments, flags, IDLE with an imap:idle command and events, and in-memory mailboxes for tests"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "imap", "email", "mailbox"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true }
+laravel-rust = { version = "0.3", default-features = false }
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 base64 = "0.23"
 bytes = "1"

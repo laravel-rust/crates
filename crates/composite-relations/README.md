@@ -72,9 +72,10 @@ This crate is the counterpart of the PHP package [awobaz/compoships](https://git
 
 ## Requirements
 
-- Laravel Rust 0.2, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust` (MariaDB uses `database-mysql`)
+- Laravel Rust 0.3, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust` (MariaDB uses `database-mysql`)
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-composite-relations@0.1`
 - Rust 1.99 or later
-- SQLite, PostgreSQL, MySQL or MariaDB. The crate is tested on SQLite (the version SQLx bundles), PostgreSQL 16, MySQL 8.0 and MariaDB 10.11. Loading a list of parents uses row values, as in `(team_id, category_id) in ((?, ?), ..)`, which all four read.
+- SQLite, PostgreSQL, MySQL or MariaDB. The crate is tested on SQLite (the version Laravel Rust bundles), PostgreSQL 16, MySQL 8.0 and MariaDB 10.11. Loading a list of parents uses row values, as in `(team_id, category_id) in ((?, ?), ..)`, which all four read.
 
 ## Installation
 
@@ -90,7 +91,7 @@ The crate uses your application's database driver and doesn't choose one. If `la
 cargo add laravel-rust --features database-sqlite
 ```
 
-Without a driver, the build stops inside `laravel-rust-database` with errors such as ``non-exhaustive patterns: type `&AnyConnection` is non-empty``.
+Without a driver, the build stops inside `laravel-rust-database` with errors such as ``non-exhaustive patterns: type `&mut DriverConn` is non-empty``.
 
 The example in [Column types and names](#column-types-and-names) stores an enum, which derives `serde::Serialize` and `serde::Deserialize` as the framework's enum columns do. That takes `serde` with its `derive` feature:
 

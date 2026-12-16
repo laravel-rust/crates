@@ -1,7 +1,7 @@
 //! The statements of composite relations: where they run, and the conditions that match a list
 //! of keys.
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Builder, Condition, Driver, IntoExpr, Raw, Value, col};
 use laravel::model::Model;
 

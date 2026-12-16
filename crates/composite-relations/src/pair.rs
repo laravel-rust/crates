@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 
-use laravel::db::{AnyRow, Decode, IntoExpr, Value};
+use laravel::db::{Decode, IntoExpr, Row, Value};
 use laravel::model::{Assignments, Column, Model};
 use serde::de::DeserializeOwned;
 
@@ -23,7 +23,7 @@ pub(crate) type Setter<C> = Arc<dyn Fn(&mut Assignments<C>) + Send + Sync>;
 pub(crate) type CopyFrom<S, C> = Arc<dyn Fn(&S) -> Setter<C> + Send + Sync>;
 
 /// Reads one column of a row that a grouped count query returns, by its alias.
-pub(crate) type ReadRow = Arc<dyn Fn(&AnyRow, &str) -> laravel::Result<Part> + Send + Sync>;
+pub(crate) type ReadRow = Arc<dyn Fn(&Row, &str) -> laravel::Result<Part> + Send + Sync>;
 
 /// How a write through the relation sets a pair's column.
 pub(crate) enum Write<P, N> {
@@ -185,7 +185,7 @@ fn reader<M: Model>(column: &str) -> Read<M> {
 
 /// The reader of a column of type `T` from a row, by its alias.
 fn row_reader<T: KeyColumn>() -> ReadRow {
-    Arc::new(|row: &AnyRow, alias: &str| {
+    Arc::new(|row: &Row, alias: &str| {
         let value: T = row.try_get(alias)?;
         Ok(Part::of(&value.__value()))
     })

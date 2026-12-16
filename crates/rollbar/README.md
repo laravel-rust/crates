@@ -49,7 +49,8 @@ It is the Laravel Rust counterpart of [rollbar/rollbar-laravel](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.2
+- Laravel Rust 0.3
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-rollbar@0.1`
 - Rust 1.99 or later
 - A Rollbar project, for an access token with the `post_server_item` scope
 
@@ -269,7 +270,7 @@ Quieter messages are [telemetry](#telemetry), as long as they pass your `LOG_LEV
 - [The person](#the-person) who made it
 - [The trail](#telemetry) of what happened before
 - Laravel's context values, the job, command or scheduled task, and [your own data](#custom-data), under `custom`
-- The environment, the code version, the server's name, root and branch, the operating system, and the language `rust` with the framework `laravel-rust 0.2.0`
+- The environment, the code version, the server's name, root and branch, the operating system, and the language `rust` with the framework `laravel-rust 0.3.0`
 
 The request's headers, query parameters and body aren't sent. `ROLLBAR_CAPTURE_HEADERS=true` and `ROLLBAR_CAPTURE_QUERY=true` send the headers and the query parameters, with their secrets scrubbed. The body is never sent.
 
@@ -451,7 +452,7 @@ RUST_BACKTRACE=1
 
 Recording them costs a little time for every error that is created, reported or not.
 
-Rollbar folds the frames that aren't your code, and it knows your code by the server's root, `ROLLBAR_ROOT`. The compiler records your files relative to the directory it built in, so your frames are written under the root, as in `/srv/shop/src/http/handlers/orders.rs`. If your application is a member of a Cargo workspace, set `ROLLBAR_ROOT` to the workspace's directory. Frames of your dependencies and of Rust itself keep shorter paths, such as `sqlx-core-0.9.0/src/pool/mod.rs`.
+Rollbar folds the frames that aren't your code, and it knows your code by the server's root, `ROLLBAR_ROOT`. The compiler records your files relative to the directory it built in, so your frames are written under the root, as in `/srv/shop/src/http/handlers/orders.rs`. If your application is a member of a Cargo workspace, set `ROLLBAR_ROOT` to the workspace's directory. Frames of your dependencies and of Rust itself keep shorter paths, such as `tokio-1.48.0/src/runtime/task/harness.rs`.
 
 `ROLLBAR_INCLUDE_CODE_CONTEXT=true` sends the lines around each of your frames, when the source files are on the machine that runs the application, which a production image often doesn't have.
 

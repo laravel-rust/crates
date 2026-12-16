@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-chunk-upload` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-chunk-upload@0.1`.
+
+Nothing changes in how the package is used. A route in the `web` group still needs the session's CSRF token; when a request that needs it comes without it, Laravel Rust 0.3 answers with a `403` and the header `X-CSRF-Error: token-mismatch`, where 0.2 answered with a `419`. A client that looked for the `419` to ask for a new token looks for that header now.
+
 ## 0.1.1
 
 README changes only. The code is the same as 0.1.0.

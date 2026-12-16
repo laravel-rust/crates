@@ -67,9 +67,10 @@ This one crate is the counterpart of two PHP packages by Jonas Staudenmeir, [sta
 
 ## Requirements
 
-- Laravel Rust 0.2, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
+- Laravel Rust 0.3, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-deep-relations@0.1`
 - Rust 1.99 or later
-- SQLite, PostgreSQL or MySQL. The crate is tested on SQLite (as SQLx bundles it), PostgreSQL 16 and MySQL 8.0. MariaDB isn't tested.
+- SQLite, PostgreSQL or MySQL. The crate is tested on SQLite (as Laravel Rust bundles it), PostgreSQL 16 and MySQL 8.0. MariaDB isn't tested.
 
 ## Installation
 
@@ -85,7 +86,7 @@ The crate uses your application's database driver and doesn't choose one. If `la
 cargo add laravel-rust --features database-sqlite
 ```
 
-Without a driver, the build stops inside `laravel-rust-database` with errors such as ``non-exhaustive patterns: type `&AnyConnection` is non-empty``.
+Without a driver, the build stops inside `laravel-rust-database` with errors such as ``non-exhaustive patterns: type `&mut DriverConn` is non-empty``.
 
 The example in [Join table and intermediate columns](#join-table-and-intermediate-columns) derives `serde::Serialize` for a struct of its own, so that the struct can go in a response. That takes `serde` with its `derive` feature:
 
@@ -681,7 +682,7 @@ On PostgreSQL, `distinct` compares every column, and a `json` column has no equa
 
 ### Soft deletes
 
-Laravel Rust 0.2 has no soft deletes, so there are no soft-deleted intermediate rows to leave out and nothing like the PHP packages' `withTrashed`. A table that keeps a `deleted_at` column of its own is filtered like any other column: `.filter(User::deleted_at.is_null())` in the definition.
+Laravel Rust 0.3 has no soft deletes, so there are no soft-deleted intermediate rows to leave out and nothing like the PHP packages' `withTrashed`. A table that keeps a `deleted_at` column of its own is filtered like any other column: `.filter(User::deleted_at.is_null())` in the definition.
 
 ### What the ORM doesn't let a crate do
 
@@ -806,7 +807,7 @@ async fn every_countrys_comments_load_with_one_query() -> laravel::Result<()> {
 | `->withPivot('role_user', ['expires_at'])` | `.with_columns::<Grant>(["role_user.expires_at as grant_expires_at"])` |
 | `$country->comments()->where('users.active', true)->get()` | `Comment::query().scope(Country::comments().of(&country)).filter(User::active.eq(true)).get()` |
 | `Comment::class . ' as alias'` with `HasTableAlias` | `.alias("alias")`; `Pivot::alias(..)` for a join table |
-| `->withTrashed('users.deleted_at')` | Nothing: Laravel Rust 0.2 has no soft deletes |
+| `->withTrashed('users.deleted_at')` | Nothing: Laravel Rust 0.3 has no soft deletes |
 | `->get()->unique()`, `->distinct()` | `.query(\|query\| query.distinct())`, or `.distinct()` on the scoped query |
 | `hasManyDeepFromReverse(..)`, `hasOneDeepFromReverse(..)` | `.reverse("name")`, typed as a `HasManyDeep` or a `HasOneDeep` |
 | `$country->comments` | `Country::comments().get(&country).await?` |

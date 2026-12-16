@@ -48,7 +48,10 @@ impl ServiceProvider for RollbarServiceProvider {
             let client = Rollbar::new(config.section::<RollbarConfig>().clone(), config);
             config.section::<Handle>().set(client.clone());
 
-            (client, config.logging.level.filter())
+            (
+                client,
+                tracing_subscriber::EnvFilter::new(config.logging.level.as_str()),
+            )
         };
         app.instance(client.clone());
 

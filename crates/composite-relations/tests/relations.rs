@@ -1108,8 +1108,13 @@ async fn loads_take_clauses_nested_relations_and_limits() -> laravel::Result<()>
         .await?;
     let sent = statements.selects();
     assert_eq!(sent.len(), 2, "{sent:#?}");
-    // The second is the ORM's own eager load of the tasks' projects.
-    assert!(sent[1].starts_with("select projects.*"), "{}", sent[1]);
+    // The second is the ORM's own eager load of the tasks' projects, by their keys.
+    assert!(
+        sent[1].starts_with("select projects.")
+            && sent[1].contains(" from projects where projects.id in ("),
+        "{}",
+        sent[1]
+    );
     let alices = tasks.get(seeded.alice());
     assert_eq!(alices.len(), 1);
     assert_eq!(alices[0].id, seeded.tasks[5].id);

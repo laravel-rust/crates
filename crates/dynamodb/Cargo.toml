@@ -1,6 +1,6 @@
 [package]
 name = "laravel-dynamodb"
-version = "0.1.1"
+version = "0.2.0"
 description = "DynamoDB models for Laravel Rust: serde structs as items, a query builder that chooses Query or Scan, paging, batches, conditional writes, counters and an in-memory fake"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "dynamodb", "aws", "database"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true }
+laravel-rust = { version = "0.3", default-features = false }
 base64 = "0.23"
 hmac = "0.13"
 serde = { workspace = true }

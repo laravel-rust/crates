@@ -193,19 +193,18 @@ mod tests {
 
     #[test]
     fn the_environment_sets_the_default_webhook_and_the_timeout() {
-        let mut env = Env::default();
+        let env = Env::default();
         let config = TeamsConfig::from_env(&env);
 
         assert_eq!(config.webhook_url, None);
         assert_eq!(config.timeout, Duration::from_secs(10));
 
-        env.set(vec![
-            (
-                "TEAMS_WEBHOOK_URL".into(),
-                "  https://example.com/default  ".into(),
-            ),
-            ("TEAMS_TIMEOUT".into(), "3".into()),
-        ]);
+        let env: Env = [
+            ("TEAMS_WEBHOOK_URL", "  https://example.com/default  "),
+            ("TEAMS_TIMEOUT", "3"),
+        ]
+        .into_iter()
+        .collect();
         let config = TeamsConfig::from_env(&env);
 
         assert_eq!(

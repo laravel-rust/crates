@@ -51,23 +51,39 @@ A package is released for one minor version of Laravel Rust. Cargo treats 0.2 an
 
 | Package | For Laravel Rust 0.3 | For Laravel Rust 0.2 |
 | --- | --- | --- |
+| `laravel-apn` | 0.2 | 0.1 |
 | `laravel-app-modules` | 0.2 | 0.1 |
 | `laravel-bugsnag` | 0.2 | 0.1 |
 | `laravel-charts` | 0.2 | 0.1 |
+| `laravel-chunk-upload` | 0.2 | 0.1 |
+| `laravel-composite-relations` | 0.2 | 0.1 |
+| `laravel-cookie-consent` | 0.2 | 0.1 |
+| `laravel-deep-relations` | 0.2 | 0.1 |
 | `laravel-dusk` | 0.2 | 0.1 |
+| `laravel-dynamodb` | 0.2 | 0.1 |
 | `laravel-elasticsearch` | 0.2 | 0.1 |
+| `laravel-geospatial` | not released yet | 0.1 |
+| `laravel-google-sheets-api` | 0.2 | 0.1 |
 | `laravel-heroicons` | 0.2 | 0.1 |
 | `laravel-html` | 0.2 | 0.1 |
 | `laravel-icons` | 0.2 | 0.1 |
+| `laravel-imap-client` | 0.2 | 0.1 |
 | `laravel-kafka` | 0.2 | 0.1 |
+| `laravel-ldap` | 0.2 | 0.1 |
 | `laravel-livewire` | 0.4 | 0.3 |
+| `laravel-microsoft-teams` | 0.2 | 0.1 |
 | `laravel-observe` | 0.5 | 0.4 |
+| `laravel-onesignal-channel` | 0.2 | 0.1 |
 | `laravel-pail` | 0.2 | 0.1 |
 | `laravel-postgresql-enhanced` | 0.2 | 0.1 |
 | `laravel-query-cte` | 0.2 | 0.1 |
+| `laravel-repositories` | 0.2 | 0.1 |
+| `laravel-rollbar` | 0.2 | 0.1 |
+| `laravel-salesforce` | 0.2 | 0.1 |
 | `laravel-saml` | 0.2 | 0.1 |
+| `laravel-scout-algolia` | 0.2 | 0.1 |
+| `laravel-short-url` | 0.2 | 0.1 |
 | `laravel-zipstream` | 0.2 | 0.1 |
-| Every other package | not released yet | its current version |
 
 To take a package's version for Laravel Rust 0.2 once a newer one is out, name it: `cargo add laravel-observe@0.4`. All packages need Rust 1.99 or later.
 

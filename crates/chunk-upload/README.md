@@ -62,7 +62,8 @@ It is the Laravel Rust counterpart of [pion/laravel-chunk-upload](https://github
 
 ## Requirements
 
-- Laravel Rust 0.2
+- Laravel Rust 0.3
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-chunk-upload@0.1`
 - Rust 1.99 or later
 - A local [disk](https://laravel.com/rust/docs/filesystem) to keep the chunks on. Every new application has one, called `local`. The finished file can go to any disk, S3 included.
 
@@ -419,7 +420,7 @@ const token = document.querySelector('meta[name="csrf-token"]').content;
 // Every library has a `headers` option: { 'X-CSRF-TOKEN': token }
 ```
 
-A request without it gets a `419`. Routes in the `api` group have no session and need no token. They have no session to tell visitors apart either, so give them [a key of your own](#a-key-of-your-own).
+A request that needs the token and comes without it gets a `403`, with the header `X-CSRF-Error: token-mismatch`. Routes in the `api` group have no session and need no token. They have no session to tell visitors apart either, so give them [a key of your own](#a-key-of-your-own).
 
 ## Browser libraries
 

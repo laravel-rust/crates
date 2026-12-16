@@ -1,6 +1,6 @@
 [package]
 name = "laravel-apn"
-version = "0.1.1"
+version = "0.2.0"
 description = "Apple Push Notification service (APNs) channel for Laravel Rust: push notifications to iOS, macOS and watchOS devices"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "apns", "notifications", "push"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true }
+laravel-rust = { version = "0.3", default-features = false }
 base64 = "0.23"
 # APNs speaks only HTTP/2, and Laravel's HTTP client is built on reqwest without it. Cargo
 # builds one copy of reqwest with every feature anyone asked for, so asking for `http2` here

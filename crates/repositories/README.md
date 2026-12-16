@@ -54,7 +54,8 @@ It is the Laravel Rust counterpart of [prettus/l5-repository](https://github.com
 
 ## Requirements
 
-- Laravel Rust 0.2, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
+- Laravel Rust 0.3, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-repositories@0.1`
 - Rust 1.99 or later
 - `serde` with its `derive` feature, and `serde_json`, which the generated code uses
 - The crate's tests run on SQLite. PostgreSQL and MySQL aren't tested yet.
@@ -73,7 +74,7 @@ The crate uses your application's database driver and doesn't choose one. If `la
 cargo add laravel-rust --features database-sqlite
 ```
 
-Without a driver, the build stops inside `laravel-rust-database` with errors such as ``non-exhaustive patterns: type `&AnyConnection` is non-empty``.
+Without a driver, the build stops inside `laravel-rust-database` with errors such as ``non-exhaustive patterns: type `&mut DriverConn` is non-empty``.
 
 Models that a repository caches derive `serde::Deserialize`, and transformers build their JSON with `serde_json::json!`, so add both crates if your application doesn't have them:
 

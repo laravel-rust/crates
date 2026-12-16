@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-composite-relations@0.1`.
+
+Nothing changes in how the package is used.
+
 ## 0.1.1
 
 Fixes in the README, from installing 0.1.0 from crates.io into a new application and following it:

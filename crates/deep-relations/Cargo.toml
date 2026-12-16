@@ -1,6 +1,6 @@
 [package]
 name = "laravel-deep-relations"
-version = "0.1.1"
+version = "0.2.0"
 description = "Deep relations for Laravel Rust models: has-many-deep and has-one-deep through any number of tables, and belongs-to-through, with eager loading and existence queries"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "orm", "relations", "database"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true, features = ["database"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -34,7 +34,7 @@ verify = false
 
 [dev-dependencies]
 # The tests run every relation on SQLite, and on PostgreSQL and MySQL when their URLs are set.
-laravel-rust = { workspace = true, features = ["database-sqlite", "database-postgres", "database-mysql"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite", "database-postgres", "database-mysql"] }
 serde_json = { workspace = true }
 
 [lints]

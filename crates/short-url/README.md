@@ -53,7 +53,8 @@ It is the Laravel Rust counterpart of [ashallendesign/short-url](https://github.
 
 ## Requirements
 
-- Laravel Rust 0.2, with a [database](https://laravel.com/rust/docs/database)
+- Laravel Rust 0.3, with a [database](https://laravel.com/rust/docs/database)
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-short-url@0.1`
 - Rust 1.99 or later
 
 Your application chooses the database driver, as every new application does, by enabling `database-postgres`, `database-mysql` or `database-sqlite` on `laravel-rust`. The package works with all three.

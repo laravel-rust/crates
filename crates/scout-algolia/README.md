@@ -66,7 +66,8 @@ This is a community package. It isn't affiliated with, or endorsed by, Algolia o
 
 ## Requirements
 
-- Laravel Rust 0.2, with its `search` feature and a database driver
+- Laravel Rust 0.3, with its `search` feature and a database driver
+- For Laravel Rust 0.2, use version 0.1 of this crate: `cargo add laravel-scout-algolia@0.1`
 - Rust 1.99 or later
 - An Algolia application, for its application ID and API keys
 
@@ -88,7 +89,7 @@ Laravel's search is a feature of `laravel-rust`, so enable it beside your databa
 
 ```toml
 [dependencies]
-laravel-rust = { version = "0.2", features = ["database-postgres", "search"] }
+laravel-rust = { version = "0.3", features = ["database-postgres", "search"] }
 ```
 
 Then register the service provider in `src/app.rs`:

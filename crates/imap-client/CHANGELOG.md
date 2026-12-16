@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-imap-client` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-imap-client@0.1`.
+
+Nothing changes in how the package is used.
+
 ## 0.1.1
 
 Fixes from installing 0.1.0 from crates.io into a new application, following the README, and running it against Dovecot:

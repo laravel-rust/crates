@@ -1,6 +1,6 @@
 [package]
 name = "laravel-short-url"
-version = "0.1.1"
+version = "0.2.0"
 description = "Short URLs for Laravel Rust: custom keys, single-use and scheduled links, and visit tracking"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "short-url", "url-shortener", "redirect"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/database/", "/build.rs", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true, features = ["database"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
 serde = { workspace = true }
 thiserror = { workspace = true }
 woothee = "0.13"
@@ -33,7 +33,7 @@ features = ["docsrs"]
 verify = false
 
 [dev-dependencies]
-laravel-rust = { workspace = true, features = ["database-sqlite"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
 tracing = "0.1"
 
 [lints]

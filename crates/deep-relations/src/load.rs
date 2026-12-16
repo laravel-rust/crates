@@ -6,7 +6,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
 
-use laravel::db::{AnyRow, Builder, FromRow, IntoSelections};
+use laravel::db::{Builder, FromRow, IntoSelections, Row};
 use laravel::model::{IntoEager, Joined, Model, ModelList};
 
 use crate::error::Error;
@@ -43,7 +43,7 @@ pub trait Extra<N>: Send + 'static {
     const SELECTS: bool;
 
     #[doc(hidden)]
-    fn read(row: &AnyRow) -> laravel::Result<Self::Value>;
+    fn read(row: &Row) -> laravel::Result<Self::Value>;
 
     #[doc(hidden)]
     fn item(model: N, value: Self::Value) -> Self::Item;
@@ -59,7 +59,7 @@ impl<N: Model> Extra<N> for NoColumns {
 
     const SELECTS: bool = false;
 
-    fn read(_: &AnyRow) -> laravel::Result<()> {
+    fn read(_: &Row) -> laravel::Result<()> {
         Ok(())
     }
 
@@ -83,7 +83,7 @@ impl<N: Model, X: FromRow + Send + 'static> Extra<N> for WithColumns<X> {
 
     const SELECTS: bool = true;
 
-    fn read(row: &AnyRow) -> laravel::Result<X> {
+    fn read(row: &Row) -> laravel::Result<X> {
         X::from_row(row)
     }
 
@@ -282,7 +282,7 @@ impl<P: Model, N: Model, H: Kind, E: Extra<N>> DeepLoad<P, N, H, E> {
 
 /// Fails when `row` has two columns of one name, which happens when a selected column's alias
 /// is the name of a related table's column, so the two would be read as one.
-fn no_repeated_column(row: &AnyRow) -> Result<(), Error> {
+fn no_repeated_column(row: &Row) -> Result<(), Error> {
     let mut seen = HashSet::new();
     match row
         .column_names()

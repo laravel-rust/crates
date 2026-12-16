@@ -1,6 +1,6 @@
 [package]
 name = "laravel-scout-algolia"
-version = "0.1.1"
+version = "0.2.0"
 description = "Algolia search engine for Laravel Rust: models indexed and searched through Algolia, with filters, replicas for ordering, index settings from code and secured search keys"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "algolia", "search", "scout"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true, features = ["search"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["search"] }
 base64 = "0.22"
 fastrand = "2"
 hex = "0.4"
@@ -41,7 +41,7 @@ verify = false
 
 [dev-dependencies]
 # The tests index and search real models, which need a database.
-laravel-rust = { workspace = true, features = ["database-sqlite", "search"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite", "search"] }
 
 [lints]
 workspace = true

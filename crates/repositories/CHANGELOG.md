@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-repositories` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.3, which came out on 8 December 2026 and which 0.1 can't be built with. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-repositories@0.1`.
+
+### Changed
+
+- The migration that `make:repository` and `make:entity` write names Laravel's `Transaction`, which was `AnyTransaction` before Laravel Rust 0.3. Migrations that 0.1 wrote need that one name changed, as Laravel's upgrade guide says of every migration.
+
+Nothing else changes in how the package is used.
+
 ## 0.1.1
 
 Fixes in the README, from installing 0.1.0 from crates.io into a new application, following the README, and running the application on SQLite, PostgreSQL 16 and MySQL 8:

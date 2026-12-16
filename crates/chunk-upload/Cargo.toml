@@ -1,6 +1,6 @@
 [package]
 name = "laravel-chunk-upload"
-version = "0.1.1"
+version = "0.2.0"
 description = "Chunked and resumable file uploads for Laravel Rust: receives chunks from Resumable.js, Dropzone, Flow.js, Plupload, jQuery File Upload and others, and assembles the file without holding it in memory"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "upload", "chunked", "resumable"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true }
+laravel-rust = { version = "0.3", default-features = false }
 form_urlencoded = "1"
 infer = "0.19"
 serde = { workspace = true }
