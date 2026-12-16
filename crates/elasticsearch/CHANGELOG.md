@@ -2,6 +2,25 @@
 
 All notable changes to `laravel-elasticsearch` are documented here.
 
+## 0.1.1
+
+For Laravel Rust 0.2. Version 0.2 of this crate is the same for Laravel Rust 0.3.
+
+### Added
+
+- `Index::open_point_in_time`, and `close_point_in_time` on the facade and on a connection, to go through every hit of a search page by page.
+
+### Fixed
+
+- The log: a line of the application's own was left out when one of its fields was called `to`, `from`, `cc`, `bcc`, `subject`, `html` or `text`. Only the lines Laravel itself logs with what a mail or a text message says are left out now.
+- The log: a server or a queue worker took up to twenty seconds to stop while the cluster took requests and didn't answer them. What is left is now given three seconds, when a server or a worker stops as when a command ends.
+- The log: a cluster that doesn't take the lines is left alone for two seconds, then four, and so on up to a minute, where it was asked again every two seconds.
+- The log: the warning about lines Elasticsearch refused says why, in Elasticsearch's words.
+- The log: `error.stack_trace` has an error's causes one to a line. It had them as a list in JSON.
+- An error's text has the first cause Elasticsearch names. A search that failed said only `all shards failed`.
+- `elasticsearch:index-delete` fails when its question is answered with no, or can't be asked because there is no terminal. It ended as if the index had been deleted. A script that runs it has to pass `--force`.
+- The README: its searches sorted by `_id`, which Elasticsearch 8 and 9 refuse unless the cluster is set to allow it, and its next page is now read in a point in time. Its restore couldn't run beside the index it restored. Its sample document showed microseconds where the crate writes nanoseconds. The limits of `ELASTICSEARCH_LOGS_BATCH`, `ELASTICSEARCH_LOGS_BUFFER` and `ELASTICSEARCH_LOGS_FLUSH_SECONDS` were missing.
+
 ## 0.1.0
 
 The first release.

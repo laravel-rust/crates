@@ -667,6 +667,43 @@ async fn any_api_is_reached_with_a_request_of_your_own() {
 
 // Who the application is.
 
+#[laravel::test(app = create)]
+async fn a_point_in_time_is_opened_on_an_index_and_closed_by_its_id() {
+    let http = client::fake()
+        .with(
+            "*/posts/_pit*",
+            json!({ "id": "46ToAwMDaWR5", "_shards": { "total": 1, "successful": 1, "skipped": 0, "failed": 0 } }),
+        )
+        .with(
+            "*/_pit",
+            client::sequence()
+                .push(json!({ "succeeded": true, "num_freed": 1 }))
+                .push(client::response().status(404).json(json!({ "succeeded": false, "num_freed": 0 }))),
+        );
+
+    let pit = Elasticsearch::index("posts")
+        .open_point_in_time("1m")
+        .await
+        .unwrap();
+    assert_eq!(pit, "46ToAwMDaWR5");
+    assert!(Elasticsearch::close_point_in_time(&pit).await.unwrap());
+    assert!(
+        !Elasticsearch::close_point_in_time(&pit).await.unwrap(),
+        "closed already"
+    );
+
+    let sent = http.sent();
+    assert_eq!(
+        lines(&sent),
+        [
+            "POST http://localhost:9200/posts/_pit?keep_alive=1m",
+            "DELETE http://localhost:9200/_pit",
+            "DELETE http://localhost:9200/_pit",
+        ]
+    );
+    assert_eq!(sent[1].data(), json!({ "id": "46ToAwMDaWR5" }));
+}
+
 #[laravel::test]
 async fn each_kind_of_credentials_is_the_header_elasticsearch_expects() {
     configure()
@@ -1033,10 +1070,12 @@ async fn the_index_commands_check_create_and_delete(app: Application) {
     assert!(there.sent().last().unwrap().body().is_empty());
 
     // Deleting asks first, and says how much goes.
+    // An answer of no deletes nothing, and the command fails, as Laravel's own commands do
+    // when they are not confirmed: a script must not take it for done.
     app.command("elasticsearch:index-delete posts")
         .expects_confirmation("Delete index `posts` and its 12 documents?", false)
         .await
-        .assert_successful()
+        .assert_exit_code(1)
         .assert_error_output_contains("Command cancelled.");
     there.assert_not_sent(|request| request.method() == Method::DELETE);
     app.command("elasticsearch:index-delete posts")
@@ -1080,6 +1119,19 @@ async fn the_index_commands_check_create_and_delete(app: Application) {
         .await
         .assert_failed()
         .assert_error_output_contains("`/nowhere/posts.json` couldn't be read");
+}
+
+#[laravel::test(app = create)]
+async fn the_delete_command_counts_one_document_as_one(app: Application) {
+    let _there = client::fake()
+        .with("*/_count", json!({ "count": 1 }))
+        .with("*", acknowledged());
+
+    app.command("elasticsearch:index-delete posts")
+        .expects_confirmation("Delete index `posts` and its 1 document?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Index `posts` was deleted.");
 }
 
 #[laravel::test(app = create)]

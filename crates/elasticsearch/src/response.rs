@@ -98,18 +98,25 @@ fn describe(body: &Value, raw: &[u8]) -> (String, String) {
             let reason = error
                 .get("reason")
                 .and_then(Value::as_str)
-                .filter(|reason| !reason.is_empty())
-                .or_else(|| {
-                    // The first cause says more than an outer error without a reason.
-                    error
-                        .get("root_cause")
-                        .and_then(|causes| causes.get(0))
-                        .and_then(|cause| cause.get("reason"))
-                        .and_then(Value::as_str)
-                })
-                .unwrap_or(kind);
+                .filter(|reason| !reason.is_empty());
+            let cause = error
+                .get("root_cause")
+                .and_then(|causes| causes.get(0))
+                .and_then(|cause| cause.get("reason"))
+                .and_then(Value::as_str)
+                .filter(|reason| !reason.is_empty());
 
-            (kind.to_owned(), reason.to_owned())
+            // A search that fails says "all shards failed", and why only in its first cause.
+            let reason = match (reason, cause) {
+                (Some(reason), Some(cause)) if !reason.contains(cause) => {
+                    format!("{reason}: {cause}")
+                }
+                (Some(reason), _) => reason.to_owned(),
+                (None, Some(cause)) => cause.to_owned(),
+                (None, None) => kind.to_owned(),
+            };
+
+            (kind.to_owned(), reason)
         }
         Some(Value::String(error)) => (String::new(), error.clone()),
         _ => {
@@ -143,6 +150,17 @@ fn describe(body: &Value, raw: &[u8]) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_that_fails_says_why_in_its_first_cause() {
+        let error = answer(400, r#"{"error":{"root_cause":[{"type":"illegal_argument_exception","reason":"Fielddata access on the _id field is disallowed"}],"type":"search_phase_execution_exception","reason":"all shards failed","phase":"query","grouped":true,"failed_shards":[]},"status":400}"#).into_error();
+
+        assert_eq!(error.kind(), Some("search_phase_execution_exception"));
+        assert_eq!(
+            error.to_string(),
+            "Elasticsearch answered 400 to GET /posts: all shards failed: Fielddata access on the _id field is disallowed"
+        );
+    }
 
     fn answer(status: u16, body: &str) -> Response {
         Response {

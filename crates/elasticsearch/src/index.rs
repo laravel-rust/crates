@@ -509,6 +509,40 @@ impl Index {
             .unwrap_or(0))
     }
 
+    /// Open a point in time: the index as it is at this moment, for a search that goes
+    /// through many pages while documents come and go. `keep_alive` is how long
+    /// Elasticsearch keeps it after each search that uses it, such as `"1m"`.
+    ///
+    /// A search in a point in time names it in its body, `"pit": { "id": id, "keep_alive":
+    /// "1m" }`, and no index: use [`Elasticsearch::search`](crate::Elasticsearch::search).
+    /// Elasticsearch then adds a tiebreaker to the search's `sort`, so that `search_after`
+    /// neither skips nor repeats a hit. Close the point in time with
+    /// [`Elasticsearch::close_point_in_time`](crate::Elasticsearch::close_point_in_time)
+    /// when the last page has been read.
+    ///
+    /// # Errors
+    ///
+    /// See [`Request::send`].
+    pub async fn open_point_in_time(&self, keep_alive: &str) -> Result<String, Error> {
+        let answer = self
+            .request(Method::POST, "/_pit")?
+            .query("keep_alive", keep_alive)
+            .query_if("routing", self.routing.as_deref())
+            .send()
+            .await?;
+
+        answer
+            .value()?
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Decode {
+                method: answer.method,
+                path: answer.path,
+                reason: "it has no `id`".to_owned(),
+            })
+    }
+
     /// Start a bulk request whose actions go to this index unless they name another.
     pub fn bulk(&self) -> Bulk {
         Bulk::via(self.via.clone(), Some(self.name.clone())).with(

@@ -122,6 +122,15 @@ impl Elasticsearch {
         Self::default_connection()?.delete(path).await
     }
 
+    /// Close a point in time on the default connection.
+    ///
+    /// # Errors
+    ///
+    /// See [`Connection::close_point_in_time`].
+    pub async fn close_point_in_time(id: &str) -> Result<bool, Error> {
+        Self::default_connection()?.close_point_in_time(id).await
+    }
+
     /// What the default connection's cluster says about itself.
     ///
     /// # Errors

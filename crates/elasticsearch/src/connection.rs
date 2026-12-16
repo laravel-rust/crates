@@ -320,6 +320,26 @@ impl Connection {
             .await
     }
 
+    /// Close a point in time that [`Index::open_point_in_time`] opened. `false` when it was
+    /// closed already, or had run out.
+    ///
+    /// # Errors
+    ///
+    /// See [`Request::send`].
+    pub async fn close_point_in_time(&self, id: &str) -> Result<bool, Error> {
+        let answer = self
+            .request(Method::DELETE, "/_pit")
+            .json(&serde_json::json!({ "id": id }))?
+            .send_any()
+            .await?;
+
+        match answer.status() {
+            404 => Ok(false),
+            _ if answer.successful() => Ok(true),
+            _ => Err(answer.into_error()),
+        }
+    }
+
     /// The node this request goes to, counted from the one whose turn it is.
     fn host(&self, first: usize, attempt: usize) -> &str {
         let hosts = &self.0.config.hosts;

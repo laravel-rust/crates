@@ -29,8 +29,9 @@ use crate::manager::Manager;
 const ECS_VERSION: &str = "8.11.0";
 /// Laravel's target for work that isn't the application's own.
 const UNTRACED: &str = "laravel::untraced";
-/// Lines Laravel logs with what a mail or a text message says. They stay out, as they stay
-/// out of what Laravel itself exports.
+/// The fields of the lines Laravel itself logs with what a mail or a text message says, as
+/// its `log` mailer does. Those lines stay out, as they stay out of what Laravel exports. A
+/// line of the application's own is sent whatever its fields are called.
 const CONTENT: [&str; 7] = ["to", "from", "cc", "bcc", "subject", "html", "text"];
 /// The libraries a request to Elasticsearch travels through. What they log at `debug` and
 /// `trace` stays out: every request that carried such lines would log more of them, for
@@ -51,6 +52,10 @@ const CARRIERS: [&str; 12] = [
 ];
 /// How long one request with lines of the log may take.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How long a process that is ending gives Elasticsearch to take what is left.
+const PARTING: Duration = Duration::from_secs(3);
+/// The longest the cluster is left alone after it didn't take the lines.
+const LONGEST_REST: Duration = Duration::from_secs(60);
 /// The longest message, and the longest value of a field, in characters.
 const MESSAGE: usize = 32_768;
 const VALUE: usize = 8_192;
@@ -108,6 +113,13 @@ impl TraceContext {
     }
 }
 
+/// How many attempts to send failed in a row, and until when the cluster is left alone.
+#[derive(Default)]
+struct Rest {
+    failures: u32,
+    until: Option<Instant>,
+}
+
 /// The lines that wait to be sent, and what is needed to send them.
 #[derive(Clone)]
 pub(crate) struct Shipper(Arc<Inner>);
@@ -121,7 +133,11 @@ struct Inner {
     dropped: AtomicU64,
     /// Lines Elasticsearch refused, since the last warning.
     refused: AtomicU64,
+    /// Why Elasticsearch refused the first of them.
+    refusal: Mutex<Option<String>>,
     warned: Mutex<Option<Instant>>,
+    /// What the attempts to send have come to.
+    rest: Mutex<Rest>,
     /// One flush at a time.
     flushing: tokio::sync::Mutex<()>,
 }
@@ -170,7 +186,9 @@ impl Shipper {
             queue: Mutex::new(VecDeque::new()),
             dropped: AtomicU64::new(0),
             refused: AtomicU64::new(0),
+            refusal: Mutex::new(None),
             warned: Mutex::new(None),
+            rest: Mutex::new(Rest::default()),
             flushing: tokio::sync::Mutex::new(()),
         }))
     }
@@ -208,16 +226,64 @@ impl Shipper {
         }
     }
 
-    /// Send what waits, a batch at a time, until the queue is empty or a batch can't be
-    /// sent. Returns how many lines Elasticsearch took.
+    /// Send what waits, unless the cluster didn't take the lines a moment ago: then it is
+    /// left alone for a while, longer after each attempt that fails, up to a minute. Returns
+    /// how many lines Elasticsearch took.
     pub(crate) async fn flush(&self) -> usize {
+        let resting = self
+            .0
+            .rest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .until
+            .is_some_and(|until| Instant::now() < until);
+        if resting {
+            // Lines the full queue had no room for are still worth a word.
+            self.warn(None);
+            return 0;
+        }
+
+        self.send_waiting(PATIENCE, None).await
+    }
+
+    /// Send what waits as the process ends: one more try, whatever the tries before came
+    /// to, and for no longer than a process should be kept from ending.
+    pub(crate) async fn last_flush(&self) -> usize {
+        let until = tokio::time::Instant::now() + PARTING;
+
+        self.send_waiting(PARTING, Some(until)).await
+    }
+
+    /// Send what waits, a batch at a time, until the queue is empty, a batch can't be sent,
+    /// or `until` has come. A request gets `patience` to be answered.
+    async fn send_waiting(&self, patience: Duration, until: Option<tokio::time::Instant>) -> usize {
         let work = async {
-            let _one = self.0.flushing.lock().await;
+            let one = self.0.flushing.lock();
+            let _one = match until {
+                Some(until) => match tokio::time::timeout_at(until, one).await {
+                    Ok(one) => one,
+                    Err(_) => return 0,
+                },
+                None => one.await,
+            };
             let mut sent = 0;
             // What waits now. Lines that come while these are sent wait for the next time.
             let mut left = self.waiting();
 
             loop {
+                // A cluster that takes a request and then says nothing must not hold up the
+                // lines behind it, nor a process that is stopping, for as long as a request
+                // may take.
+                let patience = match until {
+                    Some(until) => {
+                        patience.min(until.saturating_duration_since(tokio::time::Instant::now()))
+                    }
+                    None => patience,
+                };
+                if patience.is_zero() {
+                    break;
+                }
+
                 let batch: Vec<Vec<u8>> = {
                     let mut queue = self.0.queue.lock().unwrap_or_else(PoisonError::into_inner);
                     let take = queue.len().min(self.0.config.batch).min(left);
@@ -228,16 +294,19 @@ impl Shipper {
                 }
                 left -= batch.len();
 
-                // A cluster that takes a request and then says nothing must not hold up the
-                // lines behind it, nor a process that is stopping, for as long as a request
-                // may take.
-                let outcome = match tokio::time::timeout(PATIENCE, self.send(&batch)).await {
+                let outcome = match tokio::time::timeout(patience, self.send(&batch)).await {
                     Ok(outcome) => outcome,
-                    Err(_) => Err(format!("no answer in {} seconds", PATIENCE.as_secs())),
+                    Err(_) => Err(format!(
+                        "no answer in {} seconds",
+                        patience.as_secs_f32().ceil()
+                    )),
                 };
 
                 match outcome {
-                    Ok(taken) => sent += taken,
+                    Ok(taken) => {
+                        sent += taken;
+                        self.rested();
+                    }
                     Err(reason) => {
                         // Back to the front, in their order, for as many as there is room.
                         let mut queue = self.0.queue.lock().unwrap_or_else(PoisonError::into_inner);
@@ -248,6 +317,7 @@ impl Shipper {
                         }
                         drop(queue);
                         self.0.dropped.fetch_add(lost as u64, Ordering::Relaxed);
+                        self.rest();
                         self.warn(Some(&reason));
                         break;
                     }
@@ -265,6 +335,20 @@ impl Shipper {
                 work.instrument(tracing::debug_span!(target: UNTRACED, "untraced")),
             )
             .await
+    }
+
+    /// An attempt failed: leave the cluster alone for two seconds, then four, and so on up
+    /// to a minute. A cluster that is in trouble is not helped by being asked every moment.
+    fn rest(&self) {
+        let mut rest = self.0.rest.lock().unwrap_or_else(PoisonError::into_inner);
+        rest.failures = rest.failures.saturating_add(1);
+        let pause = Duration::from_secs(1_u64 << rest.failures.min(6)).min(LONGEST_REST);
+        rest.until = Some(Instant::now() + pause);
+    }
+
+    /// An attempt went through: the next is due when the next lines are.
+    fn rested(&self) {
+        *self.0.rest.lock().unwrap_or_else(PoisonError::into_inner) = Rest::default();
     }
 
     /// One bulk request. `Ok` with how many lines were taken, `Err` when the request as a
@@ -293,28 +377,36 @@ impl Shipper {
         // the index has for it, would be refused again: it is counted, and not sent twice.
         let mut taken = batch.len();
         if answer.get("errors").and_then(Value::as_bool) == Some(true) {
-            let refused = answer
+            let errors: Vec<&Value> = answer
                 .get("items")
                 .and_then(Value::as_array)
-                .map_or(0, |items| {
-                    items
-                        .iter()
-                        .filter(|item| {
-                            item.get("create")
-                                .and_then(|create| create.get("error"))
-                                .is_some()
-                        })
-                        .count()
-                });
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.get("create").and_then(|create| create.get("error")))
+                .collect();
+            let refused = errors.len();
             taken -= refused.min(taken);
             self.0.refused.fetch_add(refused as u64, Ordering::Relaxed);
+
+            // Why, in Elasticsearch's words: the first refusal speaks for the others.
+            if let Some(error) = errors.first() {
+                let text = |name: &str| error.get(name).and_then(Value::as_str).unwrap_or_default();
+                let mut refusal = self
+                    .0
+                    .refusal
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if refusal.is_none() {
+                    *refusal = Some(clip(&format!("{}: {}", text("type"), text("reason")), 500));
+                }
+            }
         }
 
         Ok(taken)
     }
 
     /// Say that lines are being lost, once a minute at most, to the application's other
-    /// log channels. This layer doesn't see what is logged here.
+    /// log channels.
     fn warn(&self, reason: Option<&str>) {
         let dropped = self.0.dropped.load(Ordering::Relaxed);
         let refused = self.0.refused.load(Ordering::Relaxed);
@@ -332,18 +424,31 @@ impl Shipper {
 
         let dropped = self.0.dropped.swap(0, Ordering::Relaxed);
         let refused = self.0.refused.swap(0, Ordering::Relaxed);
-        match reason {
-            Some(reason) => tracing::warn!(
+        let refusal = self
+            .0
+            .refusal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        // Said where this layer doesn't listen: a warning that the log can't be sent is
+        // not one more line to send.
+        SHIPPING.sync_scope((), || match (reason, refusal) {
+            (Some(reason), _) => tracing::warn!(
                 target: "laravel_elasticsearch::logs",
                 index = %self.0.config.index, waiting = self.waiting(), dropped, refused,
                 "The log couldn't be sent to Elasticsearch: {reason}"
             ),
-            None => tracing::warn!(
+            (None, Some(refusal)) => tracing::warn!(
+                target: "laravel_elasticsearch::logs",
+                index = %self.0.config.index, dropped, refused,
+                "Elasticsearch refused lines of the log: {refusal}"
+            ),
+            (None, None) => tracing::warn!(
                 target: "laravel_elasticsearch::logs",
                 index = %self.0.config.index, dropped, refused,
                 "Lines of the log didn't reach Elasticsearch"
             ),
-        }
+        });
     }
 }
 
@@ -445,9 +550,7 @@ where
             let sending: std::pin::Pin<
                 Box<dyn std::future::Future<Output = laravel::Result<()>> + Send>,
             > = Box::pin(async move {
-                let _ =
-                    laravel::task::timeout(laravel::time::ToSpan::seconds(3_i64), shipper.flush())
-                        .await;
+                shipper.last_flush().await;
                 Ok(())
             });
             let untraced = tracing::debug_span!(target: UNTRACED, "untraced");
@@ -458,7 +561,7 @@ where
         if !self.lines.enabled(event.metadata(), &context) {
             return;
         }
-        if CONTENT.iter().any(|name| fields.contains_key(*name)) {
+        if says_a_message(metadata.target(), &fields) {
             return;
         }
         if *metadata.level() >= Level::DEBUG
@@ -556,7 +659,7 @@ where
             if let Some(Value::String(causes)) = fields.remove("causes") {
                 error.insert(
                     "stack_trace".to_owned(),
-                    Value::from(clip(&causes, MESSAGE)),
+                    Value::from(clip(&trail(&causes), MESSAGE)),
                 );
             }
             if let Some(Value::String(location)) = fields.remove("location") {
@@ -664,6 +767,25 @@ where
     }
 }
 
+/// Whether a line is one of those Laravel itself logs with what a mail or a text message
+/// says. Laravel's own lines are those of `laravel` and of the modules under it.
+fn says_a_message(target: &str, fields: &Map<String, Value>) -> bool {
+    (target == "laravel" || target.starts_with("laravel::"))
+        && CONTENT.iter().any(|name| fields.contains_key(*name))
+}
+
+/// An error's causes, one to a line. Laravel logs them as a list in JSON.
+fn trail(causes: &str) -> String {
+    match serde_json::from_str::<Vec<String>>(causes) {
+        Ok(causes) => causes
+            .iter()
+            .map(|cause| format!("caused by: {cause}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Err(_) => causes.to_owned(),
+    }
+}
+
 /// A field's name as the name of a label: a label's name can't have a dot, which would make
 /// it an object, nor a space, a star or a backslash.
 fn label(name: &str) -> String {
@@ -764,6 +886,16 @@ pub(crate) async fn flush_tick(
     shipper: laravel::container::Inject<Shipper>,
 ) -> laravel::Result<()> {
     shipper.flush().await;
+
+    Ok(())
+}
+
+/// The tick Laravel runs once more when a server or a worker stops: what is left is sent,
+/// in the little time a process that is ending has for it.
+pub(crate) async fn last_flush_tick(
+    shipper: laravel::container::Inject<Shipper>,
+) -> laravel::Result<()> {
+    shipper.last_flush().await;
 
     Ok(())
 }

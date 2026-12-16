@@ -54,7 +54,7 @@ async fn by_author(author: &str) -> laravel::Result<Vec<Post>> {
 
 ## Requirements
 
-- Laravel Rust 0.2
+- Laravel Rust 0.2. For Laravel Rust 0.3, use version 0.2 of this crate.
 - Elasticsearch 8 or 9. The crate's tests run against 8.19 and 9.6.
 
 ## Installation
@@ -346,7 +346,7 @@ struct Post {
 let found = Elasticsearch::index("posts")
     .search(json!({
         "query": { "match": { "title": "search" } },
-        "sort": [{ "views": "desc" }, { "_id": "asc" }],
+        "sort": ["_score", { "views": "desc" }],
         "highlight": { "fields": { "title": {} } },
         "aggs": { "authors": { "terms": { "field": "author" } } },
         "size": 20,
@@ -373,27 +373,48 @@ for author in found.aggregation("authors").and_then(|authors| authors["buckets"]
 
 `found.total` is the number of documents that match. Elasticsearch stops counting at 10,000 unless the search asks for `"track_total_hits": true`: `found.total_is_exact` is `false` when there are at least that many. `found.raw` is the whole answer.
 
-For the page after the last hit, give the search that hit's `sort` values:
+For the pages that follow, add `"from": 20` to the search: Elasticsearch leaves out the first twenty hits. `from` and `size` together go up to 10,000.
+
+To go further, or through every hit, search in a point in time: the index as it was when you opened it, whatever is written while you read. Each search then asks for what comes after the last hit of the search before it, by that hit's `sort` values, and Elasticsearch tells apart the hits whose values are the same:
 
 ```rust,no_run
-# use laravel_elasticsearch::Elasticsearch;
-# use serde_json::json;
+use laravel_elasticsearch::Elasticsearch;
+use serde_json::{Value, json};
+
 # async fn example() -> Result<(), laravel_elasticsearch::Error> {
-# let found = Elasticsearch::index("posts").search(json!({})).await?;
-if let Some(last) = found.hits.last() {
-    let next = Elasticsearch::index("posts")
-        .search(json!({
-            "query": { "match": { "title": "search" } },
-            "sort": [{ "views": "desc" }, { "_id": "asc" }],
-            "search_after": last.sort,
-            "size": 20,
-        }))
-        .await?;
-#   let _ = next;
+let mut pit = Elasticsearch::index("posts").open_point_in_time("1m").await?;
+let mut after: Option<Vec<Value>> = None;
+
+loop {
+    let mut search = json!({
+        "pit": { "id": pit, "keep_alive": "1m" },
+        "query": { "match": { "title": "search" } },
+        "sort": [{ "views": "desc" }],
+        "size": 100,
+    });
+    if let Some(after) = &after {
+        search["search_after"] = json!(after);
+    }
+
+    // The point in time says which index: the search names none.
+    let page = Elasticsearch::search(search).await?;
+    if let Some(id) = &page.pit_id {
+        pit = id.clone();
+    }
+    let Some(last) = page.hits.last() else { break };
+    after = Some(last.sort.clone());
+
+    for hit in &page.hits {
+        println!("{} {}", hit.id, hit.source["title"]);
+    }
 }
+
+Elasticsearch::close_point_in_time(&pit).await?;
 # Ok(())
 # }
 ```
+
+`"1m"` is how long Elasticsearch keeps the point in time after each search that uses it. Outside a point in time, `search_after` works the same way, but two hits with the same `sort` values can then be skipped or come twice, and Elasticsearch doesn't sort by `_id` to tell them apart unless the cluster is set to allow it.
 
 `count` and `count_where` count without fetching, and `delete_where` deletes what a query matches and says how many documents that were:
 
@@ -484,7 +505,11 @@ Elasticsearch::put("/_index_template/posts", json!({
 
 let restored = Elasticsearch::request(Method::POST, "/_snapshot/backups/nightly/_restore")?
     .query("wait_for_completion", true)
-    .json(&json!({ "indices": "posts" }))?
+    .json(&json!({
+        "indices": "posts",
+        "rename_pattern": "posts",
+        "rename_replacement": "posts-restored",
+    }))?
     .send()
     .await?;
 
@@ -522,7 +547,7 @@ match Elasticsearch::index("posts").search(json!({ "query": { "match_all": {} } 
 # }
 ```
 
-`is_not_found`, `is_conflict` and `is_unauthorized` ask about the status, `status()` and `kind()` give it and Elasticsearch's name for the error, and the `Error::Response` variant has the whole answer in `body`.
+`is_not_found`, `is_conflict` and `is_unauthorized` ask about the status, `status()` and `kind()` give it and Elasticsearch's name for the error, and the `Error::Response` variant has the whole answer in `body`. The error's text is what Elasticsearch gives as the reason, with the first cause it names: a search that fails reads `all shards failed: ` and then what was wrong with it.
 
 ## Your application's log in Elasticsearch
 
@@ -539,9 +564,9 @@ ELASTICSEARCH_LOGS=true
 | `ELASTICSEARCH_LOGS_LEVEL` | `LOG_LEVEL` | What is written, in `LOG_LEVEL`'s words: a level such as `warn`, or a filter such as `info,my_app=debug` |
 | `ELASTICSEARCH_LOGS_CONNECTION` | The default one | The connection the lines go to |
 | `ELASTICSEARCH_LOGS_SERVICE_VERSION` | `APP_VERSION` | The version of your application in every line |
-| `ELASTICSEARCH_LOGS_FLUSH_SECONDS` | `2` | How often the lines that wait are sent |
-| `ELASTICSEARCH_LOGS_BATCH` | `500` | How many lines one request carries at most |
-| `ELASTICSEARCH_LOGS_BUFFER` | `10000` | How many lines wait at most while the cluster is slow or away |
+| `ELASTICSEARCH_LOGS_FLUSH_SECONDS` | `2` | How often the lines that wait are sent. One second at least |
+| `ELASTICSEARCH_LOGS_BATCH` | `500` | How many lines one request carries at most, from 1 to 5,000 |
+| `ELASTICSEARCH_LOGS_BUFFER` | `10000` | How many lines wait at most while the cluster is slow or away. 100 at least |
 
 A line such as
 
@@ -553,7 +578,7 @@ becomes a document in the [Elastic Common Schema](https://www.elastic.co/docs/re
 
 ```json
 {
-  "@timestamp": "2026-12-16T09:41:07.123456Z",
+  "@timestamp": "2026-12-16T09:41:07.123456789Z",
   "message": "Order placed",
   "log": { "level": "info", "logger": "app::orders", "origin": { "file": { "name": "src/orders.rs", "line": 42 } } },
   "labels": { "customer": "hank@globex.example" },
@@ -581,15 +606,17 @@ What a document holds:
 | `http.response.status_code`, `event.duration` | On Laravel's own line for a request it has answered: the status, and how long it took in nanoseconds |
 | `laravel.job` | The job the line was written in: its `name`, `id`, `queue`, `connection` and `attempt` |
 | `laravel.command`, `laravel.task` | The console command and the scheduled task |
-| `error.message`, `error.type`, `error.stack_trace` | On the line Laravel logs for an error: what it says, its type and its causes |
+| `error.message`, `error.type`, `error.stack_trace` | On the line Laravel logs for an error: what it says, its type, and its causes, one to a line |
 | `trace.id`, `span.id`, `transaction.id` | The trace the line belongs to, when a tracer [says which](#traces) |
 | `service.*`, `host.name`, `process.pid` | Your application's name (`APP_NAME`), environment and version, and the process that wrote the line |
 
 **Where the lines go.** The default name, `logs-laravel-production` in production, follows Elastic's naming scheme for data streams of logs, `logs-<dataset>-<namespace>`. Elasticsearch makes such a data stream by itself when the first line arrives, with the mappings of the common schema and its own policy for how long logs are kept. Name your own with `ELASTICSEARCH_LOGS_INDEX`. A name that doesn't follow the scheme is an index like any other: Elasticsearch creates it with mappings it works out from the lines, and you would do better to create it first with mappings of your own.
 
-**What it costs.** Nothing your application does ever waits for Elasticsearch. A line is put in a queue in memory, and what is in the queue is sent every two seconds, 500 lines to a request. A server and a queue worker send what is left when they stop, and a console command when it ends. While the cluster is slow or away the queue fills up to 10,000 lines, and the lines after that are left out, counted, and reported once a minute to your other log channels, as is a line that Elasticsearch refuses.
+**What it costs.** Nothing your application does waits for Elasticsearch. A line is put in a queue in memory, and what is in the queue is sent every two seconds, 500 lines to a request. A process that ends sends what is left, and gives Elasticsearch three seconds to take it: a server and a queue worker when they stop, a console command when it is done.
 
-**What stays out.** The lines Laravel logs with the text of a mail or of a text message (its `log` mailer writes them) are not sent. Neither are the `debug` and `trace` lines of the libraries a request to Elasticsearch travels through, such as `hyper`, `h2` and `rustls`: each request that carried them would log more of them.
+**When the cluster is slow or away.** The queue fills up to 10,000 lines, and the lines after that are left out and counted. A cluster that didn't take the lines is left alone for two seconds, then four, and so on up to a minute, and your other log channels are told once a minute what is going on: why the lines couldn't be sent, how many wait, how many were left out, and how many Elasticsearch refused and why. A request that isn't answered in ten seconds is given up and its lines are sent again, so a line can be written twice when Elasticsearch had taken it after all. A server that is stopped while such a request is under way waits for it first.
+
+**What stays out.** The lines Laravel itself logs with what a mail or a text message says, which its `log` mailer and its `log` sender for text messages write, are not sent. A line of your own is sent whatever its fields are called. The `debug` and `trace` lines of the libraries a request to Elasticsearch travels through, such as `hyper`, `h2` and `rustls`, are not sent either: each request that carried them would log more of them.
 
 A level that can't be read, and a connection for the log that doesn't exist, stop the application when it starts, by the name of the variable.
 
@@ -629,7 +656,7 @@ impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Tracer {
 | `elasticsearch:indices` | Lists the indices with their health, documents and size |
 | `elasticsearch:index-exists <index>` | Says whether an index exists, and fails when it doesn't |
 | `elasticsearch:index-create <index> [--body=FILE]` | Creates an index, with the settings, mappings and aliases of a JSON file if you give one |
-| `elasticsearch:index-delete <index> [--force]` | Deletes an index, after asking. `--force` doesn't ask |
+| `elasticsearch:index-delete <index> [--force]` | Deletes an index, after asking. `--force` doesn't ask. Where nobody can answer, such as in a deploy script, it deletes nothing and fails unless you pass `--force` |
 | `elasticsearch:index-mapping <index> <file>` | Creates an index with the mapping of a JSON file, or adds the file's fields to the mapping of the index that is there |
 | `elasticsearch:alias-create <index> <alias>` | Gives an index an alias |
 | `elasticsearch:alias-remove-index <index> <alias>` | Takes an alias away from an index |
@@ -708,13 +735,13 @@ cargo test -p laravel-elasticsearch
 cargo clippy -p laravel-elasticsearch --all-targets -- -D warnings
 ```
 
-`tests/cluster.rs` and `tests/logs.rs` run against a real cluster when `LARAVEL_ELASTICSEARCH_URL` names one, and pass without doing anything otherwise. They create, search and delete indices of their own, send bulk requests of thousands of actions, go on to the next node when one is away, and write the application's log as documents, with a line for every part of the schema the crate fills. With `LARAVEL_ELASTICSEARCH_SECURE_URL`, `LARAVEL_ELASTICSEARCH_SECURE_USER`, `LARAVEL_ELASTICSEARCH_SECURE_PASSWORD` and `LARAVEL_ELASTICSEARCH_SECURE_CA` they also sign in to a cluster with security: with a password, with an API key the cluster makes for them, and with the cluster's own certificate authority.
+`tests/cluster.rs` and most of `tests/logs.rs` run against a real cluster when `LARAVEL_ELASTICSEARCH_URL` names one, and pass without doing anything otherwise. They create, search and delete indices of their own, send bulk requests of thousands of actions, go on to the next node when one is away, and write the application's log as documents, with a line for every part of the schema the crate fills. When that cluster wants to know who is asking, `LARAVEL_ELASTICSEARCH_USER`, `LARAVEL_ELASTICSEARCH_PASSWORD` and `LARAVEL_ELASTICSEARCH_CA` say so. With `LARAVEL_ELASTICSEARCH_SECURE_URL`, `LARAVEL_ELASTICSEARCH_SECURE_USER`, `LARAVEL_ELASTICSEARCH_SECURE_PASSWORD` and `LARAVEL_ELASTICSEARCH_SECURE_CA` the tests of signing in run as well: with a password, with an API key the cluster makes for them, and with the cluster's own certificate authority.
 
 ```shell
 LARAVEL_ELASTICSEARCH_URL=http://127.0.0.1:9200 cargo test -p laravel-elasticsearch
 ```
 
-These tests were run against Elasticsearch 9.6.0 without security and Elasticsearch 8.19.26 with TLS, passwords and API keys.
+These tests were run with Elasticsearch 9.6.0 without security as the cluster, and again with Elasticsearch 8.19.26 with TLS, passwords and API keys.
 
 ## Changelog
 

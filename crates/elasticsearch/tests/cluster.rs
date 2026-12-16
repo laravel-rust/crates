@@ -1,8 +1,10 @@
 //! The crate against a real cluster.
 //!
 //! These tests run when `LARAVEL_ELASTICSEARCH_URL` names one, such as
-//! `http://127.0.0.1:9200`, and pass without doing anything otherwise. A cluster with
-//! security is tested when `LARAVEL_ELASTICSEARCH_SECURE_URL` names one, with
+//! `http://127.0.0.1:9200`, and pass without doing anything otherwise. When that cluster
+//! wants to know who is asking, `LARAVEL_ELASTICSEARCH_USER`, `LARAVEL_ELASTICSEARCH_PASSWORD`
+//! and `LARAVEL_ELASTICSEARCH_CA` say so. Signing in itself is tested when
+//! `LARAVEL_ELASTICSEARCH_SECURE_URL` names a cluster with security, with
 //! `LARAVEL_ELASTICSEARCH_SECURE_USER`, `LARAVEL_ELASTICSEARCH_SECURE_PASSWORD` and, for a
 //! certificate of the cluster's own authority, `LARAVEL_ELASTICSEARCH_SECURE_CA`.
 //!
@@ -28,12 +30,39 @@ fn cluster() -> Option<String> {
 }
 
 fn configure(url: &str) -> ApplicationBuilder {
+    let mut envs = vec![("ELASTICSEARCH_HOSTS".to_owned(), url.to_owned())];
+    for (ours, its) in [
+        ("LARAVEL_ELASTICSEARCH_USER", "ELASTICSEARCH_USER"),
+        ("LARAVEL_ELASTICSEARCH_PASSWORD", "ELASTICSEARCH_PASS"),
+        ("LARAVEL_ELASTICSEARCH_CA", "ELASTICSEARCH_SSL_VERIFICATION"),
+    ] {
+        if let Some(value) = var(ours) {
+            envs.push((its.to_owned(), value));
+        }
+    }
+
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([("ELASTICSEARCH_HOSTS", url)])
+        .with_envs(envs)
         .with_providers(|providers| {
             providers.add(ElasticsearchServiceProvider::new());
         })
+}
+
+/// A connection to these nodes, signed in as the cluster under test wants it.
+fn nodes<const N: usize>(hosts: [&str; N]) -> ConnectionConfig {
+    let mut connection = ConnectionConfig::new(hosts);
+    if let (Some(user), Some(password)) = (
+        var("LARAVEL_ELASTICSEARCH_USER"),
+        var("LARAVEL_ELASTICSEARCH_PASSWORD"),
+    ) {
+        connection = connection.basic_auth(user, password);
+    }
+    if let Some(authority) = var("LARAVEL_ELASTICSEARCH_CA") {
+        connection = connection.ca_file(authority);
+    }
+
+    connection
 }
 
 /// A name no other test or run has used.
@@ -331,6 +360,109 @@ async fn a_search_finds_sorts_highlights_and_aggregates() {
 }
 
 #[laravel::test]
+async fn a_point_in_time_is_walked_through_page_by_page() {
+    let Some(url) = cluster() else { return };
+    configure(&url)
+        .create()
+        .scope(async || {
+            let name = unique("pit");
+            let posts = Elasticsearch::index(&name).refresh_now();
+            posts
+                .create_with(
+                    json!({ "mappings": { "properties": { "views": { "type": "integer" } } } }),
+                )
+                .await
+                .unwrap();
+            let mut bulk = posts.bulk();
+            for number in 0..25_u32 {
+                // Ties, by the handful: only a tiebreaker tells these apart.
+                bulk = bulk
+                    .index(&number.to_string(), &post("A post", "ada", number % 3))
+                    .unwrap();
+            }
+            bulk.send().await.unwrap().ensure_successful().unwrap();
+
+            let mut pit = posts.open_point_in_time("1m").await.unwrap();
+            assert!(!pit.is_empty());
+            // What is written after the point in time is not in it.
+            posts.put("late", &post("Late", "grace", 9)).await.unwrap();
+
+            let mut seen = Vec::new();
+            let mut after: Option<Vec<Value>> = None;
+            loop {
+                let mut search = json!({
+                    "pit": { "id": pit, "keep_alive": "1m" },
+                    "sort": [{ "views": "desc" }],
+                    "size": 10,
+                });
+                if let Some(after) = &after {
+                    search["search_after"] = json!(after);
+                }
+
+                let page = Elasticsearch::search(search).await.unwrap();
+                if let Some(id) = page.pit_id.clone() {
+                    pit = id;
+                }
+                let Some(last) = page.hits.last() else { break };
+                assert_eq!(
+                    last.sort.len(),
+                    2,
+                    "Elasticsearch adds its tiebreaker: {:?}",
+                    last.sort
+                );
+                after = Some(last.sort.clone());
+                seen.extend(page.hits.iter().map(|hit| hit.id.clone()));
+            }
+
+            assert_eq!(seen.len(), 25, "{seen:?}");
+            let mut distinct = seen.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(distinct.len(), 25, "no hit twice, none left out: {seen:?}");
+            assert!(!seen.contains(&"late".to_owned()));
+
+            assert!(Elasticsearch::close_point_in_time(&pit).await.unwrap());
+            assert!(
+                !Elasticsearch::close_point_in_time(&pit).await.unwrap(),
+                "closed already"
+            );
+
+            assert!(posts.delete().await.unwrap());
+        })
+        .await;
+}
+
+#[laravel::test]
+async fn a_search_that_fails_says_why() {
+    let Some(url) = cluster() else { return };
+    configure(&url)
+        .create()
+        .scope(async || {
+            let name = unique("why");
+            let posts = Elasticsearch::index(&name).refresh_now();
+            posts.put("1", &post("Hello", "ada", 1)).await.unwrap();
+
+            // Elasticsearch doesn't sort by `_id` unless the cluster is told to allow it.
+            let error = posts
+                .search(json!({ "sort": [{ "_id": "asc" }] }))
+                .await
+                .unwrap_err();
+
+            assert_eq!(error.status(), Some(400));
+            assert_eq!(error.kind(), Some("search_phase_execution_exception"));
+            let said = error.to_string();
+            assert!(said.contains("all shards failed: "), "{said}");
+            assert!(
+                said.contains("_id"),
+                "the first cause is in the text: {said}"
+            );
+
+            assert!(posts.delete().await.unwrap());
+        })
+        .await;
+}
+
+#[laravel::test]
 async fn a_bulk_request_carries_many_actions_and_says_which_failed() {
     let Some(url) = cluster() else { return };
     configure(&url)
@@ -513,7 +645,7 @@ async fn a_request_goes_on_to_the_next_node_when_one_does_not_answer() {
             // Nothing listens on the first two.
             elasticsearch.connections.insert(
                 "default".to_owned(),
-                ConnectionConfig::new(["http://127.0.0.1:9", "http://127.0.0.1:19", url.as_str()]),
+                nodes(["http://127.0.0.1:9", "http://127.0.0.1:19", url.as_str()]),
             );
             elasticsearch.connections.insert(
                 "nowhere".to_owned(),
@@ -521,7 +653,7 @@ async fn a_request_goes_on_to_the_next_node_when_one_does_not_answer() {
             );
             elasticsearch.connections.insert(
                 "impatient".to_owned(),
-                ConnectionConfig::new(["http://127.0.0.1:9", url.as_str()]).retries(0),
+                nodes(["http://127.0.0.1:9", url.as_str()]).retries(0),
             );
         })
         .create()

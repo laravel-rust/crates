@@ -1,13 +1,18 @@
 //! The application's log in a real cluster.
 //!
-//! These tests run when `LARAVEL_ELASTICSEARCH_URL` names one, and pass without doing
-//! anything otherwise. Laravel installs the layer when an application runs; a test installs
-//! it itself, for the thread it runs on.
+//! Most of these tests run when `LARAVEL_ELASTICSEARCH_URL` names one, and pass without
+//! doing anything otherwise; `LARAVEL_ELASTICSEARCH_USER`, `LARAVEL_ELASTICSEARCH_PASSWORD`
+//! and `LARAVEL_ELASTICSEARCH_CA` sign them in where the cluster wants that. The tests of
+//! a cluster that is away or says nothing need none. Laravel installs the layer when an
+//! application runs; a test installs it itself, for the thread it runs on.
 
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
-use laravel::http::Method;
-use laravel_elasticsearch::testing::{flush_logs, log_layer, waiting_logs};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use laravel::http::{Method, client};
+use laravel_elasticsearch::testing::{flush_last_logs, flush_logs, log_layer, waiting_logs};
 use laravel_elasticsearch::{
     ConnectionConfig, Elasticsearch, ElasticsearchConfig, ElasticsearchServiceProvider,
     TraceContext,
@@ -18,10 +23,12 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry::{LookupSpan, Registry};
 
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
 fn cluster() -> Option<String> {
-    std::env::var("LARAVEL_ELASTICSEARCH_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
+    var("LARAVEL_ELASTICSEARCH_URL")
 }
 
 /// A data stream of this test alone.
@@ -40,6 +47,15 @@ fn configure(url: &str, index: &str, more: &[(&str, &str)]) -> ApplicationBuilde
             "2.0.0".to_owned(),
         ),
     ];
+    for (ours, its) in [
+        ("LARAVEL_ELASTICSEARCH_USER", "ELASTICSEARCH_USER"),
+        ("LARAVEL_ELASTICSEARCH_PASSWORD", "ELASTICSEARCH_PASS"),
+        ("LARAVEL_ELASTICSEARCH_CA", "ELASTICSEARCH_SSL_VERIFICATION"),
+    ] {
+        if let Some(value) = var(ours) {
+            envs.push((its.to_owned(), value));
+        }
+    }
     envs.extend(
         more.iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
@@ -51,6 +67,21 @@ fn configure(url: &str, index: &str, more: &[(&str, &str)]) -> ApplicationBuilde
         .with_providers(|providers| {
             providers.add(ElasticsearchServiceProvider::new());
         })
+}
+
+/// A connection of a test's own, signed in as the cluster under test wants it.
+fn signed_in(mut connection: ConnectionConfig) -> ConnectionConfig {
+    if let (Some(user), Some(password)) = (
+        var("LARAVEL_ELASTICSEARCH_USER"),
+        var("LARAVEL_ELASTICSEARCH_PASSWORD"),
+    ) {
+        connection = connection.basic_auth(user, password);
+    }
+    if let Some(authority) = var("LARAVEL_ELASTICSEARCH_CA") {
+        connection = connection.ca_file(authority);
+    }
+
+    connection
 }
 
 /// What a tracer does: it knows the trace of a span, and says so to the lines inside it.
@@ -65,6 +96,36 @@ impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Tracer {
                     .span("b7ad6b7169203331")
                     .transaction("00f067aa0ba902b7"),
             );
+        }
+    }
+}
+
+/// What the crate itself logs, as the application's other log channels get it.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<Vec<String>>>);
+
+impl Heard {
+    fn said(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl<S: tracing::Subscriber> Layer<S> for Heard {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        struct Message(String);
+
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+
+        if event.metadata().target() == "laravel_elasticsearch::logs" {
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0.lock().unwrap().push(message.0);
         }
     }
 }
@@ -108,7 +169,7 @@ async fn lines_become_documents_of_the_common_schema() {
             let request = tracing::info_span!(target: "laravel::request", "request", id = "de1d06697c23844cf508e3981f83e2e8", method = "GET", path = "/orders/7", route = tracing::field::Empty);
             request.in_scope(|| {
                 tracing::Span::current().record("route", "/orders/{order}");
-                tracing::error!(target: "laravel::errors", r#type = "app::Error::OutOfStock", location = "src/handlers.rs:41:9", causes = "[\"the warehouse answered 409\"]", "the order can't be shipped");
+                tracing::error!(target: "laravel::errors", r#type = "app::Error::OutOfStock", location = "src/handlers.rs:41:9", causes = "[\"the warehouse answered 409\",\"connection reset by peer\"]", "the order can't be shipped");
             });
 
             // Laravel's own line for a request it has answered.
@@ -128,17 +189,20 @@ async fn lines_become_documents_of_the_common_schema() {
                 tracing::info_span!("inner").in_scope(|| tracing::info!("Inside a trace"));
             });
 
-            // What a mail says stays out, and so does Laravel's own work.
+            // What a mail or a text message says stays out, and so does Laravel's own work.
             tracing::info!(target: "laravel::mail", to = "hank@globex.example", subject = "Your receipt", "Mail logged");
+            tracing::info!(target: "laravel::sms", to = "+15555550123", "SMS logged");
             tracing::debug_span!(target: "laravel::untraced", "untraced").in_scope(|| tracing::info!("Not the application's"));
+            // A line of the application's own is sent whatever its fields are called.
+            tracing::info!(target: "app::orders", from = "draft", to = "published", subject = "status", "Order moved");
 
-            assert_eq!(waiting_logs().await.unwrap(), 8);
-            assert_eq!(flush_logs().await.unwrap(), 8);
+            assert_eq!(waiting_logs().await.unwrap(), 9);
+            assert_eq!(flush_logs().await.unwrap(), 9);
             assert_eq!(waiting_logs().await.unwrap(), 0);
             drop(logging);
 
             let found = documents(&index).await;
-            assert_eq!(found.len(), 8, "{found:#?}");
+            assert_eq!(found.len(), 9, "{found:#?}");
             let by = |message: &str| found.iter().find(|document| document["message"] == message).unwrap_or_else(|| panic!("no line says {message:?}")).clone();
 
             let placed = by("Order placed");
@@ -166,12 +230,15 @@ async fn lines_become_documents_of_the_common_schema() {
 
             let failed = by("the order can't be shipped");
             assert_eq!(failed["log"]["level"], "error");
-            assert_eq!(failed["error"], json!({ "message": "the order can't be shipped", "type": "app::Error::OutOfStock", "stack_trace": "[\"the warehouse answered 409\"]" }));
+            assert_eq!(failed["error"], json!({ "message": "the order can't be shipped", "type": "app::Error::OutOfStock", "stack_trace": "caused by: the warehouse answered 409\ncaused by: connection reset by peer" }));
             assert_eq!(failed["log"]["origin"]["file"], json!({ "name": "src/handlers.rs", "line": 41 }));
             assert_eq!(failed["http"]["request"], json!({ "id": "de1d06697c23844cf508e3981f83e2e8", "method": "GET" }));
             assert_eq!(failed["url"]["path"], "/orders/7");
             assert_eq!(failed["laravel"]["route"], "/orders/{order}");
             assert!(failed.get("labels").is_none(), "its fields went where they belong: {failed}");
+
+            let moved = by("Order moved");
+            assert_eq!(moved["labels"], json!({ "from": "draft", "to": "published", "subject": "status" }));
 
             let answered = by("POST /orders 201 12.5ms");
             assert_eq!(answered["http"], json!({ "request": { "id": "aa11", "method": "POST" }, "response": { "status_code": 201 } }));
@@ -277,9 +344,10 @@ async fn lines_wait_while_the_cluster_is_away_and_the_newest_are_left_out_when_t
             "logs".to_owned(),
             ConnectionConfig::new(["http://127.0.0.1:9"]),
         );
-        elasticsearch
-            .connections
-            .insert("later".to_owned(), ConnectionConfig::new([there.as_str()]));
+        elasticsearch.connections.insert(
+            "later".to_owned(),
+            signed_in(ConnectionConfig::new([there.as_str()])),
+        );
     })
     .create()
     .scope(async || {
@@ -327,13 +395,20 @@ async fn a_line_elasticsearch_refuses_is_not_sent_again() {
                 .create_with(json!({ "mappings": { "dynamic": "strict", "properties": { "message": { "type": "text" } } } }))
                 .await
                 .unwrap();
-            let logging = tracing::subscriber::set_default(Registry::default().with(log_layer().await.unwrap()));
+            let heard = Heard::default();
+            let logging = tracing::subscriber::set_default(Registry::default().with(log_layer().await.unwrap()).with(heard.clone()));
 
             tracing::info!("Refused: the index has no @timestamp");
             tracing::info!("Refused too");
             assert_eq!(flush_logs().await.unwrap(), 0);
             assert_eq!(waiting_logs().await.unwrap(), 0, "a refused line would be refused again");
             drop(logging);
+
+            // The application's other log channels are told, in Elasticsearch's words, and
+            // the warning is not one more line to send.
+            let said = heard.said();
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert!(said[0].starts_with("Elasticsearch refused lines of the log: strict_dynamic_mapping_exception: "), "{said:?}");
 
             assert_eq!(Elasticsearch::index(&index).count().await.unwrap(), 0);
             Elasticsearch::index(&index).delete().await.unwrap();
@@ -386,6 +461,90 @@ async fn an_index_that_is_no_data_stream_takes_the_lines_as_well() {
             Elasticsearch::index(&index).delete().await.unwrap();
         })
         .await;
+}
+
+#[laravel::test]
+async fn a_cluster_that_does_not_take_the_lines_is_left_alone_for_a_while() {
+    configure("http://search.test:9200", "logs-laraveltest-default", &[])
+        .create()
+        .scope(async || {
+            let http = client::fake().with(
+                "*/_bulk*",
+                client::sequence()
+                    .push(client::response().status(503).json(json!({ "error": { "type": "unavailable_shards_exception", "reason": "the node is starting" }, "status": 503 })))
+                    .push(client::response().status(503).json(json!({ "error": { "type": "unavailable_shards_exception", "reason": "the node is starting" }, "status": 503 })))
+                    .push(json!({ "took": 1, "errors": false, "items": [] })),
+            );
+            let heard = Heard::default();
+            let logging = tracing::subscriber::set_default(Registry::default().with(log_layer().await.unwrap()).with(heard.clone()));
+
+            tracing::info!("First");
+            assert_eq!(flush_logs().await.unwrap(), 0);
+            http.assert_sent_count(1);
+            assert_eq!(waiting_logs().await.unwrap(), 1, "the line waits");
+
+            // The next time comes while the cluster is left alone: it isn't asked.
+            tracing::info!("Second");
+            assert_eq!(flush_logs().await.unwrap(), 0);
+            http.assert_sent_count(1);
+
+            // A process that ends tries once more, whatever came before.
+            assert_eq!(flush_last_logs().await.unwrap(), 0);
+            http.assert_sent_count(2);
+            assert_eq!(waiting_logs().await.unwrap(), 2);
+
+            // Two failures are four seconds of rest. Then the lines go, in their order.
+            tokio::time::sleep(Duration::from_millis(4_200)).await;
+            assert_eq!(flush_logs().await.unwrap(), 2);
+            http.assert_sent_count(3);
+            assert_eq!(waiting_logs().await.unwrap(), 0);
+            drop(logging);
+
+            let said = heard.said();
+            assert_eq!(said.len(), 1, "one warning a minute: {said:?}");
+            assert!(said[0].starts_with("The log couldn't be sent to Elasticsearch: Elasticsearch answered 503"), "{said:?}");
+            assert_eq!(waiting_logs().await.unwrap(), 0, "the warning is not one more line to send");
+        })
+        .await;
+}
+
+#[laravel::test]
+async fn a_process_that_ends_gives_a_cluster_that_says_nothing_three_seconds() {
+    // A node that takes every connection and never says a word.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let silent = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+
+    configure(&url, "logs-laraveltest-default", &[])
+        .create()
+        .scope(async || {
+            let logging = tracing::subscriber::set_default(
+                Registry::default().with(log_layer().await.unwrap()),
+            );
+
+            tracing::info!("Left behind");
+            let started = Instant::now();
+            assert_eq!(flush_last_logs().await.unwrap(), 0);
+            let took = started.elapsed();
+            drop(logging);
+
+            assert!(
+                took >= Duration::from_millis(2_800) && took < Duration::from_millis(4_500),
+                "{took:?}"
+            );
+            assert_eq!(
+                waiting_logs().await.unwrap(),
+                1,
+                "the line is kept while the process lives"
+            );
+        })
+        .await;
+    silent.abort();
 }
 
 #[laravel::test]

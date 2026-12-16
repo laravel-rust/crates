@@ -58,6 +58,16 @@ pub mod testing {
         Ok(laravel::resolve::<Shipper>().await?.flush().await)
     }
 
+    /// Send the lines that wait, as a process does when it ends: one try, for three
+    /// seconds at most. Returns how many Elasticsearch took.
+    ///
+    /// # Errors
+    ///
+    /// When the log isn't written to Elasticsearch.
+    pub async fn flush_last_logs() -> laravel::Result<usize> {
+        Ok(laravel::resolve::<Shipper>().await?.last_flush().await)
+    }
+
     /// How many lines wait to be sent.
     ///
     /// # Errors

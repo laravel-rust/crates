@@ -222,20 +222,23 @@ pub async fn index_delete(
         return Ok(1);
     }
     if !force {
-        let documents = target.count().await.unwrap_or(0);
+        let documents = match target.count().await.unwrap_or(0) {
+            1 => "1 document".to_owned(),
+            count => format!("{count} documents"),
+        };
         if laravel::config().app.env.is_production() {
             console.warn("The application is in production.");
         }
 
+        // Without a terminal nobody can say yes: nothing is deleted, and the command
+        // fails, as Laravel's own commands do when they are not confirmed.
         if !console
-            .confirm(format!(
-                "Delete index `{index}` and its {documents} documents?"
-            ))
+            .confirm(format!("Delete index `{index}` and its {documents}?"))
             .default(false)
             .await?
         {
             console.info("Command cancelled.");
-            return Ok(0);
+            return Ok(1);
         }
     }
 

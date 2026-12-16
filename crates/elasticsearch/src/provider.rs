@@ -106,7 +106,12 @@ impl ServiceProvider for ElasticsearchServiceProvider {
             app.logging().layer(logs::layer(shipper, lines, inner));
             app.ticks()
                 .every(seconds.seconds(), logs::flush_tick)
-                .name("elasticsearch:logs")
+                .name("elasticsearch:logs");
+            // Never due while the process runs: Laravel runs it once more as a server or
+            // a worker stops, which is what it is for.
+            app.ticks()
+                .every(3650_i64.days(), logs::last_flush_tick)
+                .name("elasticsearch:logs:last")
                 .run_on_shutdown();
         }
     }
@@ -116,8 +121,13 @@ impl ServiceProvider for ElasticsearchServiceProvider {
 /// `ELASTICSEARCH_LOGS_LEVEL` when it is set and can be read, and the application's own
 /// `LOG_LEVEL` otherwise. `boot` reports a setting that can't be read.
 pub(crate) fn filters(config: &Config, level: Option<&str>) -> (EnvFilter, EnvFilter) {
-    match level.and_then(|level| level.parse::<LogLevel>().ok()) {
-        Some(level) => (level.filter(), level.filter()),
-        None => (config.logging.level.filter(), config.logging.level.filter()),
-    }
+    let level = level
+        .and_then(|level| level.parse::<LogLevel>().ok())
+        .unwrap_or_else(|| config.logging.level.clone());
+
+    // A `LogLevel` has been read as a filter once already, so it reads as one here.
+    (
+        EnvFilter::new(level.as_str()),
+        EnvFilter::new(level.as_str()),
+    )
 }
