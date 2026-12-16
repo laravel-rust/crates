@@ -105,6 +105,38 @@ export function logs({ outlet, shell, query }) {
 
   fill(outlet, bar.node, summary, volume.node, h('section.panel', h('div.panel-flush', list), older));
 
+  // A line far from the screen is not laid out until it comes near (`.log-line` in the
+  // stylesheet), and stands in with a height until then: that of the lines which are laid
+  // out. How tall a line is depends on the application (whether its lines have fields, and
+  // lead to an execution) and on the width of the page, so it is measured, whenever the
+  // size of the list changes. Only a line whose inside is laid out is measured: the others
+  // stand in with the very height that is being asked for. The measure is taken in the
+  // frame after the change, because an observer that resizes what it observes in its own
+  // turn is reported to the page as an error.
+  let measuring = 0;
+  const measure = () => {
+    measuring = 0;
+    let [sum, seen, looked, around] = [0, 0, 0, 0];
+    for (const node of list.children) {
+      if (seen === 20 || looked === 60) break;
+      looked += 1;
+      const inside = node.firstElementChild;
+      if (!node.classList.contains('log-line') || !inside || !inside.checkVisibility || !inside.checkVisibility({ contentVisibilityAuto: true })) continue;
+      if (!seen) {
+        const style = getComputedStyle(node);
+        around = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      }
+      sum += node.clientHeight;
+      seen += 1;
+    }
+    // The height asked for is that of what is inside a line, without the room around it.
+    if (seen) list.style.setProperty('--log-line-size', `${Math.max(1, Math.round(sum / seen - around))}px`);
+  };
+  const sized = new ResizeObserver(() => {
+    if (!measuring) measuring = requestAnimationFrame(measure);
+  });
+  sized.observe(list);
+
   // The node of each line that is on the page, by the line's identifier. A line is drawn
   // once and stays where it is: drawing every line again for each load of older ones, and
   // for each refresh of a list that is followed, made a long list slower with every load,
@@ -263,6 +295,8 @@ export function logs({ outlet, shell, query }) {
     destroy() {
       stop();
       volume.destroy();
+      sized.disconnect();
+      cancelAnimationFrame(measuring);
     },
   };
 }

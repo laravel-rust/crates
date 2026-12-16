@@ -1555,6 +1555,12 @@
     gap: 0.625rem;
   }
 
+  /* A line far from the screen is not laid out or painted until it comes near, so a list
+     of ten thousand lines costs what a screenful of them costs. Without this each load of
+     older lines took longer the more lines the page held. Until a line has been near the
+     screen it stands in with the height the page measured of those that have (logs.js),
+     and from then on with its own. The margin is for what reaches out of a line: the
+     buttons beside a value, and their shadow. */
   .log-line {
     display: grid;
     grid-template-columns: 6.5rem 5.25rem minmax(0, 1fr);
@@ -1562,6 +1568,9 @@
     align-items: baseline;
     padding: 0.3125rem 1rem;
     border-bottom: 1px solid var(--rule);
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto var(--log-line-size, 3.625rem);
+    overflow-clip-margin: 0.75rem;
   }
 
   .log-line:last-child {
@@ -1923,6 +1932,11 @@
   figure,
   table {
     break-inside: avoid;
+  }
+
+  /* On paper every line is there: none is left out for being far from a screen. */
+  .log-line {
+    content-visibility: visible;
   }
 }
 

@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.5.1
+
+A correction from installing 0.5.0 from crates.io in a new Laravel Rust 0.3 application and loading a long list of log lines in the browser.
+
+### Fixed
+
+- On the **Logs** page, a load of older lines took the page longer the more lines it already held, because the browser went over every line on the page again for each load: a seventh of a second with 1,800 lines on the page and close to a second with 11,400, on the test machine. A line far from the screen is now left out of layout and painting until it comes near. With 11,400 lines on the page a load takes the page under a fifth of a second, and a window of 12,600 lines loads to its end in under a quarter of the time. Every line is still found when the page is searched for text, selected with the rest, and printed.
+
+Nothing changes in what is recorded or kept: there is no migration to run.
+
 ## 0.5.0
 
 For Laravel Rust 0.3, which this version requires. An application on Laravel Rust 0.3 couldn't be built with 0.4, which brought Laravel Rust 0.2 along with it. Version 0.4 stays the one for Laravel Rust 0.2.
