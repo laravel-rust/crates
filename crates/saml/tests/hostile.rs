@@ -2010,26 +2010,43 @@ fn finding_cbc_timing_oracle_is_amplified_by_namespace_declarations() {
             encrypted_response(&bad_utf8, extra),
             encrypted_response(&valid, extra),
         ];
-        // Interleaved runs, the fastest of each, so the machine's load affects all three alike.
+        // Interleaved runs in turning order, the fastest of each, so the machine's other work
+        // affects all three alike. That work can only make a run slower, so the fastest of
+        // more runs comes closer to what a message really takes: rounds are added until the
+        // three agree, or there have been 600. A difference the code makes stays however long
+        // it is measured. (Thirty rounds in a fixed order weren't enough on a shared machine
+        // that runs the other tests beside this one: twice the first message came out a fifth
+        // faster than the other two, which had taken the same time to the microsecond.)
+        let spread = |best: &[Duration; 3]| {
+            let fastest = best.iter().min().unwrap().as_secs_f64();
+            let slowest = best.iter().max().unwrap().as_secs_f64();
+            slowest / fastest
+        };
         let mut best = [Duration::MAX; 3];
         let mut answers = Vec::new();
-        for _ in 0..30 {
-            for (index, message) in messages.iter().enumerate() {
+        let mut rounds = 0;
+        while rounds < 30 || (spread(&best) >= 1.2 && rounds < 600) {
+            for turn in 0..messages.len() {
+                let index = (turn + rounds) % messages.len();
                 let started = Instant::now();
-                let answer = check_acme(message, &config, &[]).map(|_| ()).unwrap_err();
+                let answer = check_acme(&messages[index], &config, &[])
+                    .map(|_| ())
+                    .unwrap_err();
                 best[index] = best[index].min(started.elapsed());
                 answers.push(answer);
             }
+            rounds += 1;
         }
         // The answers are the same...
         for answer in &answers {
             assert_eq!(answer, &answers[0]);
         }
         assert_eq!(answers[0].0, expected, "{extra}: {}", answers[0].1);
-        // ...and so is the time: an unsigned Response's CBC ciphertext isn't decrypted at all.
-        let ratio = best[2].as_secs_f64() / best[0].as_secs_f64();
+        // ...and so is the time, whichever of the three is the slowest: an unsigned Response's
+        // CBC ciphertext isn't decrypted at all.
+        let ratio = spread(&best);
         report.push_str(&format!(
-            "{extra} declarations: bad padding {:?}, bad UTF-8 {:?}, valid {:?}, ratio {ratio:.2}\n",
+            "{extra} declarations: bad padding {:?}, bad UTF-8 {:?}, valid {:?}, slowest to fastest {ratio:.2} after {rounds} rounds\n",
             best[0], best[1], best[2]
         ));
         assert!(
