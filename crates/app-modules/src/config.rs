@@ -40,7 +40,8 @@ pub struct ModulesConfig {
     /// The file `module:use` keeps the module name in, `storage/app/modules/modules.used`.
     pub used_file: PathBuf,
 
-    /// The locale translations use. `APP_LOCALE`, default `en`.
+    /// The locale translations use while nothing has chosen another one with
+    /// `laravel::lang::set_locale`. `APP_LOCALE`, default `en`, as Laravel's own.
     pub locale: String,
 
     /// The locale a missing translation falls back to. `APP_FALLBACK_LOCALE`, default `en`.

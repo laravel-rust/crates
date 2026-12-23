@@ -5,7 +5,7 @@ use laravel::db::{self, Builder, Connection, FromRow, Query, Value};
 
 use crate::Error;
 use crate::on::check_driver;
-use crate::sql::{fragment, quote, quote_list, renumber};
+use crate::sql::{compile, fragment, quote, quote_list, renumber};
 
 /// A query a [`With`] names: a query builder, or SQL.
 pub trait IntoCteQuery {
@@ -19,7 +19,7 @@ pub trait IntoCteQuery {
 
 impl<M> IntoCteQuery for Builder<M> {
     fn into_cte_query(self) -> laravel::Result<(String, Vec<Value<'static>>)> {
-        let sql = self.to_sql()?;
+        let sql = compile("with_query", &self)?;
         Ok((sql.text().to_owned(), sql.bindings().to_vec()))
     }
 }
@@ -218,7 +218,7 @@ impl<M> WithQuery<M> {
             }
             bindings.extend(values);
         }
-        let main = self.query.to_sql()?;
+        let main = compile("with_query", &self.query)?;
         sql.push(' ');
         sql.push_str(&renumber(main.text(), bindings.len())?);
         bindings.extend(main.bindings().iter().cloned());

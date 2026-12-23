@@ -49,8 +49,8 @@ It is the Laravel Rust counterpart of [nwidart/laravel-modules](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.4, with a [database](https://laravel.com/rust/docs/database) driver
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-app-modules@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5, with a [database](https://laravel.com/rust/docs/database) driver
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-app-modules@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 
 Modules may have migrations and seeders, so the crate uses Laravel's database layer. Your application chooses the driver, as every new application does, by enabling `database-postgres`, `database-mysql` or `database-sqlite` on `laravel-rust`.
@@ -108,7 +108,7 @@ The crate works without any configuration. These variables change its defaults i
 | `MODULES_STATUSES_FILE` | `modules_statuses.json` | The file that keeps each module's status |
 | `MODULES_PATH` | `modules` | The directory `module:make` creates modules in |
 | `MODULES_STUBS_PATH` | `stubs/modules` | The directory of the stubs that `module:publish-stubs` copies, which generators use in place of their own |
-| `APP_LOCALE` | `en` | The locale that [translations](#translations) use |
+| `APP_LOCALE` | `en` | The locale that [translations](#translations) use, as Laravel's own do |
 | `APP_FALLBACK_LOCALE` | `en` | The locale a missing translation falls back to |
 
 Relative paths are relative to your application's directory. A statuses file that isn't a JSON object of module names and `true` or `false` stops the application at startup, so that a broken file is never read as empty and then overwritten.
@@ -304,7 +304,7 @@ A view may extend the module's layout with `{% extends "blog::layouts.master" %}
 
 ### Translations
 
-Laravel Rust has no translator of its own, so the crate brings one for modules and for your application. A module keeps a JSON file for each group in a directory for each locale, such as `lang/en/messages.json`:
+Laravel Rust translates text by its English wording, from one JSON file for each language, such as `lang/es.json`. The crate adds what a module needs beside that: translations with a key and a namespace, as in PHP, for modules and for your application. A module keeps a JSON file for each group in a directory for each locale, such as `lang/en/messages.json`:
 
 ```json
 {
@@ -333,25 +333,34 @@ Views have the same functions, and their placeholders are keyword arguments:
 <p>{{ trans_choice("blog::messages.posts", posts|length) }}</p>
 ```
 
-A placeholder is replaced in three forms, as in PHP: `:name` with the value, `:Name` with its first letter in capitals, and `:NAME` in capitals. `trans_choice` replaces `:count` too, and picks a form by `{0}`, `[2,10]` or `[11,*]`, or else by the locale's plural rules, as Laravel's `trans_choice` does. A missing translation comes from `APP_FALLBACK_LOCALE`, and a key without one comes back as it is.
+A placeholder is replaced in three forms, as in PHP: `:name` with the value, `:Name` with its first letter in capitals, and `:NAME` in capitals. `trans_choice` replaces `:count` too, and picks a form by `{0}`, `[2,10]` or `[11,*]`, or else by the locale's plural rules, as PHP Laravel's `trans_choice` does. A missing translation comes from `APP_FALLBACK_LOCALE`, and a key without one comes back as it is.
 
-A module's translation files are compiled into the binary, so a changed file shows after the next build, which its `build.rs` triggers. Your application's own translations work the same way, without a namespace, and are read from disk: `messages.welcome` reads `lang/en/messages.json` in your application's directory, and a key without a dot, such as `Welcome back`, reads `lang/en.json`. Your application overrides a module's translations in `lang/vendor/blog/en/messages.json`.
+`__` and `trans_choice` are also the names of Laravel Rust's own view functions, and with the crate installed they do both jobs. A text that isn't a key of these files is passed on to [Laravel's translations](https://laravel.com/rust/docs/localization), and a `trans_choice` that starts with the count is Laravel's, with the singular and the plural text after it:
 
-The locale is `APP_LOCALE`. To change it for one request, job or command, such as from the user's settings, call `set_locale` in a middleware:
+```html
+<h1>{{ __("Welcome back, :name!", name=user.name) }}</h1>
+<p>{{ trans_choice(comments|length, ":count comment", ":count comments") }}</p>
+```
+
+So views written for Laravel's translations, the ones of its emails among them, render as they do without the crate. `lang::trans` passes a text on in the same way.
+
+A module's translation files are compiled into the binary, so a changed file shows after the next build, which its `build.rs` triggers. Your application's own translations work the same way, without a namespace, and are read from disk: `messages.welcome` reads `lang/en/messages.json` in your application's directory. A text without a group, such as `Welcome back`, is one of Laravel's translations, in `lang/en.json`. Your application overrides a module's translations in `lang/vendor/blog/en/messages.json`.
+
+The locale is Laravel's: `APP_LOCALE`, or the one that `laravel::lang::set_locale` chose for the request, job, command or email. A middleware that chooses the language for Laravel chooses it for the modules too:
 
 ```rust
 use laravel::http::{Next, Request, Response, middleware};
-use laravel_app_modules::lang;
+use laravel::lang;
 
 #[middleware]
-pub async fn locale_from_header(request: Request, next: Next) -> Response {
-    if let Some(locale) = request.header("x-locale") {
-        lang::set_locale(locale);
-    }
+pub async fn localize(request: Request, next: Next) -> Response {
+    lang::set_locale(request.preferred_locale());
 
     next.run(request).await
 }
 ```
+
+The crate's own `lang::set_locale` and `lang::locale`, which it had before Laravel Rust had a locale, set and read that same one, so an application that calls them needs no change.
 
 The view functions come with the crate's `minijinja` feature, which is on by default. An application that renders views without MiniJinja may turn it off with `default-features = false`.
 

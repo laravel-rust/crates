@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.7.0
+
+For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.6 can't be built with. Version 0.6 stays the one for applications on Laravel Rust 0.4, 0.5 for Laravel Rust 0.3, and 0.4 for Laravel Rust 0.2: `cargo add laravel-observe@0.6`.
+
+Nothing changes in how the package is used, and no table changes: upgrade the crate together with Laravel Rust and restart.
+
+- The spans that Laravel Rust 0.5's `ai` feature opens, such as `ai.prompt`, `ai.step` and `ai.tool`, are recorded like any other span and show in an execution's waterfall with their `gen_ai.` fields, which say the agent, the provider, the model and the tool. None of them repeats another field, so nothing is left out.
+
 ## 0.6.1
 
 A correction from installing 0.6.0 from crates.io in a Laravel Rust 0.4 application.

@@ -1106,8 +1106,7 @@ impl<M: Model + Serialize> Repository<M> {
     /// What decides a read's models: the SQL and its bindings, the relations it loads, and the
     /// criteria's keys. `None` when a clause can't be named.
     fn cache_material(&self, query: &Builder<M>, extra: &str) -> laravel::Result<Option<String>> {
-        let sql = query.to_sql()?;
-        let mut material = format!("{}\n{:?}\n{extra}", sql.text(), sql.bindings());
+        let mut material = format!("{}\n{extra}", cache::query_material(&query.to_sql()?));
         for clause in &self.clauses {
             match &clause.key {
                 Some(key) => {

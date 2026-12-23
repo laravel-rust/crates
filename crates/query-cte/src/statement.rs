@@ -156,7 +156,7 @@ pub(crate) fn filter<M>(query: &Builder<M>, driver: Driver) -> laravel::Result<P
     for condition in filters {
         probe = probe.filter(condition.clone());
     }
-    let compiled = probe.to_sql()?;
+    let compiled = internals::compile(&probe)?;
     let prefix = format!("select * from {}", sql::quote(driver, PROBE));
     let text = sql::between(compiled.text(), &prefix, "")?;
     Ok(Piece::new(text.to_owned(), compiled.bindings().to_vec()))
@@ -168,9 +168,8 @@ pub(crate) fn expression<M>(
     driver: Driver,
     expr: Expr,
 ) -> laravel::Result<Piece> {
-    let compiled = internals::on_connection_of(query, PROBE)
-        .select([expr.alias(PROBE)])
-        .to_sql()?;
+    let compiled =
+        internals::compile(&internals::on_connection_of(query, PROBE).select([expr.alias(PROBE)]))?;
     let probe = sql::quote(driver, PROBE);
     let text = sql::between(
         compiled.text(),

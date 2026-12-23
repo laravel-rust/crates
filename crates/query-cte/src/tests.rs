@@ -519,6 +519,64 @@ fn names_and_sql_are_checked() {
 }
 
 #[test]
+fn a_text_that_laravel_would_embed_is_refused() {
+    let refused = "A text that Laravel would embed, passed to `similar_to`, `cosine_distance` or `db::vector`, can't be used in a statement with common table expressions. Pass its embedding instead.";
+
+    // Only PostgreSQL and MariaDB have vectors.
+    for driver in [Driver::Postgres, Driver::MariaDb] {
+        let documents = || connection(driver).table("documents");
+        let error = |with: crate::WithExpressions| with.to_sql().unwrap_err().to_string();
+
+        // In an expression, in the query that reads the expressions, and in a filter alone.
+        assert_eq!(
+            error(connection(driver).table("near").with_expression(
+                "near",
+                db::table("documents").similar_to("embedding", "red shoes", 0.4)
+            )),
+            refused,
+            "{driver}"
+        );
+        assert_eq!(
+            error(
+                documents()
+                    .similar_to("embedding", "red shoes", 0.4)
+                    .with_expression("recent", "select 1")
+            ),
+            refused,
+            "{driver}"
+        );
+        assert_eq!(
+            error(
+                documents()
+                    .filter(
+                        col("embedding")
+                            .cosine_distance(String::from("red shoes"))
+                            .lt(0.5)
+                    )
+                    .with_expression("recent", "select 1")
+            ),
+            refused,
+            "{driver}"
+        );
+
+        // An embedding is a value like any other.
+        let sql = documents()
+            .similar_to("embedding", [0.1_f32, 0.2, 0.3], 0.4)
+            .with_expression("recent", "select 1")
+            .to_sql()
+            .unwrap();
+        assert!(sql.text().starts_with("with "), "{}", sql.text());
+        assert!(
+            sql.bindings()
+                .iter()
+                .any(|value| matches!(value, Value::Text(Some(text)) if text.starts_with("[0.1,"))),
+            "{driver}: {:?}",
+            sql.bindings()
+        );
+    }
+}
+
+#[test]
 fn locking_reads_and_write_connection_reads_go_to_the_writer() {
     let forced = |query: crate::WithExpressions| {
         format!("{:?}", query.into_query()).contains("force_write: true")

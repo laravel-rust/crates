@@ -1,6 +1,6 @@
 [package]
 name = "laravel-app-modules"
-version = "0.3.0"
+version = "0.4.0"
 description = "Modules for Laravel Rust applications: crates in the application's workspace, each with its own routes, views, translations, config, migrations, seeders, commands and listeners, enabled or disabled without recompiling, with module:* commands and generators"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "modules", "modular", "scaffolding"]
@@ -13,10 +13,10 @@ repository.workspace = true
 include = ["/src/", "/stubs/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.4", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.5", default-features = false, features = ["database"] }
 # The database layer's own crate, for the migrator and the seeding run that `migrate` and `db:seed`
 # use. The framework exports them there for its own crates, and `laravel` doesn't re-export them.
-laravel_database = { package = "laravel-rust-database", version = "0.4", default-features = false, features = ["database"] }
+laravel_database = { package = "laravel-rust-database", version = "0.5", default-features = false, features = ["database"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -27,7 +27,7 @@ tracing = "0.1"
 [features]
 default = ["minijinja"]
 # Adds the `__`, `trans`, `trans_choice`, `module_enabled` and `module_asset` functions to
-# MiniJinja views.
+# MiniJinja views. `__` and `trans_choice` take the place of Laravel's own, and do their job too.
 minijinja = ["laravel-rust/minijinja"]
 # Builds the crate on its own, for docs.rs. Laravel's database layer needs a driver, and an
 # application picks its own by enabling `database-postgres`, `database-mysql` or
@@ -43,7 +43,7 @@ features = ["docsrs"]
 verify = false
 
 [dev-dependencies]
-laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite", "minijinja"] }
+laravel-rust = { version = "0.5", default-features = false, features = ["database-sqlite", "minijinja"] }
 
 [lints]
 workspace = true

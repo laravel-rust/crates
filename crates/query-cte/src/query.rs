@@ -374,7 +374,7 @@ impl<M> WithExpressions<M> {
         let mut statement = Statement::new(driver);
         statement.with_clause(main, &self.expressions)?;
         statement.push(" ");
-        let compiled = main.to_sql()?;
+        let compiled = internals::compile(main)?;
         let text = match model {
             Some(table) => with_model_columns(driver, compiled.text(), table),
             None => compiled.text().to_owned(),
@@ -466,7 +466,7 @@ impl<M> WithExpressions<M> {
     /// The statement that counts the rows of `main`, with the expressions before it.
     pub(crate) fn count_statement(&self, main: &Builder<M>) -> laravel::Result<Statement> {
         let driver = internals::driver(main)?;
-        let compiled = main.to_sql()?;
+        let compiled = internals::compile(main)?;
         // The columns don't change how many rows there are, and the `*` of a join would repeat
         // names such as `id`, which MySQL and MariaDB refuse in a derived table.
         let text = match compiled.text().strip_prefix("select * from ") {

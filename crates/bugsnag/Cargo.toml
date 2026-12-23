@@ -1,6 +1,6 @@
 [package]
 name = "laravel-bugsnag"
-version = "0.3.0"
+version = "0.4.0"
 description = "Bugsnag error reporting for Laravel Rust: unhandled errors, panics and failed jobs, with breadcrumbs, request data, sessions and build notifications"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "bugsnag", "error-reporting", "monitoring"]
@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/build.rs", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 gethostname = "1"
 regex = "1"
 serde = { workspace = true }
@@ -25,7 +25,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 
 [dev-dependencies]
 # The tests run a real queue worker and real queries, which need a database.
-laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite"] }
+laravel-rust = { version = "0.5", default-features = false, features = ["database-sqlite"] }
 
 [lints]
 workspace = true

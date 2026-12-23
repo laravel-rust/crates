@@ -51,8 +51,8 @@ It is the Laravel Rust counterpart of [bugsnag/bugsnag-laravel](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.4
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-bugsnag@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-bugsnag@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - A Bugsnag project, for its notifier API key
 

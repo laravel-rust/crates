@@ -64,8 +64,8 @@ It is the Laravel Rust counterpart of [tpetry/laravel-postgresql-enhanced](https
 
 ## Requirements
 
-- Laravel Rust 0.4, with a PostgreSQL connection
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-postgresql-enhanced@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5, with a PostgreSQL connection
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-postgresql-enhanced@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - PostgreSQL 13 or later. A few features need a newer server, and say so: multiranges, column compression, replacing a trigger and the `search` and `cycle` clauses need PostgreSQL 14, and `nulls_not_distinct` needs PostgreSQL 15. A change that uses one of them asks the server for its version first, and fails with a message that names the feature on an older one.
 
@@ -859,6 +859,8 @@ let active: Vec<Active> = with_query("last_logins", last_logins)
 | `.cycle("id set is_cycle using path")` | Stops a recursive query at a loop in the data. Needs PostgreSQL 14 |
 
 Use `cycle` with every recursive query over data that can have loops, or it runs forever. Each query keeps its values as bound parameters. `get`, `first` and `into_query` run on the default connection, or on the one `.connection("name")` names, and `to_sql()` returns the statement and its values.
+
+A text that Laravel would embed, which `similar_to`, `cosine_distance` and `db::vector` take since Laravel Rust 0.5, can't be embedded in a statement that `with_query` or `explain` runs, and such a query fails with `Error::Invalid`. Pass the embedding itself.
 
 ### Conditions
 

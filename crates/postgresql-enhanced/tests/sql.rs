@@ -847,6 +847,20 @@ fn full_text_weights_are_letters() {
     let _ = full_text_search(["title"], "x").weight(["E"]);
 }
 
+#[laravel::test]
+async fn explain_refuses_a_text_that_laravel_would_embed() {
+    let error = postgres()
+        .table("documents")
+        .similar_to("embedding", "red shoes", 0.4)
+        .explain()
+        .await
+        .unwrap_err();
+    assert_eq!(
+        message(error),
+        "A text that Laravel would embed, passed to `similar_to`, `cosine_distance` or `db::vector`, can't be used with `explain`. Pass its embedding instead."
+    );
+}
+
 #[test]
 fn lateral_subqueries_and_named_queries() {
     let db = postgres();
@@ -890,6 +904,51 @@ fn lateral_subqueries_and_named_queries() {
     );
     let expected: Vec<db::Value<'static>> = [1_i64, 2, 3, 4].into_iter().map(Into::into).collect();
     assert_eq!(bindings, expected);
+
+    // A text that Laravel embeds when its query builder runs the query can't be embedded here.
+    let refused = "A text that Laravel would embed, passed to `similar_to`, `cosine_distance` or `db::vector`, can't be used with `with_query`. Pass its embedding instead.";
+    assert_eq!(
+        message(
+            with_query(
+                "near",
+                db.table("documents")
+                    .similar_to("embedding", "red shoes", 0.4)
+            )
+            .select(db.table("near"))
+            .to_sql()
+            .unwrap_err()
+        ),
+        refused
+    );
+    assert_eq!(
+        message(
+            with_query("a", "select 1")
+                .select(
+                    db.table("documents")
+                        .similar_to("embedding", "red shoes", 0.4)
+                )
+                .to_sql()
+                .unwrap_err()
+        ),
+        refused
+    );
+    let (sql, bindings) = with_query("a", "select 1")
+        .select(
+            db.table("documents")
+                .similar_to("embedding", [0.5_f32, 0.25], 0.4),
+        )
+        .to_sql()
+        .unwrap();
+    assert!(
+        sql.starts_with("with \"a\" as (select 1) select * from \"documents\""),
+        "{sql}"
+    );
+    assert!(
+        bindings
+            .iter()
+            .any(|value| matches!(value, db::Value::Text(Some(text)) if text == "[0.5,0.25]")),
+        "{bindings:?}"
+    );
 
     let (sql, _) = with_query(
         "tree",

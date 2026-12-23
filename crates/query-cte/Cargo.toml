@@ -1,6 +1,6 @@
 [package]
 name = "laravel-query-cte"
-version = "0.3.0"
+version = "0.4.0"
 description = "Common table expressions for Laravel Rust's query builder: WITH and WITH RECURSIVE on PostgreSQL, MySQL, MariaDB and SQLite, with column lists, materialized hints, cycle detection, models, and inserts, updates and deletes"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "cte", "sql", "query-builder"]
@@ -13,10 +13,10 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.4", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.5", default-features = false, features = ["database"] }
 # The query builder's own crate, for `BuilderInternals`: the driver of a query's connection and
 # its filters, which the framework exports there for its own crates and `laravel` doesn't.
-laravel_database = { package = "laravel-rust-database", version = "0.4", default-features = false, features = ["database"] }
+laravel_database = { package = "laravel-rust-database", version = "0.5", default-features = false, features = ["database"] }
 thiserror = { workspace = true }
 
 [features]
@@ -35,7 +35,7 @@ verify = false
 
 [dev-dependencies]
 # The tests compile and run statements on every database the crate supports.
-laravel-rust = { version = "0.4", default-features = false, features = ["database-postgres", "database-mysql", "database-sqlite"] }
+laravel-rust = { version = "0.5", default-features = false, features = ["database-postgres", "database-mysql", "database-sqlite"] }
 
 [lints]
 workspace = true

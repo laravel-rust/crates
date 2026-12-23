@@ -51,8 +51,8 @@ It is the Laravel Rust counterpart of [webklex/laravel-imap](https://github.com/
 
 ## Requirements
 
-- Laravel Rust 0.4
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-imap-client@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-imap-client@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - An IMAP server (IMAP4rev1), such as Dovecot, Gmail, Microsoft 365 or Fastmail. Waiting for new messages needs a server with `IDLE`, which they all have.
 

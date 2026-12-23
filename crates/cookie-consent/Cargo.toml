@@ -13,13 +13,13 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/resources/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.5", default-features = false, features = ["minijinja"] }
 
 [lints]
 workspace = true

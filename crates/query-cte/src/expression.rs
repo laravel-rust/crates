@@ -86,7 +86,8 @@ impl ExpressionQuery {
     pub(crate) fn compile<M>(&self, main: &Builder<M>, driver: Driver) -> laravel::Result<Piece> {
         match &self.0 {
             Body::Query(source) => {
-                let compiled = internals::on_connection_of(main, source.clone()).to_sql()?;
+                let compiled =
+                    internals::compile(&internals::on_connection_of(main, source.clone()))?;
                 let suffix = format!(") as {}", sql::quote(driver, PROBE));
                 let text = sql::between(compiled.text(), "select * from (", &suffix)?;
                 // SQLite can't read a recursive expression's name inside the subqueries that its
@@ -100,7 +101,8 @@ impl ExpressionQuery {
                 Ok(Piece::new(text, compiled.bindings().to_vec()))
             }
             Body::Raw(source) => {
-                let compiled = internals::on_connection_of(main, source.clone()).to_sql()?;
+                let compiled =
+                    internals::compile(&internals::on_connection_of(main, source.clone()))?;
                 let text = sql::between(compiled.text(), "select * from ", "")?;
                 Ok(Piece::new(
                     text.trim().to_owned(),

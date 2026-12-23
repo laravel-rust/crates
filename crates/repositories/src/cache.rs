@@ -82,9 +82,55 @@ pub(crate) fn key(repository: &str, method: &str, generation: &str, material: &s
     format!("repositories:{repository}@{method}-{hex}")
 }
 
+/// What a compiled query adds to the key of a read: its SQL, its values, and whatever else the
+/// query builder keeps with them.
+///
+/// The SQL and the values alone don't tell two queries apart since Laravel Rust 0.5. A text that
+/// Laravel embeds when the query runs, such as the one of `similar_to("embedding", "red shoes",
+/// ..)`, isn't among the values: it waits beside them, and the `Debug` output of the SQL is the
+/// one place that shows it. Two searches for different texts must not share a cached answer.
+pub(crate) fn query_material(sql: &laravel::db::Sql) -> String {
+    format!("{sql:?}")
+}
+
 #[cfg(test)]
 mod tests {
+    use laravel::config::database::{ConnectionConfig, Database};
+    use laravel::db::DatabaseManager;
+
     use super::*;
+
+    #[test]
+    fn a_text_that_laravel_embeds_is_part_of_a_query_s_key() {
+        // A PostgreSQL connection that never connects, which is all compiling a query needs.
+        let connection = DatabaseManager::new(&Database::default(), std::env::temp_dir())
+            .connect(ConnectionConfig::new(
+                "postgres://nobody@127.0.0.1:1/nothing",
+            ))
+            .unwrap();
+        let material = |text: &str| {
+            let sql = connection
+                .table("documents")
+                .similar_to("embedding", text, 0.4)
+                .to_sql()
+                .unwrap();
+            query_material(&sql)
+        };
+
+        assert_ne!(material("red shoes"), material("blue hats"));
+        assert_eq!(material("red shoes"), material("red shoes"));
+
+        let plain = |title: &str| {
+            let sql = connection
+                .table("posts")
+                .filter(laravel::db::col("title").eq(title.to_owned()))
+                .to_sql()
+                .unwrap();
+            query_material(&sql)
+        };
+        assert_ne!(plain("a"), plain("b"));
+        assert_eq!(plain("a"), plain("a"));
+    }
 
     #[test]
     fn keys_change_with_each_part() {

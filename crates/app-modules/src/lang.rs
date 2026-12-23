@@ -3,8 +3,7 @@
 //! A key names a JSON file and an entry in it. `blog::messages.welcome` is the `welcome` entry of
 //! `lang/en/messages.json` in the module whose alias is `blog`, and `messages.welcome` is the same
 //! entry in the application's own `lang/en/messages.json`. Entries may nest, so
-//! `blog::messages.nav.home` reads `{"nav": {"home": ".."}}`. A key without a dot and without a
-//! namespace, such as `Welcome back`, is looked up in the application's `lang/en.json`.
+//! `blog::messages.nav.home` reads `{"nav": {"home": ".."}}`.
 //!
 //! ```no_run
 //! use laravel_app_modules::lang;
@@ -17,6 +16,11 @@
 //!
 //! A translation that's missing in the current locale comes from the fallback locale, and a key
 //! that's missing in both comes back as it is.
+//!
+//! Laravel's own translations, which are keyed by their English text (`laravel::lang::get!`), stay
+//! as they are beside these. A text that no file here translates, such as `Welcome back`, is
+//! passed on to them, so [`trans`] and the `__` function of views find both kinds. The locale is Laravel's: [`locale`] and [`set_locale`] read and set the one that
+//! `laravel::lang::locale` and `laravel::lang::set_locale` do.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -29,7 +33,8 @@ use serde_json::Value;
 
 use crate::ModulesConfig;
 
-/// The context key that holds the locale of the current request or job.
+/// The context key that version 0.3 kept the locale of a request or job under, before Laravel had
+/// a locale of its own. A job that it queued still carries it.
 const LOCALE_KEY: &str = "laravel_app_modules.locale";
 
 /// Where a module's translations are: files embedded in the binary, or a directory.
@@ -293,6 +298,10 @@ impl fmt::Debug for Translator {
 
 /// The translation of `key` in the current locale. Outside an application context, or without the
 /// provider, the key comes back as it is.
+///
+/// A text that the language files here don't translate is looked up in Laravel's own
+/// translations, as `laravel::lang::get!` does: `trans("Welcome back")` reads the application's
+/// `lang/es.json` and the files that packages register.
 #[must_use]
 pub fn trans(key: &str) -> String {
     trans_with(key, [])
@@ -304,12 +313,14 @@ pub fn trans(key: &str) -> String {
 #[must_use]
 pub fn trans_with<'a>(key: &str, replace: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
     let replace: Vec<(&str, &str)> = replace.into_iter().collect();
-    match current() {
-        Some((translator, locale, fallback)) => {
-            translator.get_with_fallback(key, &locale, &fallback, &replace)
-        }
-        None => make_replacements(key, &replace),
-    }
+    let line = current().and_then(|(translator, locale, fallback)| {
+        translator
+            .find(key, &locale)
+            .or_else(|| laravel_line(key))
+            .or_else(|| translator.find(key, &fallback))
+    });
+
+    make_replacements(line.as_deref().unwrap_or(key), &replace)
 }
 
 /// The translation of `key` that fits `count`, as [`Translator::choice`] picks it.
@@ -333,35 +344,87 @@ pub fn trans_choice<'a>(
     }
 }
 
-/// Whether `key` has a translation in the current locale or the fallback locale.
+/// Whether `key` has a translation in the current locale or the fallback locale, here or among
+/// Laravel's own.
 #[must_use]
 pub fn has(key: &str) -> bool {
     current().is_some_and(|(translator, locale, fallback)| {
-        translator.has(key, &locale) || translator.has(key, &fallback)
+        translator.has(key, &locale)
+            || translator.has(key, &fallback)
+            || laravel_line(key).is_some()
     })
 }
 
-/// The current locale: the one [`set_locale`] chose for this request or job, or `APP_LOCALE`.
+/// The current locale, which is Laravel's: the one that `laravel::lang::set_locale` or
+/// [`set_locale`] chose for this request, job, command, email or notification, or `APP_LOCALE`.
 #[must_use]
 pub fn locale() -> String {
     if Context::current().is_none() {
         return "en".to_owned();
     }
+    let config = laravel::config();
+    let chosen = laravel::lang::locale();
+    if chosen != config.app.locale {
+        return chosen;
+    }
+
+    // Nothing chose a locale, so it's the default one, which `with_config` may have changed for
+    // the modules. A job that version 0.3 queued names the locale it was dispatched in itself.
     context::get_hidden::<String>(LOCALE_KEY)
         .or_else(|| {
-            laravel::config()
+            config
                 .get::<ModulesConfig>()
                 .map(|config| config.locale.clone())
         })
-        .unwrap_or_else(|| "en".to_owned())
+        .unwrap_or(chosen)
 }
 
 /// Use another locale for the rest of the current request, job or command, such as one a
-/// middleware read from the user's settings. Outside an application context, nothing changes.
+/// middleware read from the user's settings. It is `laravel::lang::set_locale`, so Laravel's own
+/// messages follow it too. Outside an application context, nothing changes.
 pub fn set_locale(locale: &str) {
     if Context::current().is_some() {
-        context::add_hidden(LOCALE_KEY, locale);
+        laravel::lang::set_locale(locale);
     }
+}
+
+/// What Laravel's own translations say for `text` in the current locale, when they translate it:
+/// the application's `lang/<locale>.json` and the files that packages register, with the locales
+/// Laravel falls back to. They are keyed by the whole text, so a module's key finds nothing there.
+fn laravel_line(text: &str) -> Option<String> {
+    let line = laravel::lang::get!(text);
+
+    (line != text).then_some(line)
+}
+
+/// Laravel's own `lang::choice!` for a view, whose placeholders are only known when it renders:
+/// the form of `plural` for `count` in the current locale, with `:count` and the placeholders
+/// replaced. A `count` among the placeholders is the number as the page writes it, such as `1,204`.
+#[cfg(feature = "minijinja")]
+pub(crate) fn laravel_choice(
+    count: &dyn fmt::Display,
+    singular: &str,
+    plural: &str,
+    replace: &[(&str, &str)],
+) -> String {
+    let written = replace.iter().find(|(name, _)| *name == "count");
+    let line = if Context::current().is_none() {
+        let count = count.to_string();
+        let form = if count == "1" { singular } else { plural };
+        make_replacements(
+            form,
+            &[(
+                "count",
+                written.map_or(count.as_str(), |(_, written)| written),
+            )],
+        )
+    } else if let Some((_, written)) = written {
+        laravel::lang::choice!(count, singular, plural, count = written)
+    } else {
+        laravel::lang::choice!(count, singular, plural)
+    };
+
+    make_replacements(&line, replace)
 }
 
 /// The application's translator, the current locale and the fallback locale.

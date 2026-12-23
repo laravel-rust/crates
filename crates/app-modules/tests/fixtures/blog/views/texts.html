@@ -1,0 +1,10 @@
+{% extends "blog::layouts.master" %}
+
+{% block content %}
+<h1>{{ __("Welcome back, :name!", name=name) }}</h1>
+<p>{{ trans_choice(count, ":count comment", ":count comments") }}</p>
+<p>{{ trans_choice(1, ":count comment", ":count comments") }}</p>
+<p>{{ trans_choice(1204, ":count comment by :Name", ":count comments by :Name", count="1,204", name="ana") }}</p>
+<p>{{ __("blog::messages.welcome", name=name) }}</p>
+<p>{{ trans_choice("blog::messages.posts", count) }}</p>
+{% endblock %}

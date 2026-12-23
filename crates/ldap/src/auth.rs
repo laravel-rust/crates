@@ -18,7 +18,8 @@ use crate::model::Model;
 use crate::query::Query;
 use crate::{active_directory, openldap};
 
-/// What a failed sign-in says, as Laravel's own `attempt` does.
+/// What a failed sign-in says, as Laravel's own `attempt` does. Like Laravel's, it is said in the
+/// current language when the application's translations have it.
 const FAILED: &str = "These credentials do not match our records.";
 
 /// A user type that signs in against the directory.
@@ -303,7 +304,8 @@ async fn check<U: LdapAuthenticatable>(
 ///
 /// When the login, the password or a rule says no, it fails with the validation error that
 /// Laravel's own `attempt` gives: "These credentials do not match our records." on the login
-/// field, which sends a browser back to the form and gives a JSON client a `422`.
+/// field, which sends a browser back to the form and gives a JSON client a `422`. The message
+/// is translated as Laravel's is, by a `lang` file that has the English text as its key.
 pub fn attempt<'a, U: LdapAuthenticatable>(
     auth: &'a Auth<U>,
     login: &'a str,
@@ -391,7 +393,9 @@ impl<'a, U: LdapAuthenticatable> IntoFuture for PendingAttempt<'a, U> {
                         _ => FAILED,
                     };
 
-                    Err(InvalidInput::new().with(field, message).into())
+                    Err(InvalidInput::new()
+                        .with(field, laravel::lang::get!(message))
+                        .into())
                 }
             }
         })

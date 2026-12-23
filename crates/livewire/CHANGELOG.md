@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-livewire` are documented here.
 
+## 0.6.0
+
+For Laravel Rust 0.5, which came out on 22 December 2026 and which version 0.5 of this crate can't be built with. Version 0.5 stays the one for applications on Laravel Rust 0.4, 0.4 for Laravel Rust 0.3, and 0.3 for Laravel Rust 0.2: `cargo add laravel-livewire@0.5`.
+
+Nothing changes in how the package is used.
+
 ## 0.5.0
 
 For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.4 can't be built with. Version 0.4 stays the one for applications on Laravel Rust 0.3, and 0.3 for Laravel Rust 0.2: `cargo add laravel-livewire@0.4`.

@@ -57,8 +57,8 @@ It is the Laravel Rust counterpart of [staudenmeir/laravel-cte](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.4, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-query-cte@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-query-cte@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - PostgreSQL, MySQL 8.0 or later, MariaDB 10.2 or later, or SQLite. Materialized hints need PostgreSQL 12 or SQLite 3.35, and cycle detection needs PostgreSQL 14 or MariaDB 10.5.2. The SQLite that Laravel Rust bundles is newer than 3.35.
 
@@ -648,10 +648,12 @@ The crate's own [`Error`](https://docs.rs/laravel-query-cte/latest/laravel_query
 | Variant | When |
 | --- | --- |
 | `Unsupported` | The connection's database lacks what the statement asks for: cycle detection on MySQL or SQLite, an update or a delete on MariaDB |
-| `Invalid` | Something can't be written into SQL: an empty or dotted expression name, an empty column name, SQL text with placeholders, an update with no values or with a JSON path, or a write with a join, an order or a limit |
+| `Invalid` | Something can't be written into SQL: an empty or dotted expression name, an empty column name, SQL text with placeholders, a text for Laravel to embed, an update with no values or with a JSON path, or a write with a join, an order or a limit |
 | `Unrecognized` | Laravel Rust wrote SQL in a shape the crate doesn't recognize, which a newer framework version might do. Please report it |
 
 Read it with `error.downcast_ref::<laravel_query_cte::Error>()`. Errors from the database, such as a missing table, come back as Laravel Rust's `QueryError`, with the statement.
+
+Since Laravel Rust 0.5, `similar_to`, `cosine_distance` and `db::vector` take a text in place of an embedding, and Laravel's `ai` feature embeds it when the query builder runs the query. A statement with common table expressions is run by this crate, which can't embed it, so such a query is `Invalid`. Pass the embedding itself, as before.
 
 ## Testing your application
 

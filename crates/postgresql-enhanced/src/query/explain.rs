@@ -74,7 +74,7 @@ impl<M> Explain<M> {
     }
 
     async fn plan(self) -> laravel::Result<String> {
-        let compiled = self.query.to_sql()?;
+        let compiled = crate::sql::compile("explain", &self.query)?;
         let connection = match &self.connection {
             Some(name) => db::connection(name)?,
             None => db::default_connection()?,

@@ -2,7 +2,8 @@
 //! groups, sign-in over HTTP, and the commands.
 
 use laravel::auth::{Auth, Authenticated};
-use laravel::foundation::ApplicationBuilder;
+use laravel::container::Registrar;
+use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::hash::Password;
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
@@ -617,6 +618,75 @@ async fn scopes_and_rules_decide_who_may_sign_in(app: Application) -> laravel::R
     assert_eq!(
         expired.json()["errors"]["username"][0],
         "Your password has expired."
+    );
+
+    Ok(())
+}
+
+/// Translations of what a failed sign-in says, as a package or the application's `lang/es.json`
+/// would have them.
+struct Spanish;
+
+impl ServiceProvider for Spanish {
+    fn register(&self, app: &mut Registrar) {
+        app.translations(laravel::embed!("tests/lang"));
+    }
+}
+
+fn create_spanish() -> Application {
+    configure()
+        .with_env("APP_LOCALE", "es")
+        .with_providers(|providers| {
+            providers.add(Spanish);
+        })
+        .with_config(|config, _| {
+            config.section_mut::<LdapConfig>().auth.explain_failures = true;
+        })
+        .create()
+}
+
+#[laravel::test(app = create_spanish)]
+async fn a_refusal_is_said_in_the_application_s_language(app: Application) -> laravel::Result<()> {
+    let directory = laravel_ldap::fake();
+    seed().await?;
+
+    let wrong = app
+        .post("/login")
+        .json(json!({ "username": "jdoe", "password": "wrong" }))
+        .await;
+    wrong.assert_unprocessable();
+    assert_eq!(
+        wrong.json()["errors"]["username"][0],
+        "Estas credenciales no coinciden con nuestros registros."
+    );
+
+    directory.refuse_bind(
+        "uid=asmith,ou=People,{base}",
+        "80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data 532, v4563",
+    );
+    let expired = app
+        .post("/login")
+        .json(json!({ "username": "asmith", "password": "asmith-password" }))
+        .await;
+    expired.assert_unprocessable();
+    assert_eq!(
+        expired.json()["errors"]["username"][0],
+        "Tu contraseña ha caducado."
+    );
+
+    // A reason without a translation is said as it is written.
+    directory.refuse_bind(
+        "uid=cjones,ou=People,{base}",
+        "80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data 775, v4563",
+    );
+    let locked = app
+        .post("/login")
+        .json(json!({ "username": "cjones", "password": "cjones-password" }))
+        .await;
+    locked.assert_unprocessable();
+    assert_eq!(
+        locked.json()["errors"]["username"][0],
+        "Your account is locked."
     );
 
     Ok(())

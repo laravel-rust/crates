@@ -30,11 +30,28 @@ Some packages use parts of Laravel Rust that its documentation hides, because co
 | `laravel-app-modules` | `MigrationsInternals`, `SeedersInternals` and `seeders::run` of `laravel-rust-database` |
 | `laravel-composite-relations` | The hidden setters of a model's create and update, `Assignments::__set` and a field's `__from_other` |
 | `laravel-geospatial`, `laravel-query-cte` | `BuilderInternals` of `laravel-rust-database`; Query CTE also `ErrorInternals` |
+| `laravel-query-cte`, `laravel-postgresql-enhanced` | The `Debug` output of a compiled query (`Sql`), which is the one place that shows a text the query builder waits to embed (`pending_vectors`, since Laravel Rust 0.5). Both refuse such a query, because they run its SQL themselves |
 | `laravel-livewire` | `Internals` of `laravel-rust-core`'s context, the route table, and running a middleware group around a handler |
 | `laravel-observe` | The `Migrator` of `laravel-rust-database`, for the migrations of a database of its own |
-| `laravel-repositories` | `laravel::model::__query`, `__delete`, `__first_or_create` and `__update_or_create` |
+| `laravel-repositories` | `laravel::model::__query`, `__delete`, `__first_or_create` and `__update_or_create`; and the `Debug` output of a compiled query, whole, in the key of a cached read |
 
 Most keep them in one module, `src/internals.rs`. Don't add a use of a hidden part where a public one does the job.
+
+## What the framework brings under a package's name
+
+A new Laravel Rust may bring something that a package already has, under the same name. Then everything compiles and the package's tests pass, because they use the package's own. Laravel Rust 0.5 brought translations, with the view functions `__` and `trans_choice`. `laravel-app-modules` registers both names too, after Laravel does, so in an application with the package a view written for Laravel's `trans_choice` failed until the package's functions learned to do Laravel's job as well.
+
+So read the changelog's new features, not only the upgrade guide, against what the packages add to an application under a name anyone might choose:
+
+| Package | What it adds |
+| --- | --- |
+| `laravel-app-modules` | The view functions `__`, `trans`, `trans_choice`, `module_enabled` and `module_asset` |
+| `laravel-charts` | The view functions `chart_container`, `chart_script` and `render_chart` |
+| `laravel-html` | The view global `html` |
+| `laravel-icons` | The view function `svg` |
+| `laravel-livewire` | The view functions `livewire`, `livewire_links`, `livewire_scripts` and `livewire_styles` |
+
+When the framework takes one of them, write a test that uses the framework's own, as its documentation shows it, in an application with the package. The same goes for a README that says what Laravel Rust lacks: search them for "has no" and "yet".
 
 ## Tests
 

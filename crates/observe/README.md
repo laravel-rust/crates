@@ -69,7 +69,7 @@ The dashboard follows new activity every few seconds while the window ends at no
 ## Requirements
 
 - Rust 1.99 or later
-- Laravel Rust 0.4. For Laravel Rust 0.3, use version 0.5 of this crate (`cargo add laravel-observe@0.5`); for Laravel Rust 0.2, version 0.4
+- Laravel Rust 0.5. For Laravel Rust 0.4, use version 0.6 of this crate (`cargo add laravel-observe@0.6`); for Laravel Rust 0.3, version 0.5; for Laravel Rust 0.2, version 0.4
 - A database connection. Observe stores what it records in your application's default database, or in [a database of its own](#a-database-of-its-own), so your application needs one of Laravel's `database-sqlite`, `database-postgres` or `database-mysql` features
 - Processor time and memory of a process are read from `/proc`, so they are shown for processes that run on Linux
 
@@ -608,6 +608,12 @@ The dashboard is a page and a JSON API that your application serves. Its scripts
 **The log level.** Laravel's database, cache and mail spans are `debug` spans. With Observe installed they are created whatever your `LOG_LEVEL` says, which costs a little on every query. Your log output doesn't change.
 
 ## Upgrading
+
+### From 0.6 to 0.7
+
+Version 0.7 is version 0.6 for Laravel Rust 0.5, which it requires. Take it when you upgrade Laravel Rust: Observe 0.6 brings Laravel Rust 0.4 along with it, and two versions of Laravel don't compile together in one application.
+
+It changes no table and nothing in what is recorded, so there is no migration to run. What was recorded before the upgrade is shown as it was.
 
 ### From 0.5 to 0.6
 

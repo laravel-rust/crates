@@ -51,8 +51,8 @@ The package shows a banner and remembers the answer. Which cookies need consent,
 
 ## Requirements
 
-- Laravel Rust 0.4, with [views](https://laravel.com/rust/docs/views)
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-cookie-consent@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5, with [views](https://laravel.com/rust/docs/views)
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-cookie-consent@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 
 ## Installation
@@ -346,10 +346,16 @@ A banner like this one reloads the page when it is answered. Start from the pack
 
 ### Several languages
 
-Laravel Rust has no translation files yet, so the texts in your `.env` file are in one language. For a site in several, use [your own markup](#your-own-markup) and pick the texts in the view, from whatever tells your views the visitor's language:
+The texts in your `.env` file are in one language. For a site in several, use [your own markup](#your-own-markup) and write the texts in the view with `__`, which looks each of them up in Laravel's [translation files](https://laravel.com/rust/docs/localization), such as `lang/fr.json`, in the language of the request:
 
 ```html
-<p>{% if locale == "fr" %}Ce site utilise des cookies.{% else %}This site uses cookies.{% endif %}</p>
+<p>{{ __("This site uses cookies.") }}</p>
+```
+
+```json
+{
+    "This site uses cookies.": "Ce site utilise des cookies."
+}
 ```
 
 ### Content security policy

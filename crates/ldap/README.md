@@ -60,8 +60,8 @@ It is the Laravel Rust counterpart of [directorytree/ldaprecord-laravel](https:/
 
 ## Requirements
 
-- Laravel Rust 0.4
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-ldap@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-ldap@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - An LDAP directory, such as OpenLDAP, Active Directory, 389 Directory Server or FreeIPA, and an account the application can bind as, unless your directory lets anonymous users read it
 - To [keep signed-in users in your database](#keeping-users-in-your-database), one of Laravel Rust's database features, such as `database-postgres`, which new applications have, or `database-sqlite`
@@ -627,7 +627,7 @@ pub async fn dashboard(user: Authenticated<User>) -> String {
 }
 ```
 
-When the user is unknown, the password is wrong, or a [rule](#who-may-sign-in) says no, `attempt` fails with the validation error Laravel's `attempt` gives: *These credentials do not match our records.* on the `LDAP_LOGIN_FIELD` field. A browser goes back to the form with it, and a JSON client gets a `422`. Throttle your login route as [Laravel's guide](https://laravel.com/rust/docs/authentication) shows.
+When the user is unknown, the password is wrong, or a [rule](#who-may-sign-in) says no, `attempt` fails with the validation error Laravel's `attempt` gives: *These credentials do not match our records.* on the `LDAP_LOGIN_FIELD` field. A browser goes back to the form with it, and a JSON client gets a `422`. Like Laravel's, the message is [translated](https://laravel.com/rust/docs/localization) when your `lang` files have its English text as a key. Throttle your login route as [Laravel's guide](https://laravel.com/rust/docs/authentication) shows.
 
 The session keeps the user's GUID, and every request that asks for the user reads them from the directory: a user who is deleted from the directory, or no longer matches the [scopes](#who-may-sign-in), is signed out. While the directory can't be reached, those requests fail. Passwords belong to the directory, so Laravel's `update_password` fails, and *remember me* has nowhere to keep its token and does nothing. If you need either, or your application has to keep working while the directory is down, [keep your users in your database](#keeping-users-in-your-database).
 
@@ -663,7 +663,7 @@ let app = Application::configure().with_config(|config, _| {
 
 `only_members_of` lets in members of the group, directly or through groups inside it. A user who fails a scope or a rule gets the same message as a wrong password.
 
-Active Directory says why it refused a password it would otherwise accept, such as an expired password or a locked account. With `auth.explain_failures = true`, the message says so too: *Your password has expired.*, *Your account is disabled.*, *Your account is locked.*, and so on. It is off by default, because it tells whoever tries a password that the account exists.
+Active Directory says why it refused a password it would otherwise accept, such as an expired password or a locked account. With `auth.explain_failures = true`, the message says so too: *Your password has expired.*, *Your account is disabled.*, *Your account is locked.*, and so on, each translated in the same way. It is off by default, because it tells whoever tries a password that the account exists.
 
 ### Keeping users in your database
 

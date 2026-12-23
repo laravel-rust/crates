@@ -8,6 +8,10 @@ use crate::lang;
 use crate::registry::Registry;
 
 /// Add `__`, `trans`, `trans_choice`, `module_enabled` and `module_asset` to every view.
+///
+/// Laravel has a `__` and a `trans_choice` of its own, which these replace. They do what
+/// Laravel's do with a text or a count that isn't a module's, so a view written for Laravel's
+/// renders the same with the crate installed.
 pub(crate) fn register(app: &mut Registrar, registry: &Registry) {
     let running: Vec<(String, Option<String>, String)> = registry
         .all()
@@ -45,7 +49,8 @@ pub(crate) fn register(app: &mut Registrar, registry: &Registry) {
     });
 }
 
-/// `{{ __("blog::messages.welcome", name=user.name) }}`
+/// `{{ __("blog::messages.welcome", name=user.name) }}`, and Laravel's own
+/// `{{ __("Welcome back, :name!", name=user.name) }}`, which [`lang::trans_with`] passes on.
 fn translate(key: String, replace: Kwargs) -> Result<String, Error> {
     let pairs = replacements(&replace)?;
     Ok(lang::trans_with(
@@ -56,22 +61,52 @@ fn translate(key: String, replace: Kwargs) -> Result<String, Error> {
     ))
 }
 
-/// `{{ trans_choice("blog::messages.posts", posts|length) }}`
-fn translate_choice(key: String, count: Value, replace: Kwargs) -> Result<String, Error> {
-    let count = i64::try_from(count.clone()).map_err(|_| {
-        Error::new(
-            ErrorKind::InvalidOperation,
-            format!("trans_choice needs a whole number as its count, not {count}"),
-        )
-    })?;
+/// `{{ trans_choice("blog::messages.posts", posts|length) }}`, and Laravel's own
+/// `{{ trans_choice(count, ":count comment", ":count comments") }}`, which starts with the count.
+fn translate_choice(
+    first: Value,
+    second: Value,
+    third: Option<Value>,
+    replace: Kwargs,
+) -> Result<String, Error> {
     let pairs = replacements(&replace)?;
-    Ok(lang::trans_choice(
-        &key,
-        count,
-        pairs
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str())),
-    ))
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let wrong = |message: String| Error::new(ErrorKind::InvalidOperation, message);
+
+    if first.is_number() {
+        let (Some(singular), Some(plural)) =
+            (second.as_str(), third.as_ref().and_then(Value::as_str))
+        else {
+            return Err(wrong(
+                "trans_choice with a count first needs the singular and the plural text after it"
+                    .to_owned(),
+            ));
+        };
+
+        return Ok(lang::laravel_choice(&first, singular, plural, &pairs));
+    }
+
+    let Some(key) = first.as_str() else {
+        return Err(wrong(format!(
+            "trans_choice needs a key or a count first, not {}",
+            first.kind()
+        )));
+    };
+    if third.is_some() {
+        return Err(wrong(format!(
+            "trans_choice with the key `{key}` takes a count and nothing after it"
+        )));
+    }
+    let count = i64::try_from(second.clone()).map_err(|_| {
+        wrong(format!(
+            "trans_choice needs a whole number as its count, not {second}"
+        ))
+    })?;
+
+    Ok(lang::trans_choice(key, count, pairs))
 }
 
 /// The keyword arguments as placeholder names and their text.

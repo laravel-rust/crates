@@ -32,7 +32,10 @@ const RAW_ART = "https://raw.githubusercontent.com/laravel-rust/crates/main/crat
 const AUTHOR = "Muhammad Usama Riaz";
 const AUTHOR_URL = "https://www.linkedin.com/in/muhammad-usama-riaz-b0a778b1/";
 
-const version = (await readFile(path.join(crate, "Cargo.toml"), "utf8")).match(/^version\s*=\s*"([^"]+)"/m)[1];
+const manifest = await readFile(path.join(crate, "Cargo.toml"), "utf8");
+const version = manifest.match(/^version\s*=\s*"([^"]+)"/m)[1];
+// The Laravel Rust this version is for, as the crate's manifest requires it.
+const laravel = manifest.match(/^laravel-rust\s*=\s*\{\s*version\s*=\s*"([^"]+)"/m)[1];
 
 // ---------------------------------------------------------------- highlighting
 
@@ -241,6 +244,7 @@ const tape = await import(pathToFileURL(path.join(here, "src/assets/tape.js")).h
 const first = tape.firstReading();
 const fills = {
   version,
+  laravel,
   author: AUTHOR,
   "author:url": AUTHOR_URL,
   "tape:summary": first.summary,

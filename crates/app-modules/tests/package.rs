@@ -113,6 +113,14 @@ pub async fn blog_french() -> String {
     lang::trans_with("blog::messages.welcome", [("name", "Blog")])
 }
 
+/// `GET /blog/texts/{locale}`: Laravel's own texts and the module's, in the language that Laravel
+/// was told to use.
+pub async fn blog_texts(Params(locale): Params<String>) -> View {
+    laravel::lang::set_locale(locale);
+
+    view("blog::texts", data! { name => "Ana", count => 3 })
+}
+
 /// `GET /shop`.
 pub async fn shop_index() -> View {
     view("shop::index", data! {})
@@ -163,6 +171,7 @@ fn blog_module() -> Module {
         .web(|route| {
             route.get("/", blog_index);
             route.get("/fr", blog_french);
+            route.get("/texts/{locale}", blog_texts);
         })
         .api(|route| {
             route.get("/", blog_api);
@@ -715,6 +724,108 @@ async fn helpers_find_modules_their_paths_and_assets(app: Application) {
         assert!(lang::has("blog::messages.posts"));
         assert!(!lang::has("shop::messages.posts"));
         assert_eq!(lang::locale(), "en");
+    })
+    .await;
+}
+
+/// An application with the Blog module, whose own `lang/es.json` translates texts the way
+/// Laravel's translations are written: by their English wording, with plural forms by name.
+fn translated() -> Application {
+    let root = unique("translated");
+    std::fs::create_dir_all(root.join("lang")).unwrap();
+    std::fs::write(
+        root.join("lang/es.json"),
+        r#"{
+    "Welcome back, :name!": "¡Hola de nuevo, :name!",
+    ":count comments": { "one": ":count comentario", "other": ":count comentarios" },
+    ":count comments by :Name": { "one": ":count comentario de :Name", "other": ":count comentarios de :Name" }
+}"#,
+    )
+    .unwrap();
+
+    Application::configure()
+        .for_testing(&root)
+        .with_env("DB_CONNECTION", "sqlite")
+        .with_env("DATABASE_URL", database_url())
+        .with_modules(
+            Modules::new()
+                .with(blog_module())
+                .activator(MemoryActivator::new([("Blog", true)])),
+        )
+        .create()
+}
+
+#[laravel::test(app = translated)]
+async fn views_translate_laravel_s_texts_and_the_modules_in_laravel_s_locale(app: Application) {
+    // Laravel's `__` and `trans_choice` do in a view what they do without the crate, and the
+    // module's own keys fall back to English, which is all the Blog has besides French.
+    app.get("/blog/texts/es")
+        .await
+        .assert_ok()
+        .assert_see("<h1>¡Hola de nuevo, Ana!</h1>")
+        .assert_see("<p>3 comentarios</p>")
+        .assert_see("<p>1 comentario</p>")
+        .assert_see("<p>1,204 comentarios de Ana</p>")
+        .assert_see("<p>Welcome to Ana</p>")
+        .assert_see("<p>3 posts</p>");
+
+    // A text nobody translates is written as it is, and the module follows Laravel's locale.
+    app.get("/blog/texts/fr")
+        .await
+        .assert_ok()
+        .assert_see("<h1>Welcome back, Ana!</h1>")
+        .assert_see("<p>3 comments</p>")
+        .assert_see("<p>1 comment</p>")
+        .assert_see("<p>1,204 comments by Ana</p>")
+        .assert_see("<p>Bienvenue sur Ana</p>");
+
+    app.get("/blog/texts/en")
+        .await
+        .assert_ok()
+        .assert_see("<h1>Welcome back, Ana!</h1>")
+        .assert_see("<p>Welcome to Ana</p>");
+}
+
+#[laravel::test(app = translated)]
+async fn the_locale_is_laravel_s(app: Application) {
+    app.scope(async || {
+        assert_eq!(lang::locale(), "en");
+        assert_eq!(
+            lang::trans_with("Welcome back, :name!", [("name", "Ana")]),
+            "Welcome back, Ana!"
+        );
+        assert!(!lang::has("Welcome back, :name!"));
+
+        // Laravel's `set_locale` chooses the language of the modules' translations.
+        laravel::lang::set_locale("fr");
+        assert_eq!(lang::locale(), "fr");
+        assert_eq!(
+            lang::trans_with("blog::messages.welcome", [("name", "Ana")]),
+            "Bienvenue sur Ana"
+        );
+
+        // The crate's `set_locale` chooses the language of Laravel's.
+        lang::set_locale("es");
+        assert_eq!(laravel::lang::locale(), "es");
+        assert_eq!(
+            laravel::lang::get!("Welcome back, :name!", name = "Ana"),
+            "¡Hola de nuevo, Ana!"
+        );
+
+        // A text that no file of the modules translates comes from Laravel's translations, which
+        // have nothing under a module's key.
+        assert_eq!(
+            lang::trans_with("Welcome back, :name!", [("name", "Ana")]),
+            "¡Hola de nuevo, Ana!"
+        );
+        assert_eq!(lang::trans(":count comments"), ":count comentarios");
+        assert!(lang::has("Welcome back, :name!"));
+        assert!(!lang::has("Goodbye"));
+        assert_eq!(
+            lang::trans("blog::Welcome back, :name!"),
+            "blog::Welcome back, :name!"
+        );
+        assert_eq!(lang::trans("blog::messages.welcome"), "Welcome to :name");
     })
     .await;
 }

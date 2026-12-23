@@ -70,8 +70,8 @@ This is a community crate. It isn't affiliated with, or endorsed by, Laravel. It
 
 ## Requirements
 
-- Laravel Rust 0.4, with one of its database features, such as `database-sqlite`, for `refresh_database`, `truncate_database` and the examples that use models
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-dusk@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5, with one of its database features, such as `database-sqlite`, for `refresh_database`, `truncate_database` and the examples that use models
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-dusk@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - Google Chrome or Chromium, installed where the tests run. Any recent version works, since Dusk doesn't need a ChromeDriver that matches it.
 

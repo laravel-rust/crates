@@ -54,8 +54,8 @@ It is the Laravel Rust counterpart of [prettus/l5-repository](https://github.com
 
 ## Requirements
 
-- Laravel Rust 0.4, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-repositories@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-repositories@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - `serde` with its `derive` feature, and `serde_json`, which the generated code uses
 - The crate's tests run on SQLite. PostgreSQL and MySQL aren't tested yet.
@@ -576,7 +576,7 @@ posts.clear_cache().await?;
 
 The reads of `all`, `paginate`, `find`, `find_by_field`, `find_where` and `get_by_criteria` are cached, as in the PHP package, and `?skipCache=true` makes a request skip the cache. `simple_paginate` isn't cached: the framework offers no way to rebuild a simple page from the cache.
 
-A read's key covers what decides its models: the method, the SQL and its bindings, the relations it loads and counts, and each criterion's [`Criterion::cache_key`]. Criteria, scopes and `with_eager` loads written as closures are named by where they are written, as the PHP package names a closure by its code; when a closure loads relations depending on a value it captures, skip the cache for that read. Loaded relations and counts come back from the cache with the models.
+A read's key covers what decides its models: the method, the SQL, its bindings and any text that Laravel embeds for it, the relations it loads and counts, and each criterion's [`Criterion::cache_key`]. Criteria, scopes and `with_eager` loads written as closures are named by where they are written, as the PHP package names a closure by its code; when a closure loads relations depending on a value it captures, skip the cache for that read. Loaded relations and counts come back from the cache with the models.
 
 A create, an update, a delete or a sync through any repository of a model clears every cached read of that model, as the `REPOSITORY_CACHE_CLEAN_*` settings say. Each model has a generation in the cache, a token that every key of its reads includes; clearing replaces the token, so the old reads are never read again and expire on their own. With the `memory` store each process has its own cache, so a write in one process clears only that process's reads; use the `database` or `redis` store to share the cache and its clearing between servers and workers. Writes that don't go through a repository, such as `update!` on a model, don't clear the cache.
 

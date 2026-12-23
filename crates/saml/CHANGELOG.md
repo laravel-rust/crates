@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-saml` are documented here.
 
+## 0.4.0
+
+For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-saml@0.3`.
+
+Nothing changes in how the package is used.
+
+- Laravel Rust 0.5 counts a guest's requests by IPv6 `/64` network, no longer by single IPv6 address, so the limits of the routes (`SAML2_ROUTES_THROTTLE`) do too. IPv4 addresses are counted one by one, as before.
+
 ## 0.3.0
 
 For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.2 can't be built with. Version 0.2 stays the one for applications on Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-saml@0.2`.

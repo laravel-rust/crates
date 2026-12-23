@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-repositories` are documented here.
 
+## 0.4.0
+
+For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-repositories@0.3`.
+
+Nothing changes in how the package is used.
+
+### Fixed
+
+- Two cached reads that differ only in a text for Laravel to embed no longer share one cached answer. Since Laravel Rust 0.5, `similar_to`, `cosine_distance` and `db::vector` take a text in place of an embedding, and the query builder keeps it apart from the query's values, which were all that a read's cache key was made of. The key is now made of everything the query builder keeps with a query, so the reads cached by 0.3 are read once more from the database.
+
 ## 0.3.0
 
 For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.2 can't be built with. Version 0.2 stays the one for applications on Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-repositories@0.2`.

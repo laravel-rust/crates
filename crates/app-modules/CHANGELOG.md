@@ -2,6 +2,20 @@
 
 All notable changes to `laravel-app-modules` are documented here.
 
+## 0.4.0
+
+For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-app-modules@0.3`.
+
+Laravel Rust 0.5 has translations of its own: texts looked up by their English wording, a locale for each request, and the view functions `__` and `trans_choice`. Those two names are this crate's as well, so the crate now works beside Laravel's translations. Nothing has to change in your modules, your views or your code.
+
+### Changed
+
+- `__` and `trans_choice` in views do Laravel's job too. A text that isn't a key of a module's or the application's group files is passed on to Laravel's translations, and a `trans_choice` that starts with the count, `trans_choice(count, singular, plural)`, is Laravel's. The crate's functions take the place of Laravel's in every view, and as they were, a view written for Laravel's `trans_choice` failed with "too many arguments", and the texts of Laravel's own emails, which their views pass to `__`, weren't translated into the language Laravel had chosen for the email.
+- There is one locale, Laravel's. `lang::set_locale` sets it and `lang::locale` reads it: the language a middleware chooses with `laravel::lang::set_locale` is the one of the modules' translations, and the one `lang::set_locale` chooses is the one of Laravel's own messages. `ModulesConfig::locale` is the locale while nothing has chosen another.
+- `lang::trans`, `lang::trans_with` and `lang::has` find a text in Laravel's translations when no file of the modules or the application's groups has it.
+
+A job that version 0.3 queued in a locale of its own still runs in it.
+
 ## 0.3.0
 
 For Laravel Rust 0.4, which came out on 16 December 2026 and which 0.2 can't be built with. Version 0.2 stays the one for applications on Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-app-modules@0.2`.

@@ -1,6 +1,6 @@
 [package]
 name = "laravel-elasticsearch"
-version = "0.3.0"
+version = "0.4.0"
 description = "Elasticsearch for Laravel Rust: named connections from your .env, indices, documents, searches and bulk writes with one facade, console commands for indices and aliases, and your application's log shipped in Elastic's common schema"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "elasticsearch", "search", "logging"]
@@ -14,7 +14,7 @@ include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
 # Laravel Rust 0.3, while the workspace's other crates are on their way there.
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 base64 = "0.22"
 gethostname = "1"
 percent-encoding = "2"

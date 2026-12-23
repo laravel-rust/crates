@@ -56,8 +56,8 @@ It is the Laravel Rust counterpart of [revolution/laravel-google-sheets](https:/
 
 ## Requirements
 
-- Laravel Rust 0.4
-- For Laravel Rust 0.3, use version 0.2 of this crate (`cargo add laravel-google-sheets-api@0.2`); for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.5
+- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-google-sheets-api@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - A Google Cloud project with the **Google Sheets API** enabled, and the **Google Drive API** too to list spreadsheets or find them by title
 

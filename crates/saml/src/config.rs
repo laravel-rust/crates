@@ -181,11 +181,12 @@ pub struct RoutesConfig {
     pub prefix: String,
     /// More middleware for the routes, set in `with_config`.
     pub middleware: MiddlewareGroup,
-    /// How many requests a minute each client (an IP address, or a logged-in user) may make
-    /// to each kind of route, counted apart: `metadata`; `login` and `logout`; the two `acs`
-    /// routes; the two `sls` routes. `SAML2_ROUTES_THROTTLE`, 600 by default. A login counts
-    /// once against `login` and twice against `acs`, so everyone behind one address shares 300
-    /// logins a minute. `0` turns the limits off, for when your own middleware limits the routes.
+    /// How many requests a minute each client (an IPv4 address, an IPv6 `/64` network, or a
+    /// logged-in user) may make to each kind of route, counted apart: `metadata`; `login` and
+    /// `logout`; the two `acs` routes; the two `sls` routes. `SAML2_ROUTES_THROTTLE`, 600 by
+    /// default. A login counts once against `login` and twice against `acs`, so everyone behind
+    /// one address shares 300 logins a minute. `0` turns the limits off, for when your own
+    /// middleware limits the routes.
     pub throttle: u32,
 }
 

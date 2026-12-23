@@ -70,14 +70,14 @@ This is a community port of [Livewire](https://livewire.laravel.com) 3, the PHP 
 
 ## Requirements
 
-- Laravel Rust 0.4, with its `minijinja` feature, which is on by default
-- For Laravel Rust 0.3, use version 0.4 of this crate (`cargo add laravel-livewire@0.4`); for Laravel Rust 0.2, version 0.3
+- Laravel Rust 0.5, with its `minijinja` feature, which is on by default
+- For Laravel Rust 0.4, use version 0.5 of this crate (`cargo add laravel-livewire@0.5`); for Laravel Rust 0.3, version 0.4; for Laravel Rust 0.2, version 0.3
 - Rust 1.99 or later
 - An `APP_KEY`, since components' state is signed with it. `laravel key:generate` makes one
 - For components that hold [models](#models): one of Laravel Rust's database features, `database-postgres`, `database-mysql` or `database-sqlite`, as your application already has if it uses a database
 - Some examples also use `serde`, with its `derive` feature, and `serde_json`. A new Laravel Rust application depends on both
 
-[Persistent middleware](#persistent-middleware) uses two parts of Laravel Rust that the framework keeps for its own crates: the application's route table, and running a middleware group around a handler. They are tested with Laravel Rust 0.4.0, so a later 0.4 release of the framework may need a new release of this crate before the two work together.
+[Persistent middleware](#persistent-middleware) uses two parts of Laravel Rust that the framework keeps for its own crates: the application's route table, and running a middleware group around a handler. They are tested with Laravel Rust 0.5.0, so a later 0.5 release of the framework may need a new release of this crate before the two work together.
 
 ## Installation
 

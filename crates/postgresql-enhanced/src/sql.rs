@@ -2,6 +2,29 @@
 
 use crate::Error;
 
+/// `query`'s SQL and values, as the query builder writes them, for a statement of this crate.
+///
+/// Since Laravel Rust 0.5, `similar_to`, `cosine_distance` and `db::vector` take a text in place
+/// of an embedding. The query builder embeds it when it runs the query itself, and until then
+/// keeps it apart from the values, where only the `Debug` output of the SQL shows it. A statement
+/// of this crate is run as a raw query, which embeds nothing, so PostgreSQL would be given an
+/// empty vector. Such a query is refused instead.
+pub(crate) fn compile<M>(
+    what: &str,
+    query: &laravel::db::Builder<M>,
+) -> laravel::Result<laravel::db::Sql> {
+    let compiled = query.to_sql()?;
+    if format!("{compiled:?}").contains("pending_vectors: [PendingVector {") {
+        return Err(Error::invalid(format!(
+            "A text that Laravel would embed, passed to `similar_to`, `cosine_distance` or `db::vector`, can't be \
+             used with `{what}`. Pass its embedding instead."
+        ))
+        .into());
+    }
+
+    Ok(compiled)
+}
+
 /// One quoted identifier, with any `"` inside doubled.
 pub(crate) fn quote(name: &str) -> String {
     let mut quoted = String::with_capacity(name.len() + 2);
