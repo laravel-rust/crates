@@ -1,6 +1,6 @@
 [package]
 name = "laravel-dynamodb"
-version = "0.3.0"
+version = "0.4.0"
 description = "DynamoDB models for Laravel Rust: serde structs as items, a query builder that chooses Query or Scan, paging, batches, conditional writes, counters and an in-memory fake"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "dynamodb", "aws", "database"]

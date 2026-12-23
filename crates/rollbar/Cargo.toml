@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rollbar"
-version = "0.3.0"
+version = "0.4.0"
 description = "Rollbar error reporting for Laravel Rust: errors, panics, failed jobs and logged errors, with the person, the request, telemetry and deploy notifications"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "rollbar", "error-reporting", "monitoring"]
