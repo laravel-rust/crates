@@ -72,6 +72,12 @@ The browser tests of Dusk and Livewire drive Chrome, which the build's machine h
 
 Before a push, as the build does: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo doc --no-deps` with `RUSTDOCFLAGS="-D warnings"`. The packages that need a database driver to compile are documented with their `docsrs` feature, as on docs.rs.
 
+## When a new Rust comes out
+
+The build on GitHub lints with the newest stable Rust and fails on a warning. So a new Rust can fail the next push with no change here, because its Clippy finds what the one before let pass: Rust 1.101 refused five borrows in `laravel-saml` that 1.100 accepted.
+
+The log of the newest CI run on `main` names the Rust it used. When `rustup check` shows a newer one, run `rustup update stable` and then everything under [Tests](#tests) that a push needs: the format check, the lints, the tests and the documentation. Push what the new lints ask for, so that the build has run on the new Rust before a release depends on it. A change that only satisfies a lint leaves a package as it was for an application, and needs no release.
+
 ## Releasing
 
 A push to `main` that changes anything under `crates/` runs the Release workflow, which can also be started by hand. It publishes every package whose version isn't on crates.io yet, after running that package's tests, with the repository's `CARGO_REGISTRY_TOKEN` secret. Nothing is published from a developer's machine.

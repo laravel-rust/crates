@@ -74,7 +74,7 @@ impl Idp {
         let mut config = config.clone();
 
         if let Some(path) = config.idp.metadata.clone() {
-            let text = read_value(&path, base_path).map_err(&fail)?;
+            let text = read_value(&path, base_path).map_err(fail)?;
             let from_metadata = IdentityProviderConfig::parse_metadata(
                 &text,
                 config.idp.metadata_entity_id.as_deref(),
@@ -139,7 +139,7 @@ impl Idp {
 
         let mut signing = Vec::new();
         for text in &config.idp.x509_certs {
-            let text = read_value(text, base_path).map_err(&fail)?;
+            let text = read_value(text, base_path).map_err(fail)?;
             signing.extend(
                 Certificate::parse_all(&text)
                     .map_err(|message| fail(format!("the IdP certificate: {message}")))?,
@@ -191,7 +191,7 @@ impl Idp {
 
         let mut encryption = None;
         for text in &config.idp.x509_certs_encryption {
-            let text = read_value(text, base_path).map_err(&fail)?;
+            let text = read_value(text, base_path).map_err(fail)?;
             let certificates = Certificate::parse_all(&text)
                 .map_err(|message| fail(format!("the IdP encryption certificate: {message}")))?;
             encryption = encryption.or_else(|| certificates.into_iter().next());
@@ -203,7 +203,7 @@ impl Idp {
                 match value.as_deref().filter(|value| !value.trim().is_empty()) {
                     None => Ok(None),
                     Some(text) => {
-                        let text = read_value(text, base_path).map_err(&fail)?;
+                        let text = read_value(text, base_path).map_err(fail)?;
                         let mut certificates = Certificate::parse_all(&text)
                             .map_err(|message| fail(format!("{what}: {message}")))?;
                         Ok(Some(certificates.remove(0)))
@@ -220,7 +220,7 @@ impl Idp {
         {
             None => None,
             Some(text) => {
-                let text = read_value(text, base_path).map_err(&fail)?;
+                let text = read_value(text, base_path).map_err(fail)?;
                 Some(
                     PrivateKey::parse(&text)
                         .map_err(|message| fail(format!("the SP private key: {message}")))?,
