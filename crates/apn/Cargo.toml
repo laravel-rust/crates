@@ -13,14 +13,8 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.6", default-features = false }
+laravel-rust = { version = "0.7", default-features = false }
 base64 = "0.23"
-# APNs speaks only HTTP/2, and Laravel's HTTP client is built on reqwest without it. Cargo
-# builds one copy of reqwest with every feature anyone asked for, so asking for `http2` here
-# turns it on in the copy Laravel uses. The code reaches reqwest through Laravel's re-export
-# and calls a method that only exists with the feature, so if the two ever stopped being the
-# same copy, this crate would fail to compile rather than fail to connect.
-reqwest = { version = "0.13", default-features = false, features = ["http2"] }
 ring = "0.17"
 serde = { workspace = true }
 serde_json = { workspace = true }

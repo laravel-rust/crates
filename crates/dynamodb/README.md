@@ -57,8 +57,8 @@ It is the Laravel Rust counterpart of [baopham/laravel-dynamodb](https://github.
 
 ## Requirements
 
-- Laravel Rust 0.6
-- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-dynamodb@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.7
+- For Laravel Rust 0.6, use version 0.5 of this crate (`cargo add laravel-dynamodb@0.5`); for Laravel Rust 0.5, version 0.4; for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - A DynamoDB to talk to: DynamoDB in an AWS account, or a local one such as [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.html) or [dynalite](https://github.com/architect/dynalite) for development
 

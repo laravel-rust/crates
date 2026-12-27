@@ -303,6 +303,8 @@ impl Gateway {
         config.validate(base_path)?;
 
         let (signer, bundle_id) = config.credentials(base_path)?;
+        // Laravel's HTTP client has HTTP/2 since Laravel Rust 0.7. The method only exists with
+        // it, so without it this crate would fail to compile rather than fail to connect.
         let http = Client::new()
             .timeout(config.timeout)
             .configure_transport(|transport| transport.http2_prior_knowledge());

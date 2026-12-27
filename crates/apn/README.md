@@ -52,8 +52,8 @@ It is the Laravel Rust counterpart of [laravel-notification-channels/apn](https:
 
 ## Requirements
 
-- Laravel Rust 0.6
-- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-apn@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.7
+- For Laravel Rust 0.6, use version 0.5 of this crate (`cargo add laravel-apn@0.5`); for Laravel Rust 0.5, version 0.4; for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - An Apple Developer account, and an APNs key (a `.p8` file) made in it
 
@@ -84,7 +84,7 @@ pub fn configure() -> ApplicationBuilder {
 
 The provider reads your key and IDs from the environment and checks them when the application starts. It connects to APNs when the first notification is sent, and reuses that connection for the ones after it.
 
-APNs only speaks HTTP/2. Laravel Rust's HTTP client is built without it, so this crate turns HTTP/2 support on in the library underneath. Once it is installed, your application's other outgoing requests can use HTTP/2 too, with servers that offer it.
+APNs only speaks HTTP/2, which Laravel Rust's HTTP client speaks since Laravel Rust 0.7. Before that, this crate turned it on in the library underneath.
 
 ## Configuration
 

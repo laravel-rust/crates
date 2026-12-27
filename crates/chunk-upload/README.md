@@ -62,8 +62,8 @@ It is the Laravel Rust counterpart of [pion/laravel-chunk-upload](https://github
 
 ## Requirements
 
-- Laravel Rust 0.6
-- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-chunk-upload@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.7
+- For Laravel Rust 0.6, use version 0.5 of this crate (`cargo add laravel-chunk-upload@0.5`); for Laravel Rust 0.5, version 0.4; for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - A local [disk](https://laravel.com/rust/docs/filesystem) to keep the chunks on. Every new application has one, called `local`. The finished file can go to any disk, S3 included.
 

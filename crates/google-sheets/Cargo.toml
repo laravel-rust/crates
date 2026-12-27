@@ -13,7 +13,7 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.6", default-features = false }
+laravel-rust = { version = "0.7", default-features = false }
 base64 = "0.22"
 percent-encoding = "2"
 ring = "0.17"
