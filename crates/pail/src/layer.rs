@@ -10,9 +10,9 @@ use serde_json::{Map, Value};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record as Values};
 use tracing::{Event, Subscriber};
-use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::{EnvFilter, Layer};
 
 use crate::record::{Record, SpanRecord};
 use crate::watch::Watchers;
@@ -42,12 +42,16 @@ impl Drop for Tailing {
 #[derive(Debug)]
 pub(crate) struct PailLayer {
     watchers: Watchers,
+    /// The level the application logs at, which the layer's own filter asks for too.
+    levels: EnvFilter,
 }
 
 impl PailLayer {
-    pub(crate) fn new(directory: PathBuf) -> Self {
+    /// A layer that passes on the messages `levels` lets through.
+    pub(crate) fn new(directory: PathBuf, levels: EnvFilter) -> Self {
         Self {
             watchers: Watchers::new(directory),
+            levels,
         }
     }
 }
@@ -84,6 +88,14 @@ where
 
     fn on_event(&self, event: &Event<'_>, context: Context<'_, S>) {
         if TAILING.load(Ordering::Relaxed) > 0 || self.watchers.files().is_empty() {
+            return;
+        }
+
+        // The filter this layer is added with has refused a message below the application's
+        // level, but `tracing` forgets that when a layer before this one opens a span while
+        // it handles the message. laravel-observe and laravel-elasticsearch do, for Laravel's
+        // `debug` line that says a command has finished. So the layer asks again.
+        if !self.levels.enabled(event.metadata(), context.clone()) {
             return;
         }
 
@@ -200,6 +212,10 @@ mod tests {
     use crate::watch::Watch;
     use crate::watch::tests::directory;
 
+    fn levels(level: &str) -> EnvFilter {
+        EnvFilter::new(level)
+    }
+
     /// Run some logging with the layer in place, and return what a tailing command read.
     ///
     /// One test at a time: the test that starts tailing in this process would otherwise
@@ -212,7 +228,8 @@ mod tests {
 
         let directory = directory(name);
         let mut watch = Watch::create(&directory).unwrap();
-        let subscriber = tracing_subscriber::registry().with(PailLayer::new(directory));
+        let subscriber =
+            tracing_subscriber::registry().with(PailLayer::new(directory, levels("trace")));
 
         tracing::subscriber::with_default(subscriber, logging);
 
@@ -346,10 +363,41 @@ mod tests {
         );
     }
 
+    /// A layer that opens a span while it handles a message makes `tracing` hand the message
+    /// to the layers after it whatever their filters said. Here the layer has no filter at
+    /// all, which is what that comes to.
+    #[test]
+    fn a_message_below_the_applications_level_is_dropped_by_the_layer_itself() {
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        let directory = directory("below");
+        let mut watch = Watch::create(&directory).unwrap();
+        let subscriber = tracing_subscriber::registry()
+            .with(PailLayer::new(directory, levels("info,app::billing=debug")));
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "laravel::console", exit_code = 0, "Command finished");
+            tracing::info!(target: "app::users", "User registered");
+            tracing::debug!(target: "app::billing", "Invoice drafted");
+        });
+
+        let messages: Vec<String> = watch
+            .read()
+            .unwrap()
+            .iter()
+            .map(|line| serde_json::from_str::<Record>(line).unwrap().message)
+            .collect();
+        assert_eq!(messages, ["User registered", "Invoice drafted"]);
+    }
+
     #[test]
     fn nothing_is_written_while_nobody_is_tailing() {
         let directory = directory("nobody");
-        let subscriber = tracing_subscriber::registry().with(PailLayer::new(directory.clone()));
+        let subscriber =
+            tracing_subscriber::registry().with(PailLayer::new(directory.clone(), levels("trace")));
 
         tracing::subscriber::with_default(subscriber, || tracing::info!("Into the void"));
 

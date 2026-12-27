@@ -49,8 +49,8 @@ It is the Laravel Rust counterpart of [nwidart/laravel-modules](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.5, with a [database](https://laravel.com/rust/docs/database) driver
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-app-modules@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6, with a [database](https://laravel.com/rust/docs/database) driver
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-app-modules@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 
 Modules may have migrations and seeders, so the crate uses Laravel's database layer. Your application chooses the driver, as every new application does, by enabling `database-postgres`, `database-mysql` or `database-sqlite` on `laravel-rust`.

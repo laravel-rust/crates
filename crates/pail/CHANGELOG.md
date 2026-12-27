@@ -2,6 +2,17 @@
 
 All notable changes to `laravel-pail` are documented here.
 
+## 0.5.0
+
+For Laravel Rust 0.6, which came out on 26 December 2026 and which 0.4 can't be built with. Version 0.4 stays the one for applications on Laravel Rust 0.5, 0.3 for Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-pail@0.4`.
+
+### Fixed
+
+- A `debug` line reached Pail at `LOG_LEVEL=info` when `laravel-observe` or `laravel-elasticsearch` was registered before it: Laravel's line that says a command has finished. Both open a span while they handle that line, and `tracing` then hands the line to the layers after them whatever their filters said. Pail checks a message's level itself now.
+- At `-vv`, a job's span no longer shows its five `messaging.` fields, which repeat its `connection`, `queue` and `id`, and a command's span no longer shows `process.exit.code`, which repeats the `exit_code` of the line that says the command has finished.
+
+Nothing else changes in how the package is used.
+
 ## 0.4.0
 
 For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-pail@0.3`.

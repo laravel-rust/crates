@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-observe` are documented here.
 
+## 0.8.0
+
+For Laravel Rust 0.6, which came out on 26 December 2026 and which version 0.7 of this crate can't be built with. Version 0.7 stays the one for applications on Laravel Rust 0.5, 0.6 for Laravel Rust 0.4, 0.5 for Laravel Rust 0.3, and 0.4 for Laravel Rust 0.2: `cargo add laravel-observe@0.7`.
+
+Nothing changes in how the package is used, and no table changes: upgrade the crate together with Laravel Rust and restart.
+
 ## 0.7.0
 
 For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.6 can't be built with. Version 0.6 stays the one for applications on Laravel Rust 0.4, 0.5 for Laravel Rust 0.3, and 0.4 for Laravel Rust 0.2: `cargo add laravel-observe@0.6`.

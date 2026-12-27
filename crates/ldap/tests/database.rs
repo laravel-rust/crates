@@ -3,13 +3,16 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use laravel::auth::{Auth, Authenticatable, RememberToken};
+use laravel::auth::{Auth, Authenticatable, RememberToken, TwoFactor, TwoFactorCredentials};
+use laravel::crypt::Encrypted;
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::{Password, PasswordHash};
-use laravel::model::{self, create, model};
+use laravel::model::{self, create, model, update};
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::validation::ValidRequest;
 use laravel_ldap::{LdapAuthenticatable, LdapServiceProvider, Model, openldap};
 
 laravel::db::migrations!(fn migrations = "tests/app/database/migrations");
@@ -26,6 +29,8 @@ struct User {
     password: Option<PasswordHash>,
     #[serde(skip)]
     remember_token: Option<RememberToken>,
+    #[serde(skip)]
+    two_factor: Option<Encrypted<TwoFactorCredentials>>,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
@@ -43,25 +48,21 @@ impl LdapAuthenticatable for User {
         let name = ldap.display_name();
         let email = ldap.email().unwrap_or_default().to_owned();
 
-        let user = match password {
-            // Keep a hash of the password, for signing in while the directory is down.
-            Some(password) => {
-                User::update_or_create(
-                    User::guid.eq(guid),
-                    create!(User {
-                        name,
-                        email,
-                        password,
-                        ..
-                    }),
-                )
-                .await?
+        let mut user =
+            User::update_or_create(User::guid.eq(guid), create!(User { name, email, .. })).await?;
+
+        // Keep a hash of the password, for signing in while the directory is down. Laravel signs
+        // a user out of their other devices when their hash changes, so the hash stays while it
+        // fits the password.
+        if let Some(password) = password {
+            let fits = match &user.password {
+                Some(hash) => laravel::hash::check(password, hash).await,
+                None => false,
+            };
+            if !fits {
+                update!(user { password }).await?;
             }
-            None => {
-                User::update_or_create(User::guid.eq(guid), create!(User { name, email, .. }))
-                    .await?
-            }
-        };
+        }
 
         Ok(Some(user))
     }
@@ -86,6 +87,49 @@ async fn login(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<String> 
 
 async fn strict_login(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<String> {
     let user = laravel_ldap::attempt(&auth, &form.email, &form.password).await?;
+
+    Ok(format!("Welcome, {}", user.name))
+}
+
+/// The README's handler that counts attempts, as Laravel's own `attempt` does by itself.
+async fn limited_login(auth: Auth<User>, form: ValidRequest<Login>) -> laravel::Result<String> {
+    let key = format!(
+        "ldap-login:{}|{}",
+        form.email.trim().to_lowercase(),
+        form.request().ip_network()
+    );
+    rate_limit::attempt(&key, Limit::per_minute(5)).await??;
+
+    let user = laravel_ldap::attempt(&auth, &form.email, &form.password).await?;
+    rate_limit::clear(&key).await?;
+
+    Ok(format!("Welcome, {}", user.name))
+}
+
+async fn whoami(auth: Auth<User>) -> laravel::Result<String> {
+    Ok(match auth.user().await? {
+        Some(user) => user.name,
+        None => "nobody".to_owned(),
+    })
+}
+
+#[laravel::auth::page(two_factor_challenge)]
+async fn show_challenge(two_factor: TwoFactor<User>) -> laravel::Result<String> {
+    Ok(match two_factor.challenged_user().await? {
+        Some(user) => format!("A code for {}, please", user.name),
+        None => "Nobody is signing in".to_owned(),
+    })
+}
+
+#[laravel::input]
+#[validate(anyone)]
+struct Challenge {
+    #[validate(required)]
+    code: Password,
+}
+
+async fn challenge(two_factor: TwoFactor<User>, form: Valid<Challenge>) -> laravel::Result<String> {
+    let user = two_factor.challenge(&form.code).await?;
 
     Ok(format!("Welcome, {}", user.name))
 }
@@ -118,11 +162,17 @@ fn configure() -> ApplicationBuilder {
         })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
+            // For the challenge page, which is marked in this crate and not in one named `app`.
+            auth.discover(env!("CARGO_CRATE_NAME"));
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.post("/login", login);
                 route.post("/strict-login", strict_login);
+                route.post("/limited-login", limited_login);
+                route.get("/whoami", whoami);
+                route.get("/two-factor-challenge", show_challenge);
+                route.post("/two-factor-challenge", challenge);
             });
         })
         .refresh_database()
@@ -186,6 +236,141 @@ async fn a_directory_user_is_kept_in_the_database_when_they_sign_in(
         .await
         .assert_invalid(&["email"])
         .assert_guest();
+
+    Ok(())
+}
+
+/// Laravel Rust 0.6 brought two-factor authentication, which its own `attempt` asks for.
+#[laravel::test(app = create)]
+async fn a_user_with_a_second_factor_is_asked_for_the_code(
+    app: Application,
+) -> laravel::Result<()> {
+    let _directory = laravel_ldap::fake();
+    let mut ldap = directory_user("jdoe", "John Doe").await?;
+    ldap.refresh().await?;
+    let credentials = TwoFactorCredentials::generate()?;
+    let user = create!(User {
+        name: "John Doe",
+        email: "jdoe@example.com",
+        guid: ldap.guid(),
+        two_factor: &credentials,
+    })
+    .await?;
+    assert!(user.has_two_factor());
+
+    // The directory accepts the password, and nobody is signed in yet.
+    let response = app
+        .post("/strict-login")
+        .form([("email", "jdoe@example.com"), ("password", "jdoe-password")])
+        .await;
+    response
+        .assert_redirect_to("/two-factor-challenge")
+        .assert_guest();
+    app.get("/two-factor-challenge")
+        .with_cookies_from(&response)
+        .await
+        .assert_see("A code for John Doe, please");
+
+    // Signing in kept the second factor, and the code finishes it.
+    let kept = User::find_or_fail(user.id).await?;
+    assert!(kept.has_two_factor(), "from_ldap leaves the second factor");
+    app.post("/two-factor-challenge")
+        .with_cookies_from(&response)
+        .form([("code", credentials.current_code())])
+        .await
+        .assert_see("Welcome, John Doe")
+        .assert_authenticated_as(&user);
+
+    // A JSON client is told so, as by Laravel's own `attempt`.
+    app.post("/strict-login")
+        .json(serde_json::json!({"email": "jdoe@example.com", "password": "jdoe-password"}))
+        .await
+        .assert_json(serde_json::json!({"two_factor": true}))
+        .assert_guest();
+
+    // A wrong password never reaches the challenge.
+    app.post("/strict-login")
+        .form([("email", "jdoe@example.com"), ("password", "wrong")])
+        .await
+        .assert_invalid(&["email"])
+        .assert_guest();
+
+    // A user without a second factor signs in at once, as before.
+    directory_user("asmith", "Anna Smith").await?;
+    app.post("/strict-login")
+        .form([
+            ("email", "asmith@example.com"),
+            ("password", "asmith-password"),
+        ])
+        .await
+        .assert_ok()
+        .assert_see("Welcome, Anna Smith");
+
+    Ok(())
+}
+
+/// Laravel signs a session out when its user's password hash changes.
+#[laravel::test(app = create)]
+async fn signing_in_again_leaves_the_other_devices_signed_in(
+    app: Application,
+) -> laravel::Result<()> {
+    let _directory = laravel_ldap::fake();
+    directory_user("jdoe", "John Doe").await?;
+
+    let laptop = app
+        .post("/strict-login")
+        .form([("email", "jdoe@example.com"), ("password", "jdoe-password")])
+        .await;
+    laptop.assert_ok();
+    let phone = app
+        .post("/strict-login")
+        .form([("email", "jdoe@example.com"), ("password", "jdoe-password")])
+        .await;
+    phone.assert_ok();
+
+    app.get("/whoami")
+        .with_cookies_from(&phone)
+        .await
+        .assert_see("John Doe");
+    app.get("/whoami")
+        .with_cookies_from(&laptop)
+        .await
+        .assert_see("John Doe");
+
+    Ok(())
+}
+
+/// The README's way to count attempts, which `laravel_ldap::attempt` doesn't do by itself.
+#[laravel::test(app = create)]
+async fn the_readmes_handler_limits_each_login(app: Application) -> laravel::Result<()> {
+    let _directory = laravel_ldap::fake();
+    directory_user("jdoe", "John Doe").await?;
+    directory_user("asmith", "Anna Smith").await?;
+
+    for _ in 0..5 {
+        app.post("/limited-login")
+            .form([("email", "jdoe@example.com"), ("password", "wrong")])
+            .await
+            .assert_invalid(&["email"]);
+    }
+    // The sixth attempt of the minute is turned away before the directory is asked, even with
+    // the right password, and in whatever case the login is written.
+    app.post("/limited-login")
+        .form([("email", "JDoe@example.com"), ("password", "jdoe-password")])
+        .await
+        .assert_status(429);
+
+    // Another login has attempts of its own, and the right password clears its count.
+    for _ in 0..7 {
+        app.post("/limited-login")
+            .form([
+                ("email", "asmith@example.com"),
+                ("password", "asmith-password"),
+            ])
+            .await
+            .assert_ok()
+            .assert_see("Welcome, Anna Smith");
+    }
 
     Ok(())
 }

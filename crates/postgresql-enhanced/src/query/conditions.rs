@@ -238,16 +238,18 @@ pub fn nulls_last(column: impl IntoColumn, direction: Direction) -> Order {
     nulls(column, direction, "last")
 }
 
-/// A value cast to a PostgreSQL type, such as `inet` or `int4range`, for writing a column of that
-/// type or comparing with one.
+/// A value cast to a PostgreSQL type, such as `inet` or `int4range`: `($1)::inet`.
 ///
-/// Laravel Rust binds text as `text`, and PostgreSQL turns `text` into those types only when told
-/// to, so writing `"10.0.0.1"` to an `inet` column without a cast fails.
+/// Laravel Rust leaves the type of a string to PostgreSQL, which reads it as the type of the
+/// column it is written to or compared with, so `values! { ip: "10.0.0.1" }` writes an `inet`
+/// column as it is. A cast is for where PostgreSQL has no column to take the type from, such as
+/// a value in a select list, and does no harm elsewhere.
 ///
 /// ```
 /// use laravel::db::{self, col, values};
 /// use laravel_postgresql_enhanced::cast;
 ///
+/// let query = db::table("logins").select(("id", cast("10.0.0.0/8", "cidr").alias("network")));
 /// let insert = values! { ip: cast("10.0.0.1", "inet"), during: cast("[2026-01-01,2026-02-01)", "daterange") };
 /// let query = db::table("logins").filter(col("ip").eq(cast("10.0.0.1", "inet")));
 /// ```

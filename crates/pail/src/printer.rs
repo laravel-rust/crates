@@ -22,8 +22,10 @@ pub(crate) enum Detail {
 const INDENT: &str = "        ";
 
 /// The starts of span fields that say again, for OpenTelemetry or for Sentry, what another
-/// field says. Laravel Rust 0.4 adds the `sentry.` ones to its spans.
-const REPEATED: [&str; 8] = [
+/// field says. Laravel Rust 0.4 adds the `sentry.` ones to its spans. The `messaging.` ones are
+/// on a job's span, beside its `connection`, `queue` and `id`, and `process.exit.code` is on a
+/// command's, beside the `exit_code` of the line that says the command has finished.
+const REPEATED: [&str; 10] = [
     "otel.",
     "sentry.",
     "http.",
@@ -32,6 +34,8 @@ const REPEATED: [&str; 8] = [
     "server.",
     "client.",
     "user_agent.",
+    "messaging.",
+    "process.",
 ];
 
 /// The lines to print for a message, as console markup.
@@ -274,6 +278,52 @@ mod tests {
             lines.last().unwrap(),
             "        <fg=gray>in request</> <fg=gray>id=</>4bf92f  <fg=gray>method=</>GET  <fg=gray>path=</>/orders  <fg=gray>route=</>/orders  <fg=gray>tenant=</>acme"
         );
+    }
+
+    #[test]
+    fn a_jobs_span_and_a_commands_dont_say_things_twice() {
+        let record = Record {
+            level: "INFO".to_owned(),
+            message: "Invoice sent".to_owned(),
+            spans: vec![
+                SpanRecord {
+                    name: "command".to_owned(),
+                    fields: map(json!({ "command": "queue:work", "process.exit.code": 0 })),
+                },
+                SpanRecord {
+                    name: "job".to_owned(),
+                    fields: map(json!({
+                        "id": "01KQ",
+                        "job": "app::jobs::SendInvoice",
+                        "connection": "database",
+                        "queue": "default",
+                        "attempt": 1,
+                        "messaging.system": "database",
+                        "messaging.operation.name": "process",
+                        "messaging.operation.type": "process",
+                        "messaging.destination.name": "default",
+                        "messaging.message.id": "01KQ",
+                    })),
+                },
+            ],
+            ..Record::default()
+        };
+
+        let lines = render(&record, Detail::VeryVerbose, &utc());
+        let spans: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("<fg=gray>in "))
+            .collect();
+
+        assert_eq!(spans.len(), 2);
+        assert_eq!(
+            spans[0],
+            "        <fg=gray>in command</> <fg=gray>command=</>queue:work"
+        );
+        assert!(!spans[1].contains("messaging."), "{}", spans[1]);
+        for field in ["id=", "job=", "connection=", "queue=", "attempt="] {
+            assert!(spans[1].contains(field), "{field} in {}", spans[1]);
+        }
     }
 
     #[test]

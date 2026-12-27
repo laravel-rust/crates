@@ -60,8 +60,8 @@ It is the Laravel Rust counterpart of [directorytree/ldaprecord-laravel](https:/
 
 ## Requirements
 
-- Laravel Rust 0.5
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-ldap@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-ldap@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - An LDAP directory, such as OpenLDAP, Active Directory, 389 Directory Server or FreeIPA, and an account the application can bind as, unless your directory lets anonymous users read it
 - To [keep signed-in users in your database](#keeping-users-in-your-database), one of Laravel Rust's database features, such as `database-postgres`, which new applications have, or `database-sqlite`
@@ -627,7 +627,43 @@ pub async fn dashboard(user: Authenticated<User>) -> String {
 }
 ```
 
-When the user is unknown, the password is wrong, or a [rule](#who-may-sign-in) says no, `attempt` fails with the validation error Laravel's `attempt` gives: *These credentials do not match our records.* on the `LDAP_LOGIN_FIELD` field. A browser goes back to the form with it, and a JSON client gets a `422`. Like Laravel's, the message is [translated](https://laravel.com/rust/docs/localization) when your `lang` files have its English text as a key. Throttle your login route as [Laravel's guide](https://laravel.com/rust/docs/authentication) shows.
+When the user is unknown, the password is wrong, or a [rule](#who-may-sign-in) says no, `attempt` fails with the validation error Laravel's `attempt` gives: *These credentials do not match our records.* on the `LDAP_LOGIN_FIELD` field. A browser goes back to the form with it, and a JSON client gets a `422`. Like Laravel's, the message is [translated](https://laravel.com/rust/docs/localization) when your `lang` files have its English text as a key.
+
+Since Laravel Rust 0.6, Laravel's own `attempt` allows each login five attempts a minute. `laravel_ldap::attempt` doesn't count attempts, so count them in your handler with Laravel's [rate limiter](https://laravel.com/rust/docs/rate-limiting#limiting-your-own-code), for each login and client network as Laravel does. A `ValidRequest` holds the form and the request it came in:
+
+```rust,no_run
+use laravel::auth::Auth;
+use laravel::hash::Password;
+use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
+use laravel::validation::ValidRequest;
+use laravel_ldap::openldap::User;
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct Login {
+    #[validate(required)]
+    username: String,
+    #[validate(required)]
+    password: Password,
+}
+
+pub async fn login(auth: Auth<User>, form: ValidRequest<Login>) -> laravel::Result<Redirect> {
+    let key = format!(
+        "ldap-login:{}|{}",
+        form.username.trim().to_lowercase(),
+        form.request().ip_network()
+    );
+    rate_limit::attempt(&key, Limit::per_minute(5)).await??;
+
+    laravel_ldap::attempt(&auth, &form.username, &form.password).await?;
+    rate_limit::clear(&key).await?;
+
+    Ok(Redirect::to("/dashboard"))
+}
+```
+
+The sixth attempt of a minute gets a `429` before the directory is asked, and the right password clears the count. Counting matters more with a directory than without one: many directories lock an account after a few wrong passwords.
 
 The session keeps the user's GUID, and every request that asks for the user reads them from the directory: a user who is deleted from the directory, or no longer matches the [scopes](#who-may-sign-in), is signed out. While the directory can't be reached, those requests fail. Passwords belong to the directory, so Laravel's `update_password` fails, and *remember me* has nowhere to keep its token and does nothing. If you need either, or your application has to keep working while the directory is down, [keep your users in your database](#keeping-users-in-your-database).
 
@@ -671,8 +707,8 @@ To keep users in your own `users` table, implement [`LdapAuthenticatable`] for y
 
 ```rust,no_run
 use laravel::auth::{Authenticatable, RememberToken};
-use laravel::hash::{Password, PasswordHash};
-use laravel::model::{create, model};
+use laravel::hash::{self, Password, PasswordHash};
+use laravel::model::{create, model, update};
 use laravel::time::Timestamp;
 use laravel_ldap::{LdapAuthenticatable, Model, openldap};
 
@@ -701,13 +737,19 @@ impl LdapAuthenticatable for User {
         let name = ldap.display_name();
         let email = ldap.email().unwrap_or_default().to_owned();
 
-        let user = match password {
-            // Keep a hash of the password, for signing in while the directory is down.
-            Some(password) => {
-                User::update_or_create(User::guid.eq(guid), create!(User { name, email, password, .. })).await?
+        let mut user = User::update_or_create(User::guid.eq(guid), create!(User { name, email, .. })).await?;
+
+        // Keep a hash of the password, for signing in while the directory is down. The hash
+        // stays while it fits the password: a new one would sign the user's other devices out.
+        if let Some(password) = password {
+            let fits = match &user.password {
+                Some(kept) => hash::check(password, kept).await,
+                None => false,
+            };
+            if !fits {
+                update!(user { password }).await?;
             }
-            None => User::update_or_create(User::guid.eq(guid), create!(User { name, email, .. })).await?,
-        };
+        }
 
         Ok(Some(user))
     }
@@ -762,6 +804,10 @@ pub async fn login(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redi
     Ok(Redirect::to("/dashboard"))
 }
 ```
+
+Laravel signs a user out of their other sessions when their password hash changes, which is why `from_ldap` above makes a new hash only when the kept one no longer fits the password.
+
+A user in your database can turn on Laravel's [two-factor authentication](https://laravel.com/rust/docs/two-factor-authentication), which needs a `two_factor` field on your user model and a challenge page. `laravel_ldap::attempt` then does what Laravel's own `attempt` does: once the directory has accepted the password, it fails with `TwoFactorRequired`, which `?` turns into the redirect to your challenge page, and the user is signed in when they enter their code there. Your login handler stays as it is. Users who are directory entries have nowhere to keep a second factor.
 
 To bring every directory user in ahead of time, as the PHP package's `ldap:import` does, call `import` from a command of yours. It goes through the users the sign-in scopes find, a page at a time, and calls `from_ldap` without a password:
 

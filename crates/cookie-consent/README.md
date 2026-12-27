@@ -51,8 +51,8 @@ The package shows a banner and remembers the answer. Which cookies need consent,
 
 ## Requirements
 
-- Laravel Rust 0.5, with [views](https://laravel.com/rust/docs/views)
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-cookie-consent@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6, with [views](https://laravel.com/rust/docs/views)
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-cookie-consent@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 
 ## Installation
@@ -78,7 +78,7 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
-And include the banner at the end of the `<body>` of your layout, such as `resources/views/layout.html`:
+And include the banner at the end of the `<body>` of your layout, such as `resources/views/layout.html`, or `resources/views/app.html` in an Inertia application, after `{{ inertia }}`:
 
 ```html
 <body>

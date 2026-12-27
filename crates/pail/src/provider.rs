@@ -33,12 +33,14 @@ impl ServiceProvider for PailServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.discover(env!("CARGO_CRATE_NAME"));
 
-        let (enabled, directory, levels) = {
+        let (enabled, directory, levels, asked_again) = {
             let config = app.config();
 
             (
                 config.section::<PailConfig>().enabled,
                 config.app.storage_path("pail"),
+                tracing_subscriber::EnvFilter::new(config.logging.level.as_str()),
+                // The layer asks the same of every message itself: see `PailLayer::on_event`.
                 tracing_subscriber::EnvFilter::new(config.logging.level.as_str()),
             )
         };
@@ -51,7 +53,7 @@ impl ServiceProvider for PailServiceProvider {
             }));
 
             app.logging()
-                .layer(PailLayer::new(directory).with_filter(wanted));
+                .layer(PailLayer::new(directory, asked_again).with_filter(wanted));
         }
     }
 }

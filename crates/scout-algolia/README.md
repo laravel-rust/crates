@@ -66,8 +66,8 @@ This is a community package. It isn't affiliated with, or endorsed by, Algolia o
 
 ## Requirements
 
-- Laravel Rust 0.5, with its `search` feature and a database driver
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-scout-algolia@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6, with its `search` feature and a database driver
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-scout-algolia@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - An Algolia application, for its application ID and API keys
 
@@ -85,11 +85,10 @@ The examples below write settings and search options with `serde_json`'s `json!`
 cargo add serde_json
 ```
 
-Laravel's search is a feature of `laravel-rust`, so enable it beside your database driver in `Cargo.toml`:
+Laravel's search is a feature of `laravel-rust`. Add it to the features your application already has, such as your database driver's, which `cargo add` keeps:
 
-```toml
-[dependencies]
-laravel-rust = { version = "0.5", features = ["database-postgres", "search"] }
+```shell
+cargo add laravel-rust --features search
 ```
 
 Then register the service provider in `src/app.rs`:
@@ -145,7 +144,7 @@ An application without credentials still starts, so your tests and local work ne
 | `ALGOLIA_APP_ID` | *none* | The application ID |
 | `ALGOLIA_SECRET` | *none* | The admin API key |
 | `ALGOLIA_SEARCH_KEY` | *none* | A search-only API key, for searches and for keys for the browser |
-| `ALGOLIA_HOSTS` | Algolia's hosts | Hosts to send every request to instead, separated by commas, such as a proxy |
+| `ALGOLIA_HOSTS` | Algolia's hosts | URLs to send every request to instead, separated by commas, such as a proxy's: `https://search.example.com` |
 | `ALGOLIA_READ_TIMEOUT` | `5` | How many seconds to wait for a search |
 | `ALGOLIA_WRITE_TIMEOUT` | `30` | How many seconds to wait for anything else |
 | `ALGOLIA_BATCH_SIZE` | `1000` | How many records go in one batch request, up to 1000 |

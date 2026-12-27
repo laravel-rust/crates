@@ -916,6 +916,114 @@ async fn casts_write_postgresql_types_and_selects_read_them_as_json_and_text() -
     .await
 }
 
+/// The README's type that reads an `ltree` column as it is, with Laravel Rust 0.6's `db::Decode`.
+#[derive(Debug, Clone, PartialEq)]
+struct LabelPath(String);
+
+impl db::Decode for LabelPath {
+    fn decode(row: &db::Row, index: usize) -> laravel::Result<Self> {
+        let column = row.raw(index)?;
+
+        match (column.type_name, column.bytes) {
+            ("ltree", [1, path @ ..]) => Ok(Self(std::str::from_utf8(path)?.to_owned())),
+            (name, _) => Err(laravel::Error::msg(format!(
+                "can't read `{name}` as a label path"
+            ))),
+        }
+    }
+}
+
+impl From<&LabelPath> for db::Value<'_> {
+    fn from(path: &LabelPath) -> Self {
+        path.0.clone().into()
+    }
+}
+
+impl From<LabelPath> for db::Value<'_> {
+    fn from(path: LabelPath) -> Self {
+        path.0.into()
+    }
+}
+
+#[derive(FromRow)]
+struct AsTheyAre {
+    path: LabelPath,
+    last_ip: std::net::IpAddr,
+}
+
+#[laravel::test]
+async fn strings_write_postgresql_types_and_rust_types_read_them_as_they_are() -> laravel::Result<()>
+{
+    let Some(app) = migrated() else { return Ok(()) };
+    app.scope(async || {
+        // PostgreSQL reads a string as the type of the column it is written to.
+        db::table("subscribers")
+            .insert(values! {
+                email: "Plain@Example.com",
+                name: "Plain",
+                tags: "{1,2,3}",
+                seats: "[1,10)",
+                settings: "theme => dark",
+                path: "top.science",
+                last_ip: "192.168.0.1",
+                slots: "{[1,3), [5,7)}",
+            })
+            .await?;
+        assert_eq!(
+            text("select tags::text || seats::text || slots::text || (settings -> 'theme') from subscribers").await?,
+            "{1,2,3}[1,10){[1,3),[5,7)}dark"
+        );
+
+        // And as the type of the column it is compared with: a citext without regard to case.
+        for (column, value) in [
+            ("last_ip", "192.168.0.1"),
+            ("path", "top.science"),
+            ("seats", "[1,10)"),
+            ("tags", "{1,2,3}"),
+            ("email", "PLAIN@EXAMPLE.COM"),
+        ] {
+            let found = db::table("subscribers")
+                .filter(col(column).eq(value))
+                .count()
+                .await?;
+            assert_eq!(found, 1, "{column}");
+        }
+
+        // An inet reads into an IpAddr, and an ltree into a type that decodes its bytes.
+        let row: AsTheyAre = db::table("subscribers")
+            .select(("path", "last_ip"))
+            .filter(col("path").eq(LabelPath("top.science".to_owned())))
+            .first()
+            .await?
+            .expect("the row was inserted");
+        assert_eq!(row.path, LabelPath("top.science".to_owned()));
+        assert_eq!(row.last_ip.to_string(), "192.168.0.1");
+        let address: std::net::IpAddr = "192.168.0.1".parse()?;
+        let found = db::table("subscribers")
+            .filter(col("last_ip").eq(address))
+            .count()
+            .await?;
+        assert_eq!(found, 1);
+
+        // A String reads neither, which is why the selects above turn them into text.
+        let unread = db::table("subscribers")
+            .value::<String>("last_ip")
+            .await
+            .unwrap_err();
+        assert!(unread.to_string().contains("inet"), "{unread}");
+
+        // A value in a select list has no column to take its type from: a cast gives it one.
+        let network = cast("192.168.0.0/24", "cidr");
+        let network: Option<String> = db::table("subscribers")
+            .select((db::raw!("{network}::text").alias("network"),))
+            .value("network")
+            .await?;
+        assert_eq!(network.as_deref(), Some("192.168.0.0/24"));
+        Ok(())
+    })
+    .await
+}
+
 #[laravel::test]
 async fn uuid7_makes_time_ordered_version_7_uuids() -> laravel::Result<()> {
     let Some(app) = migrated() else { return Ok(()) };

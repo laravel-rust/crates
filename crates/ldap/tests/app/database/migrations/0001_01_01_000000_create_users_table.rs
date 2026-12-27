@@ -9,6 +9,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("guid").nullable().unique();
             table.string("password").nullable();
             table.remember_token();
+            table.text("two_factor").nullable();
             table.timestamps();
         })
         .await

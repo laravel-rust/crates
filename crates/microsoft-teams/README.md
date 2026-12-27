@@ -43,8 +43,8 @@ It is the Laravel Rust counterpart of [laravel-notification-channels/microsoft-t
 
 ## Requirements
 
-- Laravel Rust 0.5
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-microsoft-teams@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-microsoft-teams@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - A Teams webhook made with the Workflows app
 

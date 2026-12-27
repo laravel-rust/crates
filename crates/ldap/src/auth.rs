@@ -306,6 +306,14 @@ async fn check<U: LdapAuthenticatable>(
 /// Laravel's own `attempt` gives: "These credentials do not match our records." on the login
 /// field, which sends a browser back to the form and gives a JSON client a `422`. The message
 /// is translated as Laravel's is, by a `lang` file that has the English text as its key.
+///
+/// A user who turned on Laravel's two-factor authentication isn't signed in yet when the
+/// directory accepts the password: the attempt fails with Laravel's `TwoFactorRequired`, which
+/// `?` turns into the redirect to your challenge page, as with Laravel's own `attempt`. Only a
+/// user type kept in your database can have a second factor.
+///
+/// Laravel's `attempt` also counts the attempts of each login and allows five a minute. This
+/// one doesn't count them: limit your login route, as the README shows.
 pub fn attempt<'a, U: LdapAuthenticatable>(
     auth: &'a Auth<U>,
     login: &'a str,
@@ -379,7 +387,13 @@ impl<'a, U: LdapAuthenticatable> IntoFuture for PendingAttempt<'a, U> {
 
             match checked {
                 Ok(user) => {
-                    self.auth.login(&user).remember(self.remember).await?;
+                    // As Laravel's own `attempt` does since Laravel Rust 0.6: a user who turned on
+                    // two-factor authentication is asked for their code before they are signed in.
+                    self.auth
+                        .login(&user)
+                        .with_two_factor()
+                        .remember(self.remember)
+                        .await?;
                     Ok(user)
                 }
                 Err(refusal) => {

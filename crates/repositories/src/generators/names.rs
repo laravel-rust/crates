@@ -1,6 +1,7 @@
 //! The names a generator derives from the name on the command line.
 
 use heck::{ToSnakeCase, ToTitleCase, ToUpperCamelCase};
+use laravel::str::Str as _;
 
 use crate::Error;
 
@@ -67,32 +68,17 @@ impl Name {
         plural(&self.words())
     }
 
-    /// The model's table by the framework's convention: the snake case name, plural, such as
-    /// `blog_posts`.
+    /// The model's table by the framework's convention: the snake case name with its last word
+    /// in the plural, such as `blog_posts`, or `people` for `Person`.
     pub(crate) fn table(&self) -> String {
         plural(&self.snake())
     }
 }
 
-/// The English plural the framework uses for table names: `category` → `categories`,
-/// `address` → `addresses`, `post` → `posts`.
+/// The English plural as the framework forms it, which is how `#[model]` names a model's table:
+/// `category` → `categories`, `person` → `people`, `feedback` → `feedback`.
 pub(crate) fn plural(word: &str) -> String {
-    let lower = word.to_ascii_lowercase();
-    if lower.ends_with('y')
-        && !lower.ends_with("ay")
-        && !lower.ends_with("ey")
-        && !lower.ends_with("oy")
-        && !lower.ends_with("uy")
-    {
-        format!("{}ies", &word[..word.len() - 1])
-    } else if ["s", "x", "z", "ch", "sh"]
-        .iter()
-        .any(|suffix| lower.ends_with(suffix))
-    {
-        format!("{word}es")
-    } else {
-        format!("{word}s")
-    }
+    word.plural()
 }
 
 /// Whether `word` is a keyword, which can't name a module or a field.
@@ -172,6 +158,54 @@ mod tests {
         assert_eq!(Name::parse("Category", "x").unwrap().table(), "categories");
         assert_eq!(Name::parse("Address", "x").unwrap().table(), "addresses");
         assert_eq!(Name::parse("Day", "x").unwrap().table(), "days");
+    }
+
+    /// A generated migration creates the table that the generated model reads, which `#[model]`
+    /// names with the framework's plural. Laravel Rust 0.6 changed some of them.
+    #[test]
+    fn tables_are_the_ones_models_read() {
+        use laravel::model::{Model, model};
+
+        #[model]
+        struct Person {
+            pub id: i64,
+        }
+
+        #[model]
+        struct Feedback {
+            pub id: i64,
+        }
+
+        #[model]
+        struct Medium {
+            pub id: i64,
+        }
+
+        #[model]
+        struct CameraLens {
+            pub id: i64,
+        }
+
+        #[model]
+        struct ShopCategory {
+            pub id: i64,
+        }
+
+        let table = |name: &str| Name::parse(name, "x").unwrap().table();
+        assert_eq!(table("Person"), Person::META.table);
+        assert_eq!(table("Feedback"), Feedback::META.table);
+        assert_eq!(table("Medium"), Medium::META.table);
+        assert_eq!(table("CameraLens"), CameraLens::META.table);
+        assert_eq!(table("ShopCategory"), ShopCategory::META.table);
+
+        assert_eq!(table("Person"), "people");
+        assert_eq!(table("Feedback"), "feedback");
+        assert_eq!(table("CameraLens"), "camera_lenses");
+        assert_eq!(Name::parse("Person", "x").unwrap().plural_words(), "people");
+        assert_eq!(
+            Name::parse("SalesPerson", "x").unwrap().plural_words(),
+            "sales people"
+        );
     }
 
     #[test]

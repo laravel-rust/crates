@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-app-modules` are documented here.
 
+## 0.5.0
+
+For Laravel Rust 0.6, which came out on 26 December 2026 and which 0.4 can't be built with. Version 0.4 stays the one for applications on Laravel Rust 0.5, 0.3 for Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-app-modules@0.4`.
+
+Nothing changes in how the package is used.
+
+- The generators take their plurals from Laravel Rust, so `module:make-model` and the migration, seeder and handlers it writes follow the plurals that Laravel Rust 0.6 changed, as the tables of your models do: `module:make-model Feedback Blog --migration` writes `create_feedback_table`, where it wrote `create_feedbacks_table`.
+
 ## 0.4.0
 
 For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-app-modules@0.3`.

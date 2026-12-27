@@ -16,10 +16,12 @@ A range such as `laravel-rust = ">=0.3, <0.5"` doesn't help. Cargo picks the new
 2. Point every package at the new version: `laravel-rust` and the inner crates (`laravel-rust-database`, `laravel-rust-core` and the others) in each `crates/*/Cargo.toml`.
 3. Compile everything, tests included: `cargo check --workspace --all-targets`. Fix what the upgrade guide names, and what it doesn't: see [the framework's hidden parts](#the-frameworks-hidden-parts).
 4. Run the tests, with the databases and Chrome: see [Tests](#tests).
-5. Search the READMEs, the stubs that generators write and the doc comments for what the upgrade guide changed. Code in a README that isn't a doctest isn't compiled by anything.
+5. Search the READMEs, the stubs that generators write and the doc comments for what the upgrade guide changed. Code in a README that isn't a doctest isn't compiled by anything, and a sentence about what the framework does is true only while a test says the same: `laravel-postgresql-enhanced` said that a string needs a cast to be written to an `inet` column for three releases after Laravel Rust 0.3 had made it untrue.
 6. Give each package its next minor version. In its README, "Requirements" names the new Laravel Rust and the versions for the earlier ones. In its changelog, the entry says which Laravel Rust the version is for and what changes for the application, or that nothing does.
 7. Add the column to the compatibility table in the README.
 8. Release, then install every package from crates.io in a new application: see [After a release](#after-a-release).
+
+When two minors came out since the last release, as Laravel Rust 0.6 and 0.7 did on one day, each gets its line, the earlier one first. Finish and release its line before the manifests move on to the next, because the Release workflow publishes what the manifests on `main` say.
 
 ## The framework's hidden parts
 
@@ -53,6 +55,21 @@ So read the changelog's new features, not only the upgrade guide, against what t
 
 When the framework takes one of them, write a test that uses the framework's own, as its documentation shows it, in an application with the package. The same goes for a README that says what Laravel Rust lacks: search them for "has no" and "yet".
 
+A package can also do the job of one of the framework's functions, and then has to follow what that function starts to do. `laravel_ldap::attempt` signs users in where Laravel's `attempt` would. Since Laravel Rust 0.6, Laravel's asks a user who turned on two-factor authentication for their code, and counts the attempts of each login. The package compiled and passed its tests as it was, and would have signed such a user in with the password alone. So read the changelog against these as well:
+
+| Package | What it does in the framework's place |
+| --- | --- |
+| `laravel-ldap` | `attempt` and `validate`, for Laravel's own of the same names |
+| `laravel-saml` | Its login event's listener signs the user in with Laravel's `login`, as the README shows |
+| `laravel-dusk` | `login_as` signs a user in for a browser test |
+| `laravel-app-modules`, `laravel-repositories` | Generators that name tables, files and routes with the framework's plurals. Ask `laravel::str::Str` for them: a rule copied into a package stays behind when the framework's changes, as its plurals did in Laravel Rust 0.6 |
+
+## Logging layers
+
+Bugsnag, Elasticsearch, Observe, Pail and Rollbar each add a `tracing` layer to the application's logger, with a filter of its own. `tracing` keeps what every filter said about a message in one place per thread, and loses it when a layer opens a span or logs while it handles that message: each layer after it then gets the message, whatever its filter said. Observe and Elasticsearch open a span when Laravel's `debug` line says that a command has finished, to write what they hold before the process ends, and Pail, registered after either, showed that line at `LOG_LEVEL=info`.
+
+It only happens with the logger an application installs for the whole process. A test that installs one for itself, with `tracing::subscriber::with_default`, never shows it, because `tracing` gives a span opened inside a layer to no logger at all there. So a layer that must not get a message below a level asks for the level again in `on_event`, as Observe, Elasticsearch and Pail do, and a layer should open no span and log nothing in `on_event` where it can be helped.
+
 ## Tests
 
 `cargo test --workspace` runs everything that needs no service, which is what the build on GitHub runs. The tests that need a service read where it is from the environment and pass without it, so run them before a release:
@@ -70,7 +87,11 @@ When the framework takes one of them, write a test that uses the framework's own
 
 The browser tests of Dusk and Livewire drive Chrome, which the build's machine has. Set `DUSK_CHROME_BINARY` when Chrome isn't where Dusk looks for it.
 
-Before a push, as the build does: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo doc --no-deps` with `RUSTDOCFLAGS="-D warnings"`. The packages that need a database driver to compile are documented with their `docsrs` feature, as on docs.rs.
+Before a push, as the build does: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo doc --no-deps` with `RUSTDOCFLAGS="-D warnings"`. The packages that need a database driver to compile are documented with their `docsrs` feature, as on docs.rs, and Geospatial, which is still on Laravel Rust 0.2, is left out. One command documents the others:
+
+```shell
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --exclude laravel-geospatial --features "laravel-app-modules/docsrs laravel-composite-relations/docsrs laravel-deep-relations/docsrs laravel-dusk/database laravel-observe/docsrs laravel-query-cte/docsrs laravel-repositories/docsrs laravel-scout-algolia/docsrs laravel-short-url/docsrs"
+```
 
 ## When a new Rust comes out
 

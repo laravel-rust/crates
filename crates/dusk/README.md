@@ -70,8 +70,8 @@ This is a community crate. It isn't affiliated with, or endorsed by, Laravel. It
 
 ## Requirements
 
-- Laravel Rust 0.5, with one of its database features, such as `database-sqlite`, for `refresh_database`, `truncate_database` and the examples that use models
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-dusk@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6, with one of its database features, such as `database-sqlite`, for `refresh_database`, `truncate_database` and the examples that use models
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-dusk@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - Google Chrome or Chromium, installed where the tests run. Any recent version works, since Dusk doesn't need a ChromeDriver that matches it.
 
@@ -234,6 +234,8 @@ async fn the_home_page_greets_visitors(app: Application) {
     browser.visit("/").assert_see("Laravel").await;
 }
 ```
+
+A new application's `/` is an Inertia page, which shows nothing until its scripts are built. Build them once before the test, as you do before you serve the application: `npm install && npm run build`.
 
 The first browser of a test serves the application on a free port, on the test's own runtime, and every browser of the test uses that server. Each browser is a Chrome of its own, with a new profile that is deleted when the test ends, so cookies and storage don't carry over from one test to the next. Tests run in parallel as usual, each with its own server and its own Chrome.
 

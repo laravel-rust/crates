@@ -52,8 +52,8 @@ It is the Laravel Rust counterpart of [omniphx/forrest](https://github.com/omnip
 
 ## Requirements
 
-- Laravel Rust 0.5
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-salesforce@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-salesforce@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - A Salesforce org, and a connected app in it for the consumer key and secret
 
@@ -162,7 +162,7 @@ The username-password flow sends a password, and an org's OAuth settings can blo
 
 Session storage is the default, as in Forrest. If your application signs in with the username-password, JWT bearer or client credentials flow, as one account for everyone, set `SF_STORAGE=cache`. Then everyone shares one token, and the application signs in once for all of them. With session storage, every new visitor's session signs in again and keeps a token of its own.
 
-The token is encrypted with your application's `APP_KEY` before it is stored. Keys start with `SF_STORAGE_PATH`, `salesforce_` unless you change it. The cache keeps a token for `SF_STORAGE_EXPIRE_IN` seconds, an hour unless you change it, and a flow that signs in by itself signs in again afterwards. Use a `database` or `redis` cache store when a server and queue workers should share one token, since the `memory` store belongs to each process. A `database` store needs one of Laravel Rust's database features, as in `cargo add laravel-rust --features database-sqlite`, and the cache table, which a migration that holds `laravel::cache::tables!();` creates, as the [cache guide](https://github.com/laravel/rust-framework/blob/0.x/docs/cache.md#the-database-store) shows.
+The token is encrypted with your application's `APP_KEY` before it is stored. Keys start with `SF_STORAGE_PATH`, `salesforce_` unless you change it. The cache keeps a token for `SF_STORAGE_EXPIRE_IN` seconds, an hour unless you change it, and a flow that signs in by itself signs in again afterwards. Use a `database` or `redis` cache store when a server and queue workers should share one token, since the `memory` store belongs to each process. A `database` store needs one of Laravel Rust's database features, as in `cargo add laravel-rust --features database-sqlite`, and the cache table, which a migration that holds `laravel::cache::tables!();` creates, as the [cache guide](https://laravel.com/rust/docs/cache#the-database-store) shows.
 
 The application calls the newest API version the org offers, which it finds when signing in, unless `SF_API_VERSION` names one, such as `62.0`. It calls the instance Salesforce names when signing in, unless `SF_INSTANCE_URL` names another.
 

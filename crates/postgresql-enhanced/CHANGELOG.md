@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-postgresql-enhanced` are documented here.
 
+## 0.5.0
+
+For Laravel Rust 0.6, which came out on 26 December 2026 and which 0.4 can't be built with. Version 0.4 stays the one for applications on Laravel Rust 0.5, 0.3 for Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-postgresql-enhanced@0.4`.
+
+Nothing changes in the package's code. Its documentation follows Laravel Rust 0.6:
+
+- *Reading and writing PostgreSQL types* and `cast`'s documentation said that a string needs `cast` to be written to an `inet`, a range or an array column, or compared with one. It doesn't: Laravel Rust has left a string's type to PostgreSQL since 0.3, which reads it as the column's type. That goes for `citext` too, which compares with a string without regard to case. `cast` is for where PostgreSQL has no column to take the type from, and still works everywhere else.
+- The README shows the two ways to read such columns that Laravel Rust 0.6 adds: an `inet` into an `IpAddr`, and a column of any type, as it is, into a Rust type of your own that implements `db::Decode`. Such a type can be a field of a model, which the README said no column of these types could be.
+- Laravel Rust's own `ip_address` is an `inet` column on PostgreSQL since 0.6, and its `raw_column` creates a column of any type. The README says both.
+
 ## 0.4.0
 
 For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-postgresql-enhanced@0.3`.

@@ -54,8 +54,8 @@ It is the Laravel Rust counterpart of [prettus/l5-repository](https://github.com
 
 ## Requirements
 
-- Laravel Rust 0.5, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-repositories@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6, with the driver of your database enabled: the `database-sqlite`, `database-postgres` or `database-mysql` feature of `laravel-rust`
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-repositories@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - `serde` with its `derive` feature, and `serde_json`, which the generated code uses
 - The crate's tests run on SQLite. PostgreSQL and MySQL aren't tested yet.

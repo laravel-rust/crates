@@ -2,6 +2,21 @@
 
 All notable changes to `laravel-ldap` are documented here.
 
+## 0.5.0
+
+For Laravel Rust 0.6, which came out on 26 December 2026 and which 0.4 can't be built with. Version 0.4 stays the one for applications on Laravel Rust 0.5, 0.3 for Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-ldap@0.4`.
+
+### Changed
+
+- Laravel Rust 0.6 brought two-factor authentication, which Laravel's own `attempt` asks for. `laravel_ldap::attempt` asks for it too: when the directory accepts the password of a user of your database who turned it on, the attempt fails with Laravel's `TwoFactorRequired`, which sends them to your challenge page, and they are signed in once they enter their code. Your login handler stays as it is.
+
+### Fixed
+
+- The README's `from_ldap` keeps the stored hash of a password while it fits the password. It made a new hash at every sign-in, and Laravel signs a user out of their other sessions when their hash changes, so signing in on a second device signed the first one out. A `from_ldap` written after the README's needs the same change.
+- The README shows how to count sign-in attempts in your login handler. Since Laravel Rust 0.6, Laravel's own `attempt` allows each login five attempts a minute by itself, which `laravel_ldap::attempt` doesn't do, and the README only pointed to Laravel's guide.
+
+Nothing else changes in how the package is used.
+
 ## 0.4.0
 
 For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-ldap@0.3`.

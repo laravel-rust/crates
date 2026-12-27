@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-dusk` are documented here.
 
+## 0.5.0
+
+For Laravel Rust 0.6, which came out on 26 December 2026 and which 0.4 can't be built with. Version 0.4 stays the one for applications on Laravel Rust 0.5, 0.3 for Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-dusk@0.4`.
+
+Nothing changes in how the package is used.
+
+- The README says to build a new application's scripts, with `npm install && npm run build`, before its first browser test: the home page is an Inertia page, and showed the test nothing without them.
+
 ## 0.4.0
 
 For Laravel Rust 0.5, which came out on 22 December 2026 and which 0.3 can't be built with. Version 0.3 stays the one for applications on Laravel Rust 0.4, 0.2 for Laravel Rust 0.3, and 0.1 for Laravel Rust 0.2: `cargo add laravel-dusk@0.3`.

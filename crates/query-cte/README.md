@@ -57,8 +57,8 @@ It is the Laravel Rust counterpart of [staudenmeir/laravel-cte](https://github.c
 
 ## Requirements
 
-- Laravel Rust 0.5, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
-- For Laravel Rust 0.4, use version 0.3 of this crate (`cargo add laravel-query-cte@0.3`); for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
+- Laravel Rust 0.6, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
+- For Laravel Rust 0.5, use version 0.4 of this crate (`cargo add laravel-query-cte@0.4`); for Laravel Rust 0.4, version 0.3; for Laravel Rust 0.3, version 0.2; for Laravel Rust 0.2, version 0.1
 - Rust 1.99 or later
 - PostgreSQL, MySQL 8.0 or later, MariaDB 10.2 or later, or SQLite. Materialized hints need PostgreSQL 12 or SQLite 3.35, and cycle detection needs PostgreSQL 14 or MariaDB 10.5.2. The SQLite that Laravel Rust bundles is newer than 3.35.
 
@@ -704,7 +704,7 @@ In tests that use `refresh_database()`, the statements run on the test's databas
 | `->update(['views' => DB::raw('(select count(*) from u)')])` | `.update(values! { views: db::raw!("(select count(*) from u)") })`, with this crate's `values!` |
 | `->delete()` | `.delete()` |
 | An update or a delete with a `join` or a `limit` | Refused, as Laravel Rust's query builder refuses them: filter with a subquery |
-| `->updateFrom(..)` (PostgreSQL) | Not ported: Laravel Rust's query builder has no `update .. from` |
+| `->updateFrom(..)` (PostgreSQL) | Not ported. Since Laravel Rust 0.6 the query builder has an `update_from` of its own, on every database, which takes the query that an expression would hold as its source: `.update_from(db::sub(query, "u"), ..)` |
 | `->recursionLimit(100)` (SQL Server) | Not ported: Laravel Rust doesn't run on SQL Server. On MySQL and MariaDB, see [Configuration](#configuration) |
 | `use QueriesExpressions;` in a model | Nothing to add: every model query has the methods, and `ReturnsModels` returns models |
 | `User::from('tree')->withRecursiveExpression('tree', $query)->get()` | `User::from_expression("tree").with_recursive_expression("tree", query).get()` |
