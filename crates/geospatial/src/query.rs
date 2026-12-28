@@ -19,7 +19,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use laravel::db::{
-    AnyRow, Builder, Decode, Direction, Driver, FromRow, IntoCondition, Order, Raw, Value, col,
+    Builder, Decode, Direction, Driver, FromRow, IntoCondition, Order, Raw, Row, Value, col,
 };
 use laravel::model::{Column, Model};
 
@@ -964,7 +964,7 @@ impl<M, V> SpatialQuery for WithValue<M, V> {
 struct Pair<M, V>(M, V);
 
 impl<M: Model, V: Decode> FromRow for Pair<M, V> {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let last = row.len().checked_sub(1).ok_or_else(|| {
             laravel::Error::msg("a model's row with a spatial value has no columns")
         })?;

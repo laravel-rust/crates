@@ -1,8 +1,8 @@
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::{Driver, Transaction};
 use laravel_geospatial::prelude::*;
 use laravel_geospatial::{GeometryType, Srid};
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let indexed = tx.driver() != Driver::Sqlite;
     tx.spatial().ensure_postgis().await?;
     // The PHP package's test table: a column of each type, without an SRID.

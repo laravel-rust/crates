@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Backend, ExtendedPlace, ExtendedPoint, Landmark, Place};
-use laravel::db::{self, AnyRow};
+use laravel::db::{self, AssertSqlSafe, Row};
 use laravel::model::update;
 use laravel_geospatial::prelude::*;
 use laravel_geospatial::{
@@ -82,6 +82,7 @@ on_every_database!(
     factories_make_points,
     raw_queries_bind_geometries,
     geometries_bind_for_the_default_connections_database,
+    geometries_read_as_their_rows_database_sent_them,
     custom_types_wrap_the_geometry_types,
 );
 
@@ -158,9 +159,9 @@ fn close(actual: f64, expected: f64, relative: f64) -> bool {
 }
 
 /// One row of raw SQL.
-async fn row(sql: String) -> laravel::Result<AnyRow> {
+async fn row(sql: String) -> laravel::Result<Row> {
     Ok(db::default_connection()?
-        .query(db::sqlx::AssertSqlSafe(sql))
+        .query(AssertSqlSafe(sql))
         .select_one()
         .await?
         .expect("the query returns a row"))
@@ -281,7 +282,7 @@ async fn srid_4326_keeps_latitude_and_longitude_apart(backend: Backend) -> larav
         _ => "ST_GeomFromText('POINT(-0.1217424 51.5032973)', 4326)",
     };
     db::default_connection()?
-        .query(db::sqlx::AssertSqlSafe(format!(
+        .query(AssertSqlSafe(format!(
             "insert into landmarks (name, position) values ('made by the database', {made})"
         )))
         .insert()
@@ -846,7 +847,7 @@ async fn migrations_write_typed_columns_and_indexes(backend: Backend) -> laravel
         }
         Backend::Postgres => {
             let types = db::default_connection()?
-                .query(db::sqlx::AssertSqlSafe(
+                .query(AssertSqlSafe(
                     "select attname::text, format_type(atttypid, atttypmod) from pg_attribute \
                      where attrelid in ('places'::regclass, 'landmarks'::regclass) and atttypid in \
                      ('geometry'::regtype, 'geography'::regtype) order by attrelid, attnum"
@@ -1112,7 +1113,7 @@ async fn raw_queries_bind_geometries(backend: Backend) -> laravel::Result<()> {
 }
 
 /// What a connection received for a bound point, as hexadecimal text.
-async fn received(connection: &db::AnyConnection, point: &Point) -> laravel::Result<String> {
+async fn received(connection: &db::Connection, point: &Point) -> laravel::Result<String> {
     let hex = match connection.driver() {
         db::Driver::Postgres => {
             db::query!(connection, "select upper(encode({point}, 'hex'))")
@@ -1160,6 +1161,86 @@ async fn geometries_bind_for_the_default_connections_database(
             );
             let spatial = db::connection("spatial")?;
             assert_eq!(received(&spatial, &point).await?, expected);
+            manager.remove_connection("spatial");
+        }
+    }
+    Ok(())
+}
+
+/// SQL for a point at latitude 50 and longitude 10 with SRID 4326 that the database makes
+/// itself, in its own geometry type where it has one.
+fn made_by(driver: db::Driver) -> &'static str {
+    match driver {
+        db::Driver::Postgres => "select ST_SetSRID(ST_MakePoint(10, 50), 4326) as g",
+        // MySQL reads SRID 4326 text latitude first.
+        db::Driver::MySql => "select ST_GeomFromText('POINT(50 10)', 4326) as g",
+        db::Driver::MariaDb => "select ST_GeomFromText('POINT(10 50)', 4326) as g",
+        // SQLite has no geometries: a blob of EWKB.
+        db::Driver::Sqlite => "select x'0101000020E610000000000000000024400000000000004940' as g",
+    }
+}
+
+/// The point that `connection`'s database makes, and how its row starts in `Debug` output.
+async fn made_on(connection: &db::Connection) -> laravel::Result<(Point, String)> {
+    let row = connection
+        .query(AssertSqlSafe(made_by(connection.driver()).to_owned()))
+        .select_one()
+        .await?
+        .expect("the query returns a row");
+    let shown = format!("{row:?}");
+    Ok((
+        row.try_get("g")?,
+        shown
+            .chars()
+            .take_while(|c| *c != '{' && *c != ' ')
+            .collect(),
+    ))
+}
+
+/// PostGIS and MySQL both call the column's type `geometry`, and send different bytes for it.
+/// A geometry is read as the database of its row sent it, whatever the default connection is.
+async fn geometries_read_as_their_rows_database_sent_them(backend: Backend) -> laravel::Result<()> {
+    let point = wgs84(50.0, 10.0);
+    let (read, shown) = made_on(&db::default_connection()?).await?;
+    assert_eq!(read, point);
+    // A row keeps its database to itself, and the crate tells by the start of the row's
+    // `Debug` output. This says so when the framework changes it.
+    let database = match backend {
+        Backend::Sqlite => "Row(Sqlite(",
+        Backend::Postgres => "Row(Postgres(",
+        Backend::MySql | Backend::MariaDb => "Row(MySql(",
+    };
+    assert!(shown.starts_with(database), "{shown}");
+
+    // One geometry's MySQL bytes are also EWKB, of another point: a point with SRID 8192, which
+    // MariaDB takes and MySQL has no reference system for. Read as its database sent it, it is
+    // itself.
+    if backend == Backend::MariaDb {
+        let row = row("select ST_GeomFromText('POINT(10 50)', 8192) as g".to_owned()).await?;
+        let read: Point = row.try_get("g")?;
+        assert_eq!(
+            read,
+            Point {
+                latitude: 50.0,
+                longitude: 10.0,
+                srid: 8192
+            }
+        );
+    }
+
+    // With SQLite as the default connection, a row of each other database.
+    if backend == Backend::Sqlite {
+        let manager = db::manager();
+        for other in [Backend::Postgres, Backend::MySql, Backend::MariaDb] {
+            let Some(url) = other.url_of() else {
+                continue;
+            };
+            manager.add_connection(
+                "spatial",
+                laravel::config::database::ConnectionConfig::new(url),
+            );
+            let spatial = db::connection("spatial")?;
+            assert_eq!(made_on(&spatial).await?.0, point);
             manager.remove_connection("spatial");
         }
     }

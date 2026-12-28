@@ -4,12 +4,46 @@
 //!   exports from its database crate for its own crates);
 //! - raw SQL followed by a bound value (`Raw::__value`, what `db::raw!` expands to);
 //! - whether a table query selects columns yet, which only its `Debug` output tells;
+//! - the database a row came from, which only its `Debug` output tells;
 //! - the trait that a field of a validated request struct implements (`Project`, which
 //!   `#[derive(Validate)]` and `#[laravel::input]` use), so a geometry can be one.
 
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{Builder, Driver, Raw, Value};
+use laravel::db::{AssertSqlSafe, Builder, Driver, Raw, Row, Value};
 use laravel_database::db::BuilderInternals;
+
+/// Whether `row` came from MySQL or MariaDB.
+///
+/// A row keeps its database to itself, and PostGIS and MySQL both call a column's type
+/// `geometry` while they send different bytes for it. The row's `Debug` output starts with the
+/// database: `Row(MySql(`.
+pub(crate) fn is_mysql(row: &Row) -> bool {
+    use std::fmt::Write as _;
+
+    const START: &[u8] = b"Row(MySql(";
+
+    /// Compares what is written to it with `START`, and stops the writer at the first byte
+    /// that differs or after the last one, so that the rest of the row is never formatted.
+    struct Start {
+        seen: usize,
+    }
+
+    impl std::fmt::Write for Start {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            for byte in text.bytes() {
+                if START.get(self.seen) != Some(&byte) {
+                    return Err(std::fmt::Error);
+                }
+                self.seen += 1;
+            }
+            Ok(())
+        }
+    }
+
+    let mut start = Start { seen: 0 };
+    // An error is how the writer stops: at the end of `START`, or where the output differs.
+    let _ = write!(start, "{row:?}");
+    start.seen == START.len()
+}
 
 /// The database of the connection that `query` would run on now.
 pub(crate) fn driver<M>(query: &Builder<M>) -> laravel::Result<Driver> {

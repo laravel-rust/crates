@@ -2,6 +2,21 @@
 
 All notable changes to `laravel-geospatial` are documented here.
 
+## 0.2.0
+
+For Laravel Rust 0.6, which came out on 26 December 2026. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-geospatial@0.1`.
+
+There is no version for Laravel Rust 0.3, 0.4 and 0.5. Version 0.1 read a PostGIS or MySQL geometry column from the database's own row, through `laravel::db::sqlx`. Laravel Rust 0.3 removed that and gave a package no other way to a column's bytes, until 0.6 brought `Row::raw`.
+
+### Changed
+
+- A migration takes `&mut laravel::db::Transaction<'_>`, which was `AnyTransaction`, and `spatial()` is on `Transaction` and `Connection`, which was `AnyConnection`. A row is a `laravel::db::Row`, which was `AnyRow`. These are Laravel's new names, as its upgrade guide lists them.
+- The crate reads the geometry columns of every database without a feature of its own, so it is added with `cargo add laravel-geospatial`. The `database-postgres` and `database-mysql` features remain and only enable the same feature on `laravel-rust`, so a `Cargo.toml` that names one keeps working.
+
+### Fixed
+
+- The README said that `migrate:fresh` and `refresh_database()` fail on a database with PostGIS until its `geography_columns` and `geometry_columns` views are detached from the extension. That was so on Laravel Rust 0.2, which dropped every view. Laravel Rust leaves what belongs to an extension in place now, and the README no longer asks for it. It also named a `db:wipe` command, which Laravel Rust doesn't have.
+
 ## 0.1.1
 
 Fixes from installing 0.1.0 from crates.io into a new application and running every README example on PostgreSQL with PostGIS, MySQL and MariaDB:

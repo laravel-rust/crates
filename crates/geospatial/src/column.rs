@@ -16,9 +16,7 @@
 use std::borrow::Cow;
 
 use laravel::context::Context;
-#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-use laravel::db::sqlx::{Row as _, TypeInfo as _, ValueRef as _};
-use laravel::db::{AnyRow, Decode, Driver, Nullable, Value};
+use laravel::db::{Decode, Driver, Nullable, Row, Value};
 use serde::Serialize;
 use serde::ser::Error as _;
 
@@ -27,6 +25,7 @@ use crate::geometry::{
     Geometry, GeometryCollection, LineString, MultiLineString, MultiPoint, MultiPolygon, Point,
     Polygon, Spatial, View,
 };
+use crate::internals;
 use crate::wkb::{self, Format};
 use crate::wkt;
 
@@ -151,52 +150,17 @@ fn bind(view: View<'_>) -> Value<'static> {
 }
 
 /// The geometry in a column, whatever form the database gave it in.
-fn decode_geometry(row: &AnyRow, index: usize) -> laravel::Result<Geometry> {
-    let geometry = match row {
-        #[cfg(feature = "database-postgres")]
-        AnyRow::Postgres(native) => {
-            let value = native.try_get_raw(index)?;
-            let bytes = value
-                .as_bytes()
-                .map_err(|error| laravel::Error::msg(error.to_string()))?;
-            read(bytes)
-        }
-        #[cfg(feature = "database-mysql")]
-        AnyRow::MySql(native) => {
-            let stored = native.try_get_raw(index)?.type_info().name() == "GEOMETRY";
-            let bytes: &[u8] = native.try_get_unchecked(index)?;
-            if stored {
-                wkb::read_mysql(bytes)
-            } else {
-                read(bytes)
-            }
-        }
-        // SQLite's blobs and text, which the framework reads as bytes, as it reads a binary
-        // column of the other databases.
-        #[allow(unreachable_patterns)]
-        _ => match <Vec<u8> as Decode>::decode(row, index) {
-            Ok(bytes) => read(&bytes),
-            Err(error) => return Err(missing_feature(row).unwrap_or(error)),
-        },
+fn decode_geometry(row: &Row, index: usize) -> laravel::Result<Geometry> {
+    let column = row.raw(index)?;
+    let geometry = match column.type_name {
+        // MySQL and MariaDB send a geometry column as they store it: the SRID, then WKB. PostGIS
+        // sends EWKB for a column of the same name, so the row has to say whose it is.
+        "geometry" if internals::is_mysql(row) => wkb::read_mysql(column.bytes),
+        // PostGIS's `geometry` and `geography`, and whatever else arrives as bytes: a binary
+        // column or SQLite's blob with WKB, or text with hexadecimal or WKT.
+        _ => read(column.bytes),
     };
     Ok(geometry?)
-}
-
-/// The error for a geometry column of PostgreSQL or MySQL when the crate was built without the
-/// database's feature, which reads its own row.
-fn missing_feature(row: &AnyRow) -> Option<laravel::Error> {
-    // The row's variant names its database.
-    let shown = format!("{row:?}");
-    let feature = if shown.starts_with("Postgres") {
-        "database-postgres"
-    } else if shown.starts_with("MySql") {
-        "database-mysql"
-    } else {
-        return None;
-    };
-    Some(laravel::Error::msg(format!(
-        "laravel-geospatial reads this database's geometry columns with its `{feature}` feature: enable it on laravel-geospatial in Cargo.toml, as on laravel-rust"
-    )))
 }
 
 /// Reads WKT or EWKT text, or any of the binary formats, as bytes or hexadecimal text.
@@ -243,7 +207,7 @@ macro_rules! column {
         /// Reads a geometry column, or a column with WKB, hexadecimal or WKT, and fails when it
         /// holds another type.
         impl Decode for $type {
-            fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+            fn decode(row: &Row, index: usize) -> laravel::Result<Self> {
                 Ok(<$type as Spatial>::from_geometry(decode_geometry(row, index)?)?)
             }
         }
