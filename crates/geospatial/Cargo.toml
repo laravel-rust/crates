@@ -1,6 +1,6 @@
 [package]
 name = "laravel-geospatial"
-version = "0.2.0"
+version = "0.3.0"
 description = "Spatial columns and queries for Laravel Rust models on PostgreSQL with PostGIS, MySQL and MariaDB: geometry types with WKT, WKB and GeoJSON, distance and relation filters, and geometry and geography columns in migrations"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "spatial", "postgis", "geojson"]
@@ -13,10 +13,10 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { version = "0.6", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.7", default-features = false, features = ["database"] }
 # The query builder's own crate, for `BuilderInternals`: the driver of a query's connection,
 # which the framework exports there for its own crates and `laravel` doesn't.
-laravel_database = { package = "laravel-rust-database", version = "0.6", default-features = false, features = ["database"] }
+laravel_database = { package = "laravel-rust-database", version = "0.7", default-features = false, features = ["database"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -42,7 +42,7 @@ verify = false
 [dev-dependencies]
 # The tests store and query geometries on SQLite, and on PostgreSQL with PostGIS, MySQL and
 # MariaDB when their URLs are set.
-laravel-rust = { version = "0.6", default-features = false, features = ["database-postgres", "database-mysql", "database-sqlite"] }
+laravel-rust = { version = "0.7", default-features = false, features = ["database-postgres", "database-mysql", "database-sqlite"] }
 serde_json = { workspace = true }
 
 [lints]
