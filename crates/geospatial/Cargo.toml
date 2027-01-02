@@ -1,6 +1,6 @@
 [package]
 name = "laravel-geospatial"
-version = "0.1.1"
+version = "0.2.0"
 description = "Spatial columns and queries for Laravel Rust models on PostgreSQL with PostGIS, MySQL and MariaDB: geometry types with WKT, WKB and GeoJSON, distance and relation filters, and geometry and geography columns in migrations"
 readme = "README.md"
 keywords = ["laravel", "laravel-rust", "spatial", "postgis", "geojson"]
@@ -13,18 +13,19 @@ repository.workspace = true
 include = ["/src/", "/tests/", "/README.md", "/LICENSE.md", "/CHANGELOG.md"]
 
 [dependencies]
-laravel-rust = { workspace = true, features = ["database"] }
+laravel-rust = { version = "0.6", default-features = false, features = ["database"] }
 # The query builder's own crate, for `BuilderInternals`: the driver of a query's connection,
 # which the framework exports there for its own crates and `laravel` doesn't.
-laravel_database = { package = "laravel-rust-database", version = "0.2", default-features = false, features = ["database"] }
+laravel_database = { package = "laravel-rust-database", version = "0.6", default-features = false, features = ["database"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [features]
-# The databases whose own rows the geometry types read. Enable the ones your application enables
-# on `laravel-rust`; each enables it there too. `database-mysql` covers MariaDB. SQLite needs
-# none: the framework reads its blobs.
+# Version 0.1 read a PostgreSQL or MySQL geometry column from the database's own row, and needed
+# the database's feature for it. The crate reads every database's rows without one now. Both
+# features remain for a `Cargo.toml` that names them, and only enable the same feature on
+# `laravel-rust`. `database-mysql` covers MariaDB.
 database-postgres = ["laravel-rust/database-postgres"]
 database-mysql = ["laravel-rust/database-mysql"]
 # Builds the crate on its own, for docs.rs.
@@ -40,10 +41,8 @@ verify = false
 
 [dev-dependencies]
 # The tests store and query geometries on SQLite, and on PostgreSQL with PostGIS, MySQL and
-# MariaDB when their URLs are set, so they turn on the databases of the crate itself. The
-# packaged crate leaves this out, and its tests run on SQLite.
-laravel-geospatial = { path = ".", features = ["database-postgres", "database-mysql"] }
-laravel-rust = { workspace = true, features = ["database-postgres", "database-mysql", "database-sqlite"] }
+# MariaDB when their URLs are set.
+laravel-rust = { version = "0.6", default-features = false, features = ["database-postgres", "database-mysql", "database-sqlite"] }
 serde_json = { workspace = true }
 
 [lints]

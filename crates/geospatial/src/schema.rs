@@ -13,8 +13,7 @@ use std::future::IntoFuture;
 use std::ops::{Deref, DerefMut};
 
 use laravel::db::schema::{Blueprint, Change, ColumnDefinition, Schema};
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{AnyConnection, AnyQuery, AnyTransaction, Driver, IntoExpr};
+use laravel::db::{AssertSqlSafe, Connection, Driver, IntoExpr, Query, Transaction};
 
 use crate::error::Error;
 use crate::geometry::GeometryType;
@@ -23,16 +22,16 @@ use crate::query::quote;
 /// A transaction, erased so that a change needs one lifetime.
 pub(crate) trait Statements {
     fn driver(&self) -> Driver;
-    fn query(&mut self, sql: String) -> AnyQuery<'_>;
+    fn query(&mut self, sql: String) -> Query<'_>;
     fn schema(&mut self) -> Schema<'_>;
 }
 
-impl Statements for AnyTransaction<'_> {
+impl Statements for Transaction<'_> {
     fn driver(&self) -> Driver {
         Self::driver(self)
     }
 
-    fn query(&mut self, sql: String) -> AnyQuery<'_> {
+    fn query(&mut self, sql: String) -> Query<'_> {
         Self::query(self, AssertSqlSafe(sql))
     }
 
@@ -44,7 +43,7 @@ impl Statements for AnyTransaction<'_> {
 /// Where a change's statements run: a connection, whose statements commit as they run, or a
 /// transaction, such as a migration's.
 enum On<'a> {
-    Connection(&'a AnyConnection),
+    Connection(&'a Connection),
     Transaction(&'a mut (dyn Statements + Send + 'a)),
 }
 
@@ -56,7 +55,7 @@ impl<'a> On<'a> {
         }
     }
 
-    fn query(&mut self, sql: String) -> AnyQuery<'_> {
+    fn query(&mut self, sql: String) -> Query<'_> {
         match self {
             Self::Connection(connection) => connection.query(AssertSqlSafe(sql)),
             Self::Transaction(tx) => tx.query(sql),
@@ -84,7 +83,7 @@ pub trait TransactionExt {
     fn spatial(&mut self) -> SpatialSchema<'_>;
 }
 
-impl TransactionExt for AnyTransaction<'_> {
+impl TransactionExt for Transaction<'_> {
     fn spatial(&mut self) -> SpatialSchema<'_> {
         SpatialSchema {
             on: On::Transaction(self),
@@ -98,7 +97,7 @@ pub trait ConnectionExt {
     fn spatial(&self) -> SpatialSchema<'_>;
 }
 
-impl ConnectionExt for AnyConnection {
+impl ConnectionExt for Connection {
     fn spatial(&self) -> SpatialSchema<'_> {
         SpatialSchema {
             on: On::Connection(self),
@@ -110,7 +109,7 @@ impl ConnectionExt for AnyConnection {
 /// connection.
 ///
 /// ```no_run
-/// # async fn migrate(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+/// # async fn migrate(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 /// use laravel_geospatial::prelude::*;
 /// use laravel_geospatial::{GeometryType, Srid};
 ///
@@ -626,7 +625,7 @@ mod statements {
     use super::*;
     use crate::Srid;
 
-    fn connection(url: &str) -> AnyConnection {
+    fn connection(url: &str) -> Connection {
         DatabaseManager::new(&Database::default(), "/tmp")
             .connect(ConnectionConfig::new(url))
             .expect("the URL names a driver")

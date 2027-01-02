@@ -32,6 +32,7 @@ Some packages use parts of Laravel Rust that its documentation hides, because co
 | `laravel-app-modules` | `MigrationsInternals`, `SeedersInternals` and `seeders::run` of `laravel-rust-database` |
 | `laravel-composite-relations` | The hidden setters of a model's create and update, `Assignments::__set` and a field's `__from_other` |
 | `laravel-geospatial`, `laravel-query-cte` | `BuilderInternals` of `laravel-rust-database`; Query CTE also `ErrorInternals` |
+| `laravel-geospatial` | `Raw::__value` and `Raw::__template`, which `db::raw!` expands to; `validation::__private::Project`, so that a geometry is a field of a validated request; and the `Debug` output of a query, for whether it selects columns yet, and of a row, which starts with its database (`Row(MySql(`). PostGIS and MySQL both call a column's type `geometry` and send different bytes for it, and `Row::raw` doesn't say whose row it is |
 | `laravel-query-cte`, `laravel-postgresql-enhanced` | The `Debug` output of a compiled query (`Sql`), which is the one place that shows a text the query builder waits to embed (`pending_vectors`, since Laravel Rust 0.5). Both refuse such a query, because they run its SQL themselves |
 | `laravel-livewire` | `Internals` of `laravel-rust-core`'s context, the route table, and running a middleware group around a handler |
 | `laravel-observe` | The `Migrator` of `laravel-rust-database`, for the migrations of a database of its own |
@@ -87,10 +88,10 @@ It only happens with the logger an application installs for the whole process. A
 
 The browser tests of Dusk and Livewire drive Chrome, which the build's machine has. Set `DUSK_CHROME_BINARY` when Chrome isn't where Dusk looks for it.
 
-Before a push, as the build does: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo doc --no-deps` with `RUSTDOCFLAGS="-D warnings"`. The packages that need a database driver to compile are documented with their `docsrs` feature, as on docs.rs, and Geospatial, which is still on Laravel Rust 0.2, is left out. One command documents the others:
+Before a push, as the build does: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo doc --no-deps` with `RUSTDOCFLAGS="-D warnings"`. The packages that need a database driver to compile are documented with their `docsrs` feature, as on docs.rs. One command documents them all:
 
 ```shell
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --exclude laravel-geospatial --features "laravel-app-modules/docsrs laravel-composite-relations/docsrs laravel-deep-relations/docsrs laravel-dusk/database laravel-observe/docsrs laravel-query-cte/docsrs laravel-repositories/docsrs laravel-scout-algolia/docsrs laravel-short-url/docsrs"
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features "laravel-app-modules/docsrs laravel-composite-relations/docsrs laravel-deep-relations/docsrs laravel-dusk/database laravel-geospatial/docsrs laravel-observe/docsrs laravel-query-cte/docsrs laravel-repositories/docsrs laravel-scout-algolia/docsrs laravel-short-url/docsrs"
 ```
 
 ## When a new Rust comes out

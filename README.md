@@ -62,7 +62,7 @@ A package is released for one minor version of Laravel Rust. Cargo treats 0.6 an
 | `laravel-dusk` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-dynamodb` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-elasticsearch` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
-| `laravel-geospatial` | not released yet | not released yet | not released yet | not released yet | not released yet | 0.1 |
+| `laravel-geospatial` | not released yet | 0.2 | none | none | none | 0.1 |
 | `laravel-google-sheets-api` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-heroicons` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-html` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
@@ -85,7 +85,7 @@ A package is released for one minor version of Laravel Rust. Cargo treats 0.6 an
 | `laravel-short-url` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-zipstream` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 
-To take a package's version for an earlier Laravel Rust, name it: `cargo add laravel-observe@0.8` for Laravel Rust 0.6. All packages need Rust 1.99 or later.
+To take a package's version for an earlier Laravel Rust, name it: `cargo add laravel-observe@0.8` for Laravel Rust 0.6. `laravel-geospatial` has no version for Laravel Rust 0.3, 0.4 and 0.5, which give a package no way to read a geometry column. All packages need Rust 1.99 or later.
 
 ## Installing a package
 

@@ -95,6 +95,26 @@ impl LandmarkFactory {
     }
 }
 
+/// The README's validated request: a landmark's name, and its position as GeoJSON.
+#[laravel::input(fills = Landmark)]
+#[validate(anyone)]
+pub struct StoreLandmark {
+    #[validate(required, max_length(255))]
+    name: String,
+    position: Point,
+}
+
+/// Stores the landmark that a request sends, and answers with it.
+async fn store_landmark(Valid(input): Valid<StoreLandmark>) -> laravel::Result<Json<Landmark>> {
+    let landmark = create!(Landmark { ..input }).await?;
+
+    Ok(Json(landmark))
+}
+
+fn api(route: &mut Router) {
+    route.post("/landmarks", store_landmark);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
     Sqlite,
@@ -157,6 +177,9 @@ impl Backend {
             .with_env("DB_CONNECTION", self.connection())
             .with_env("DATABASE_URL", url)
             .with_migrations(migrations())
+            .with_routing(|routing, _| {
+                routing.api(api);
+            })
             .refresh_database()
     }
 

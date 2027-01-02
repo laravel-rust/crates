@@ -54,20 +54,21 @@ It is the Laravel Rust counterpart of [matanyadaev/laravel-eloquent-spatial](htt
 
 ## Requirements
 
-- Laravel Rust 0.2, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
+- Laravel Rust 0.6, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
+- For Laravel Rust 0.2, use version 0.1 of this crate (`cargo add laravel-geospatial@0.1`). Laravel Rust 0.3, 0.4 and 0.5 give a package no way to read a geometry column, so there is no version for them
 - Rust 1.99 or later
 - PostgreSQL with PostGIS 3, MySQL 8, or MariaDB 10.2 or later. The tests run on PostgreSQL 16 with PostGIS 3.4, MySQL 8.0 and MariaDB 10.11.
 - SQLite stores geometries, but has no spatial functions: see [SQLite](#sqlite).
 
 ## Installation
 
-Add the crate with the database features your application enables on `laravel-rust`, such as:
+Add the crate:
 
 ```shell
-cargo add laravel-geospatial --features database-postgres
+cargo add laravel-geospatial
 ```
 
-The features are `database-postgres`, and `database-mysql` for MySQL and MariaDB, and each enables the same feature on `laravel-rust`. The crate reads a PostgreSQL or MySQL geometry column from the database's own row, which only exists with the database's feature, so without it reading a geometry fails with an error that names the feature to add. SQLite needs no feature.
+It reads the geometry columns of every database your application enables on `laravel-rust`. Version 0.1 needed its own `database-postgres` or `database-mysql` feature for that. Both features remain and only enable the same feature on `laravel-rust`, so a `Cargo.toml` that names one keeps working.
 
 Some examples below also use `serde`, with its `derive` feature, and `serde_json`. Add them if your application doesn't have them yet:
 
@@ -111,14 +112,9 @@ CREATE EXTENSION postgis;
 
 A migration can do it with `tx.spatial().ensure_postgis().await?` when your database role may create the extension. It does nothing on MySQL, MariaDB and SQLite.
 
-Laravel Rust 0.2's `migrate:fresh`, `db:wipe` and its tests' `refresh_database()` drop every view in the database, and PostgreSQL refuses to drop the `geography_columns` and `geometry_columns` views, because they belong to PostGIS. The command then fails with `cannot drop view geography_columns because extension postgis requires it`. Until the framework leaves them alone, detach them from the extension once, as the role that created it:
+`migrate:fresh` and a test's `refresh_database()` leave what belongs to an extension in place, so PostGIS and its `geography_columns` and `geometry_columns` views stay when Laravel Rust empties the database. Version 0.1 of this crate asked you to detach the two views from the extension, because Laravel Rust 0.2 dropped every view. That step is gone.
 
-```sql
-ALTER EXTENSION postgis DROP VIEW geography_columns;
-ALTER EXTENSION postgis DROP VIEW geometry_columns;
-```
-
-The two views are then ordinary views, which a fresh migration drops. Nothing in this crate uses them. Do the same in `template1` if your tests' databases are copies of it, which is what `refresh_database()` makes when PostGIS is installed there.
+A test's `refresh_database()` makes a database for each test thread, as a copy of `template1`. Create the extension there too, so that the copies have it.
 
 ## Configuration
 
@@ -161,11 +157,11 @@ pub fn configure() -> ApplicationBuilder {
 `spatial()` on a migration's transaction creates and changes tables like the framework's `schema()`, with spatial columns that have a subtype and an SRID:
 
 ```rust,no_run
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel_geospatial::prelude::*;
 use laravel_geospatial::{GeometryType, Srid};
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.spatial()
         .create("places", |table| {
             table.id();
@@ -205,7 +201,7 @@ A spatial index is the framework's: `table.spatial_index("location")`, or `.spat
 `alter` changes a table, and `.change()` gives an existing column a new type:
 
 ```rust,no_run
-# async fn migrate(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+# async fn migrate(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
 use laravel_geospatial::prelude::*;
 use laravel_geospatial::Srid;
 
@@ -598,7 +594,7 @@ The PHP package writes `ST_GeomFromText(.., 4326, 'axis-order=long-lat')` on MyS
 
 A model whose `#[model(connection = "..")]` is a database of the other kind than the default connection's gets bytes it refuses, with an error such as MySQL's `Cannot get geometry object from data you send to the GEOMETRY field` or PostgreSQL's `Invalid endian flag value encountered`. Run its writes in `db::using_connection("..", ..)`, which makes it the default connection for that code.
 
-`db::query!` binds a geometry the same way. PostgreSQL can't tell a bound geometry from a geography in a function's argument, so cast it there: `ST_AsText({location}::geometry)`. Queries from this crate's methods know their database, and write their geometries as literals for it.
+`db::query!` binds a geometry the same way. PostgreSQL can't tell a bound geometry from a geography in a function's argument, so cast it there: `ST_AsText({location}::geometry)`. On MariaDB, write `BINARY` before a bound geometry in a function's argument: `ST_AsText(BINARY {location})`. Laravel Rust sends bytes to MySQL and MariaDB as text, which MySQL's spatial functions take and nearly all of MariaDB's refuse, with `Illegal parameter data type varchar for operation 'st_astext'`. Queries from this crate's methods know their database, and write their geometries as literals for it.
 
 ### SQLite
 
@@ -753,7 +749,7 @@ async fn a_place_keeps_its_location() -> laravel::Result<()> {
 }
 ```
 
-Distance and relation queries need PostgreSQL with PostGIS, MySQL or MariaDB: point `DB_CONNECTION` and `DATABASE_URL` of your test application at one, whose user may create databases, since `refresh_database()` makes one for each test thread. On PostgreSQL, see [PostgreSQL and PostGIS](#postgresql-and-postgis) for `refresh_database()`.
+Distance and relation queries need PostgreSQL with PostGIS, MySQL or MariaDB: point `DB_CONNECTION` and `DATABASE_URL` of your test application at one, whose user may create databases, since `refresh_database()` makes one for each test thread. On PostgreSQL, those databases need PostGIS: see [PostgreSQL and PostGIS](#postgresql-and-postgis).
 
 ## Coming from the PHP package
 
@@ -810,7 +806,7 @@ cargo test -p laravel-geospatial
 cargo clippy -p laravel-geospatial --all-targets -- -D warnings
 ```
 
-The same tests run on PostgreSQL with PostGIS, MySQL and MariaDB when these variables name a database whose user may create databases, since `refresh_database()` makes one for each test thread. MySQL and MariaDB need a grant on the databases whose names start with the test database's, such as `geospatial\_tests%`, and PostgreSQL needs PostGIS in `template1`, with its views detached as [above](#postgresql-and-postgis):
+The same tests run on PostgreSQL with PostGIS, MySQL and MariaDB when these variables name a database whose user may create databases, since `refresh_database()` makes one for each test thread. MySQL and MariaDB need a grant on the databases whose names start with the test database's, such as `geospatial\_tests%`, and PostgreSQL needs PostGIS in `template1`, which those databases are copies of:
 
 ```shell
 LARAVEL_GEOSPATIAL_PGSQL_URL=postgres://app:secret@127.0.0.1:5432/geospatial_tests \
