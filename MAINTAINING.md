@@ -88,6 +88,8 @@ It only happens with the logger an application installs for the whole process. A
 
 The browser tests of Dusk and Livewire drive Chrome, which the build's machine has. Set `DUSK_CHROME_BINARY` when Chrome isn't where Dusk looks for it.
 
+A machine without the databases can have them. On Ubuntu 24.04, the package `postgresql-16-postgis-3` brings PostGIS, which a superuser creates in `template1` so that the copies `refresh_database()` makes have it. `mysql-server-core-8.0` and `mysql-client-core-8.0` bring MySQL, which is started by hand on a data directory of its own: `mysqld --initialize-insecure`, then `mysqld`, both with `--user=root` when run as root, and the second with `--secure-file-priv=NULL`. MariaDB's server can't be installed beside MySQL's, so install `liburing2`, which it needs, download `mariadb-server-core` and `mariadb-client-core` with `apt-get download`, unpack them with `dpkg -x`, and run that `mariadb-install-db` and `mariadbd` on another port.
+
 Before a push, as the build does: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo doc --no-deps` with `RUSTDOCFLAGS="-D warnings"`. The packages that need a database driver to compile are documented with their `docsrs` feature, as on docs.rs. One command documents them all:
 
 ```shell
@@ -112,5 +114,7 @@ A push to `main` that changes anything under `crates/` runs the Release workflow
 ## After a release
 
 Install every released package from crates.io in a new application made from [Laravel's starter](https://github.com/laravel/rust), following only its published README. Check that `Cargo.lock` holds one `laravel-rust`, that the application builds, that its tests pass and that it starts. Then run the README's examples for the packages whose code changed.
+
+The starter is a repository on GitHub. Where it can't be fetched, make the application by hand, in the starter's layout: `src/main.rs`, `src/lib.rs`, `src/app.rs`, `src/testing.rs`, the routes, `database/migrations` and `build.rs`, as the documentation inside the `laravel-rust` crate describes them (`docs/structure.md`, `docs/testing.md`, `docs/migrations.md`) and as [`benchmarks/livewire/rust`](benchmarks/livewire/rust), which came from the starter, shows them. The report then says so, because the starter's own files weren't part of the check.
 
 A problem found there is fixed in a patch version and released the same way.
