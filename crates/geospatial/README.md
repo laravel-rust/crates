@@ -54,8 +54,8 @@ It is the Laravel Rust counterpart of [matanyadaev/laravel-eloquent-spatial](htt
 
 ## Requirements
 
-- Laravel Rust 0.6, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
-- For Laravel Rust 0.2, use version 0.1 of this crate (`cargo add laravel-geospatial@0.1`). Laravel Rust 0.3, 0.4 and 0.5 give a package no way to read a geometry column, so there is no version for them
+- Laravel Rust 0.7, with a database driver: `database-postgres`, `database-mysql` or `database-sqlite`
+- For Laravel Rust 0.6, use version 0.2 of this crate (`cargo add laravel-geospatial@0.2`); for Laravel Rust 0.2, version 0.1. Laravel Rust 0.3, 0.4 and 0.5 give a package no way to read a geometry column, so there is no version for them
 - Rust 1.99 or later
 - PostgreSQL with PostGIS 3, MySQL 8, or MariaDB 10.2 or later. The tests run on PostgreSQL 16 with PostGIS 3.4, MySQL 8.0 and MariaDB 10.11.
 - SQLite stores geometries, but has no spatial functions: see [SQLite](#sqlite).

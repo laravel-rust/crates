@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-geospatial` are documented here.
 
+## 0.3.0
+
+For Laravel Rust 0.7, which came out on 26 December 2026 and which 0.2 can't be built with. Version 0.2 stays the one for applications on Laravel Rust 0.6, and 0.1 for Laravel Rust 0.2: `cargo add laravel-geospatial@0.2`.
+
+Nothing changes in how the package is used.
+
 ## 0.2.0
 
 For Laravel Rust 0.6, which came out on 26 December 2026. Version 0.1 stays the one for applications on Laravel Rust 0.2: `cargo add laravel-geospatial@0.1`.

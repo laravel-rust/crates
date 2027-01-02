@@ -62,7 +62,7 @@ A package is released for one minor version of Laravel Rust. Cargo treats 0.6 an
 | `laravel-dusk` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-dynamodb` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-elasticsearch` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
-| `laravel-geospatial` | not released yet | 0.2 | none | none | none | 0.1 |
+| `laravel-geospatial` | 0.3 | 0.2 | none | none | none | 0.1 |
 | `laravel-google-sheets-api` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-heroicons` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
 | `laravel-html` | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.1 |
